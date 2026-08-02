@@ -28,6 +28,8 @@ class PCADBEnvironment(Environment):
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
 
@@ -98,25 +100,14 @@ class PCADBEnvironment(Environment):
         return proc.stdout
 
     def get_ui_dump(self) -> str:
-        proc = subprocess.run(
-            self._adb + ["exec-out", "uiautomator", "dump", "/dev/tty"],
-            capture_output=True,
-            timeout=15,
-        )
-        out = ""
-        if proc.stdout:
-            out = proc.stdout.decode("utf-8", errors="replace")
-        if not out or "UI hierchary" in out:
-            tmp = "/sdcard/lldroid_ui.xml"
-            self._run_adb("shell", "uiautomator", "dump", tmp, timeout=15)
-            time.sleep(0.5)
-            cat = self._run_adb("shell", "cat", tmp, timeout=5)
-            if cat.returncode == 0 and cat.stdout.strip():
-                out = cat.stdout
-            self._run_adb("shell", "rm", "-f", tmp, timeout=5)
-        if not out.strip():
-            raise RuntimeError("UI dump is empty")
-        return out
+        tmp = "/sdcard/lldroid_ui.xml"
+        self._run_adb("shell", "uiautomator", "dump", tmp, timeout=30)
+        time.sleep(0.3)
+        cat = self._run_adb("shell", "cat", tmp, timeout=5)
+        self._run_adb("shell", "rm", "-f", tmp, timeout=5)
+        if cat.returncode != 0 or not cat.stdout.strip():
+            raise RuntimeError(f"UI dump failed: {cat.stderr.strip()}")
+        return cat.stdout
 
 
 def _verify_connection(adb: list[str]) -> None:
