@@ -12,6 +12,7 @@ class Config:
     openai_api_key: str = ""
     deepseek_api_key: str = ""
     llm_model: str = "gemini"
+    deepseek_model: str = "deepseek-chat"
     safety_mode: str = "strict"
     max_steps_per_task: int = 30
     step_timeout_seconds: int = 10
@@ -34,6 +35,7 @@ class Config:
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
             deepseek_api_key=os.getenv("DEEPSEEK_API_KEY", ""),
             llm_model=os.getenv("LLM_MODEL", "gemini"),
+            deepseek_model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
             safety_mode=os.getenv("SAFETY_MODE", "strict"),
             max_steps_per_task=int(os.getenv("MAX_STEPS_PER_TASK", "30")),
             step_timeout_seconds=int(os.getenv("STEP_TIMEOUT_SECONDS", "10")),

@@ -15,14 +15,15 @@ BASE_URL = "https://api.deepseek.com"
 
 
 class DeepSeekClient(LLMClient):
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, default_model: str = "deepseek-chat") -> None:
         self._client = AsyncOpenAI(api_key=api_key, base_url=BASE_URL)
+        self._default_model = default_model
 
     @with_retry(max_retries=3, base_delay=1.0)
     async def send_message(
         self, messages: list[dict[str, object]], model: str | None = None
     ) -> LLMResponse:
-        model_name = model or DEFAULT_MODEL
+        model_name = model or self._default_model
 
         response = await self._client.chat.completions.create(
             model=model_name,

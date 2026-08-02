@@ -90,6 +90,9 @@ def create_llm_client(config: Config) -> LLMClient:
         return OpenAIClient(api_key=config.openai_api_key)
     elif model == "deepseek":
         from .llm_deepseek import DeepSeekClient
-        return DeepSeekClient(api_key=config.deepseek_api_key)
+        return DeepSeekClient(
+            api_key=config.deepseek_api_key,
+            default_model=config.deepseek_model,
+        )
     else:
         raise ValueError(f"Unknown LLM model: {model}")
