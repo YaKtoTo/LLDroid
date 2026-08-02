@@ -48,7 +48,7 @@ Rules:
 - Verify screen changes after actions
 - Use the element index numbers [N] when referencing UI elements
 - Coordinates are in the center(x,y) field of each element
-- If you need to see what's on screen visually, use screenshot action
+- screenshot action saves the image automatically — no need to verify or repeat it
 - Call done when the task is fully complete"""
 
 SYSTEM_PROMPT = _SYSTEM_HEADER
@@ -168,7 +168,10 @@ class Context:
         for step in recent:
             params = json.dumps(step.action.params, ensure_ascii=False)
             status = "OK" if step.result.success else f"FAIL: {step.error}"
+            extra = ""
+            if step.action.action == "screenshot" and step.result.screenshot_after:
+                extra = f" (saved {len(step.result.screenshot_after)} bytes)"
             lines.append(
-                f"  Step {step.step_number}: {step.action.action}({params}) → {status}"
+                f"  Step {step.step_number}: {step.action.action}({params}) → {status}{extra}"
             )
         return "\n".join(lines)

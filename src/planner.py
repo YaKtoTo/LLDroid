@@ -67,6 +67,7 @@ class Planner:
             try:
                 screen = await self._observe()
                 ctx.update_screen(screen)
+                ctx.current_screenshot = None
 
                 action = await self._decide(ctx)
                 if action is None:
@@ -117,6 +118,9 @@ class Planner:
                 result = await self._execute(action)
                 screen_after = await self._observe()
                 ctx.update_screen(screen_after)
+
+                if action.action == "screenshot" and result.screenshot_after:
+                    ctx.update_screenshot(result.screenshot_after)
 
                 record = StepRecord(
                     step_number=step_num,
@@ -198,7 +202,12 @@ class Planner:
     async def _decide(self, ctx: Context) -> Action | None:
         for attempt in range(3):
             try:
-                messages = ctx.to_llm_messages(self._ui_parser)
+                use_vision = ctx.current_screenshot is not None
+                if use_vision:
+                    messages = ctx.to_llm_messages_with_vision(self._ui_parser)
+                else:
+                    messages = ctx.to_llm_messages(self._ui_parser)
+
                 response = await self._llm.send_message(messages)
                 if response.json:
                     return Action(**response.json)  # type: ignore[arg-type]
@@ -211,6 +220,9 @@ class Planner:
                 )
             except Exception as e:
                 logger.warning("LLM parse error (attempt %d/3): %s", attempt + 1, e)
+                if use_vision:
+                    logger.info("Vision failed, retrying text-only...")
+                    ctx.current_screenshot = None
                 await asyncio.sleep(0.5)
         return None
 
