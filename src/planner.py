@@ -3,16 +3,25 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from .context import Context, StepRecord
+from .executor import Action, ActionResult
+from .ui_parser import Screen, UIParser
 
 if TYPE_CHECKING:
     from .config import Config
     from .environment import Environment
     from .executor import Executor
-    from .guard import Guard
+    from .guard import Guard, GuardResult
     from .llm_client import LLMClient
-    from .ui_parser import UIParser
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -23,7 +32,7 @@ class PlanResult:
     total_duration_ms: float = 0.0
     final_state: str = ""
     error: str | None = None
-    context = None
+    context: Context | None = None
 
 
 class Planner:
@@ -44,7 +53,206 @@ class Planner:
         self._guard = guard
 
     async def run(self, task: str) -> PlanResult:
-        raise NotImplementedError
+        ctx = Context(task=task)
+        max_steps = self._config.max_steps_per_task
+        start_time = time.perf_counter()
+        consecutive_errors = 0
+
+        logger.info("Starting task: %s (max %d steps)", task, max_steps)
+
+        for _step in range(max_steps):
+            step_num = len(ctx.steps) + 1
+            logger.info("--- Step %d/%d ---", step_num, max_steps)
+
+            try:
+                screen = await self._observe()
+                ctx.update_screen(screen)
+
+                action = await self._decide(ctx)
+                if action is None:
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3:
+                        return PlanResult(
+                            success=False,
+                            task=task,
+                            steps_completed=len(ctx.steps),
+                            total_duration_ms=(time.perf_counter() - start_time) * 1000,
+                            final_state="error",
+                            error="LLM returned no valid action after 3 attempts",
+                            context=ctx,
+                        )
+                    continue
+
+                guard_result = self._validate(action)
+                if not guard_result.allowed:
+                    if guard_result.requires_confirmation:
+                        if not self._guard.request_user_confirmation(action):
+                            error_msg = f"User denied action: {guard_result.reason}"
+                            logger.warning(error_msg)
+                            ctx.add_step(StepRecord(
+                                step_number=step_num,
+                                action=action,
+                                result=ActionResult(
+                                    success=False, action=action, error=error_msg,
+                                ),
+                            ))
+                            return PlanResult(
+                                success=False, task=task,
+                                steps_completed=len(ctx.steps),
+                                total_duration_ms=(time.perf_counter() - start_time) * 1000,
+                                final_state="denied", error=error_msg, context=ctx,
+                            )
+                    else:
+                        error_msg = f"Action blocked: {guard_result.reason}"
+                        logger.warning(error_msg)
+                        ctx.add_step(StepRecord(
+                            step_number=step_num,
+                            action=action,
+                            result=ActionResult(
+                                success=False, action=action, error=error_msg,
+                            ),
+                        ))
+                        continue
+
+                result = await self._execute(action)
+                screen_after = await self._observe()
+                ctx.update_screen(screen_after)
+
+                record = StepRecord(
+                    step_number=step_num,
+                    action=action,
+                    result=result,
+                    screen_before=screen,
+                    screen_after=screen_after,
+                )
+                ctx.add_step(record)
+
+                if result.success:
+                    consecutive_errors = 0
+                else:
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3:
+                        return PlanResult(
+                            success=False, task=task,
+                            steps_completed=len(ctx.steps),
+                            total_duration_ms=(time.perf_counter() - start_time) * 1000,
+                            final_state="error",
+                            error=f"Too many consecutive errors: {result.error}",
+                            context=ctx,
+                        )
+
+                if action.action == "done":
+                    total_ms = (time.perf_counter() - start_time) * 1000
+                    logger.info("Task completed in %d steps (%.0fms)", len(ctx.steps), total_ms)
+                    return PlanResult(
+                        success=True, task=task,
+                        steps_completed=len(ctx.steps),
+                        total_duration_ms=total_ms,
+                        final_state="done",
+                        context=ctx,
+                    )
+
+                if action.action == "fail":
+                    total_ms = (time.perf_counter() - start_time) * 1000
+                    logger.warning("Task failed after %d steps: %s", len(ctx.steps), result.error)
+                    return PlanResult(
+                        success=False, task=task,
+                        steps_completed=len(ctx.steps),
+                        total_duration_ms=total_ms,
+                        final_state="fail",
+                        error=result.error,
+                        context=ctx,
+                    )
+
+            except Exception as e:
+                logger.exception("Unexpected error at step %d", step_num)
+                consecutive_errors += 1
+                if consecutive_errors >= 3:
+                    return PlanResult(
+                        success=False, task=task,
+                        steps_completed=len(ctx.steps),
+                        total_duration_ms=(time.perf_counter() - start_time) * 1000,
+                        final_state="error", error=str(e), context=ctx,
+                    )
+
+        total_ms = (time.perf_counter() - start_time) * 1000
+        logger.warning("Task timed out after %d steps", max_steps)
+        return PlanResult(
+            success=False, task=task,
+            steps_completed=len(ctx.steps),
+            total_duration_ms=total_ms,
+            final_state="timeout",
+            error=f"Reached max steps ({max_steps})",
+            context=ctx,
+        )
+
+    async def _observe(self) -> Screen:
+        try:
+            xml = self._env.get_ui_dump()
+            if xml:
+                return self._ui_parser.parse_dump(xml)
+        except Exception as e:
+            logger.warning("Failed to get UI dump: %s", e)
+        return Screen()
+
+    async def _decide(self, ctx: Context) -> Action | None:
+        for attempt in range(3):
+            try:
+                messages = ctx.to_llm_messages(self._ui_parser)
+                response = await self._llm.send_message(messages)
+                if response.json:
+                    return Action(**response.json)  # type: ignore[arg-type]
+                nested = _extract_json(response.content)
+                if nested:
+                    return Action(**nested)  # type: ignore[arg-type]
+                logger.warning(
+                    "LLM response is not JSON (attempt %d/3): %s",
+                    attempt + 1, response.content[:100],
+                )
+            except Exception as e:
+                logger.warning("LLM parse error (attempt %d/3): %s", attempt + 1, e)
+                await asyncio.sleep(0.5)
+        return None
+
+    def _validate(self, action: Action) -> GuardResult:
+        return self._guard.check(action)
+
+    async def _execute(self, action: Action) -> ActionResult:
+        return await self._executor.execute(action)
 
     def format_result(self, result: PlanResult) -> str:
-        raise NotImplementedError
+        status = "SUCCESS" if result.success else "FAILED"
+        lines = [
+            f"{'=' * 50}",
+            f" Task: {result.task}",
+            f" Status: {status} ({result.final_state})",
+            f" Steps: {result.steps_completed}",
+            f" Duration: {result.total_duration_ms / 1000:.1f}s",
+        ]
+        if result.error:
+            lines.append(f" Error: {result.error}")
+        if result.context and result.context.steps:
+            lines.append("\n Steps history:")
+            for step in result.context.steps[-10:]:
+                status_icon = "+" if step.result.success else "-"
+                params = json.dumps(step.action.params, ensure_ascii=False)
+                lines.append(
+                    f"  [{status_icon}] Step {step.step_number}: "
+                    f"{step.action.action}({params})"
+                )
+                if step.error:
+                    lines.append(f"       Error: {step.error}")
+        lines.append(f"{'=' * 50}")
+        return "\n".join(lines)
+
+
+def _extract_json(text: str) -> dict[str, object] | None:
+    text = text.strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            return cast(dict[str, object], json.loads(text[start:end + 1]))
+        except json.JSONDecodeError:
+            pass
+    return None
