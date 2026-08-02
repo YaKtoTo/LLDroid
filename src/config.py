@@ -10,6 +10,7 @@ class Config:
     gemini_api_key: str
     claude_api_key: str = ""
     openai_api_key: str = ""
+    deepseek_api_key: str = ""
     llm_model: str = "gemini"
     safety_mode: str = "strict"
     max_steps_per_task: int = 30
@@ -31,6 +32,7 @@ class Config:
             gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
             claude_api_key=os.getenv("CLAUDE_API_KEY", ""),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
+            deepseek_api_key=os.getenv("DEEPSEEK_API_KEY", ""),
             llm_model=os.getenv("LLM_MODEL", "gemini"),
             safety_mode=os.getenv("SAFETY_MODE", "strict"),
             max_steps_per_task=int(os.getenv("MAX_STEPS_PER_TASK", "30")),

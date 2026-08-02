@@ -136,7 +136,7 @@
 | **Context Manager** | `src/context.py` | Хранение и управление контекстом: история действий, UI-дерево, скриншоты, результаты. |
 | **Executor** | `src/executor.py` | Выполнение команд: ADB-клики, ввод текста, shell-команды, запуск приложений. |
 | **UI Parser** | `src/ui_parser.py` | Парсинг XML-дампа `uiautomator` в структурированный формат для LLM. |
-| **LLM Client** | `src/llm_client.py` | Единый интерфейс для взаимодействия с LLM (Gemini, Claude, GPT-4o). |
+| **LLM Client** | `src/llm_client.py` | Единый интерфейс для взаимодействия с LLM (Gemini, Claude, GPT-4o, DeepSeek). |
 | **Guard** | `src/guard.py` | Валидация и блокировка опасных команд. |
 | **Tools Registry** | `src/tools.py` | Реестр доступных инструментов (функций) для LLM в формате function-calling / JSON-mode. |
 | **Screen Capture** | `src/screen.py` | Снятие скриншотов и UI-дампов. |
@@ -314,7 +314,7 @@ poweroff
 ### Этап 1: Базовое ядро (1–2 недели)
 - [x] Создание структуры проекта
 - [ ] Абстракция Environment + MockEnvironment для разработки (`src/environment.py`, `src/env_mock.py`)
-- [ ] LLM-клиент для отправки команд в Gemini/Claude/GPT API (`src/llm_client.py`)
+- [ ] LLM-клиент для отправки команд в Gemini/Claude/GPT/DeepSeek API (`src/llm_client.py`)
 - [ ] Конфигурация (`src/config.py`) — загрузка API-ключей из `.env`
 - [ ] Базовая структура Planner с циклом
 
@@ -348,8 +348,9 @@ poweroff
 GEMINI_API_KEY=your_key_here
 CLAUDE_API_KEY=your_key_here
 OPENAI_API_KEY=your_key_here
+DEEPSEEK_API_KEY=your_key_here
 
-# Default Model (gemini | claude | openai)
+# Default Model (gemini | claude | openai | deepseek)
 LLM_MODEL=gemini
 
 # Safety

@@ -46,7 +46,7 @@
   │   ├── executor.py          # исполнение команд
   │   ├── ui_parser.py         # парсинг uiautomator XML → JSON
   │   ├── screen.py            # снятие скриншотов и UI-дампов
-  │   ├── llm_client.py        # клиент к LLM (Gemini/Claude/GPT)
+  │   ├── llm_client.py        # клиент к LLM (Gemini/Claude/GPT/DeepSeek)
   │   ├── guard.py             # валидатор безопасности
   │   ├── tools.py             # реестр инструментов для LLM function-calling
   │   ├── environment.py       # абстрактный класс Environment
@@ -223,7 +223,7 @@
   - Тест сериализации/десериализации ответов
   - Тест фабрики клиентов
 
-**Поставляемый результат:** Агент умеет отправлять запросы к Gemini/Claude/GPT и получать ответы. ✅
+**Поставляемый результат:** Агент умеет отправлять запросы к Gemini/Claude/GPT/DeepSeek и получать ответы. ✅
 
 ### I.4. UI Parser (Day 3–4)
 
