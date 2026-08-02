@@ -55,7 +55,12 @@ def create_environment(config: Config) -> Environment:
 
     if env_type == "auto":
         import os
-        env_type = "termux" if os.environ.get("TERMUX_VERSION") else "mock"
+        if os.environ.get("TERMUX_VERSION"):
+            env_type = "termux"
+        elif _adb_available():
+            env_type = "pcadb"
+        else:
+            env_type = "mock"
 
     if env_type == "mock":
         from .env_mock import MockEnvironment
@@ -63,8 +68,25 @@ def create_environment(config: Config) -> Environment:
     elif env_type == "termux":
         from .env_termux import TermuxEnvironment
         return TermuxEnvironment()
+    elif env_type == "pcadb":
+        from .env_pcadb import PCADBEnvironment
+        return PCADBEnvironment()
     elif env_type == "native":
         from .env_native import NativeAppEnvironment
         return NativeAppEnvironment()
     else:
         raise ValueError(f"Unknown environment type: {env_type}")
+
+
+def _adb_available() -> bool:
+    import shutil
+    import subprocess
+    try:
+        if not shutil.which("adb"):
+            return False
+        result = subprocess.run(
+            ["adb", "devices"], capture_output=True, text=True, timeout=5,
+        )
+        return any("\tdevice" in line for line in result.stdout.split("\n")[1:])
+    except Exception:
+        return False
