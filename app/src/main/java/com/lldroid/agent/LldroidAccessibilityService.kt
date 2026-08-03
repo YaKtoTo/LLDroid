@@ -21,7 +21,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         fun getUiTree(): String {
             val srv = instance ?: return ""
             val root = srv.rootInActiveWindow
-            val result: String
+            var result: String
             if (root != null) {
                 result = srv.dumpTree(root)
                 root.recycle()

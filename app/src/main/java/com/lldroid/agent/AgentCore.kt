@@ -225,7 +225,7 @@ Max 6 steps. Respond: {"plan":["step1","step2",...]}
 
             if (ok && changed) return "ok"
         }
-        return "ok"
+        return "retry"
     }
 
     private suspend fun callExecutor(
