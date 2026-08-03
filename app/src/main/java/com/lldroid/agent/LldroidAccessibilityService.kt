@@ -14,34 +14,44 @@ class LldroidAccessibilityService : AccessibilityService() {
         var instance: LldroidAccessibilityService? = null
             private set
 
-        fun getUiTree(): String {
-            val srv = instance ?: return ""
-            val root = srv.rootInActiveWindow
-            if (root != null) {
-                val sb = StringBuilder()
-                sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
-                sb.appendLine("<hierarchy rotation=\"0\">")
-                srv.dumpNode(root, sb, 0)
-                sb.appendLine("</hierarchy>")
-                root.recycle()
-                return sb.toString()
-            }
-            for (window in srv.windows) {
-                try {
-                    val winRoot = window.root
-                    if (winRoot != null) {
-                        val sb = StringBuilder()
-                        sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
-                        sb.appendLine("<hierarchy rotation=\"0\">")
-                        srv.dumpNode(winRoot, sb, 0)
-                        sb.appendLine("</hierarchy>")
-                        winRoot.recycle()
-                        return sb.toString()
-                    }
-                } catch (_: Exception) {}
-            }
-            return ""
+    fun getUiTree(): String {
+        val srv = instance ?: return ""
+        val root = srv.rootInActiveWindow
+        if (root != null) {
+            try {
+                val rootPkg = root.packageName?.toString() ?: ""
+                if (rootPkg != srv.packageName) {
+                    val result = dumpTree(root, srv)
+                    root.recycle()
+                    return result
+                }
+            } catch (_: Exception) {}
+            root.recycle()
         }
+        for (window in srv.windows) {
+            try {
+                val winRoot = window.root ?: continue
+                val winPkg = winRoot.packageName?.toString() ?: ""
+                if (winPkg != srv.packageName) {
+                    val result = dumpTree(winRoot, srv)
+                    winRoot.recycle()
+                    return result
+                }
+                winRoot.recycle()
+            } catch (_: Exception) {}
+        }
+        return dumpTree(srv.rootInActiveWindow, srv)
+    }
+
+    private fun dumpTree(root: AccessibilityNodeInfo?, srv: LldroidAccessibilityService): String {
+        if (root == null) return ""
+        val sb = StringBuilder()
+        sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
+        sb.appendLine("<hierarchy rotation=\"0\">")
+        srv.dumpNode(root, sb, 0)
+        sb.appendLine("</hierarchy>")
+        return sb.toString()
+    }
 
         fun isReady(): Boolean = instance?.rootInActiveWindow != null
     }

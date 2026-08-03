@@ -200,9 +200,13 @@ Respond ONLY with JSON:
             }
 
             val ok = executeAction(actionName, params)
-            if (actionName == "launch_app") {
-                delay(2000L)
+            val waitMs = when (actionName) {
+                "launch_app" -> 2500L
+                "press_key" -> 800L
+                "tap" -> 500L
+                else -> 300L
             }
+            delay(waitMs)
 
             val newScreen = LldroidAccessibilityService.getUiTree()
             val changed = extractPackage(newScreen) != extractPackage(prevScreen) ||
