@@ -72,7 +72,25 @@ Respond ONLY with a JSON object: {"plan": [...], "reasoning": "..."}
                         val steps = plan.optJSONArray("plan")
                         if (steps != null) {
                             for (i in 0 until steps.length()) {
-                                sb.appendLine("  ${i + 1}. ${steps.getString(i)}")
+                                val stepObj = steps.optJSONObject(i)
+                                if (stepObj != null) {
+                                    val keys = stepObj.keys()
+                                    var stepText = ""
+                                    while (keys.hasNext()) {
+                                        val k = keys.next()
+                                        val v = stepObj.get(k)
+                                        stepText = if (v is JSONObject) {
+                                            val coords = mutableListOf<String>()
+                                            v.keys().forEach { ck -> coords.add("$ck=${v.get(ck)}") }
+                                            "$k(${coords.joinToString(", ")})"
+                                        } else {
+                                            "$k($v)"
+                                        }
+                                    }
+                                    sb.appendLine("  ${i + 1}. $stepText")
+                                } else {
+                                    sb.appendLine("  ${i + 1}. ${steps.getString(i)}")
+                                }
                             }
                         }
                     } catch (_: Exception) {
