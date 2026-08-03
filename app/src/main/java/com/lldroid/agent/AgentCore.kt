@@ -255,8 +255,10 @@ $uiSummary""".trimIndent()
         for (line in xml.lines()) {
             if (line.contains("<node") && !line.contains("/>")) depth++
             val clickable = line.contains("clickable=\"true\"")
-            val text = Regex("""text="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
-            val desc = Regex("""content-desc="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val text = (Regex("""text="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
+                ?: Regex("""text='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
+            val desc = (Regex("""content-desc="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
+                ?: Regex("""content-desc='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
             val cls = Regex("""class="[^"]*\.(\w+)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
             val bm = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
             val cx = bm?.let { (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2 } ?: 0
@@ -283,7 +285,8 @@ $uiSummary""".trimIndent()
     }
 
     private fun extractPackage(xml: String): String {
-        return Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1) ?: ""
+        return (Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1)
+            ?: Regex("""package='([^']*)'""").find(xml)?.groupValues?.get(1) ?: "")
     }
 
     private fun parseAction(jsonText: String): JSONObject? {
