@@ -16,18 +16,18 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     fun getUiTree(): String {
         val srv = instance ?: return ""
-        val myPackage = srv.packageName
-
+        val root = srv.rootInActiveWindow
+        if (root != null) {
+            val result = dumpTree(root, srv)
+            root.recycle()
+            return result
+        }
         for (window in srv.windows) {
             try {
                 val winRoot = window.root ?: continue
-                val winPkg = winRoot.packageName?.toString() ?: ""
-                if (winPkg.isNotEmpty() && winPkg != myPackage) {
-                    val result = dumpTree(winRoot, srv)
-                    winRoot.recycle()
-                    return result
-                }
+                val result = dumpTree(winRoot, srv)
                 winRoot.recycle()
+                return result
             } catch (_: Exception) {}
         }
         return ""

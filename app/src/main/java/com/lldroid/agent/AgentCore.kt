@@ -103,20 +103,12 @@ object AgentCore {
 
     private suspend fun callPlanner(task: String, currentApp: String): String {
         val prompt = """
-You are a planner for an Android automation agent. Create a SHORT plan.
-Task: $task
+Create a plan for: $task
 Current app: ${currentApp.ifBlank { "unknown" }}
+If app is "com.lldroid.agent" — you're inside your own UI. First step MUST be: press_home
 
-Rules:
-- If not in the right app, first step MUST be press_home or open_app:pkg
-- Break task into concrete, executable steps
-- Each step must be ONE of: press_home, press_back, open_app:pkg, 
-  search:query, type:text, tap_element:description, scroll_down, scroll_up
-- Max 6 steps
-- Be specific: "search:Spotify" not "search_for_app"
-
-Respond ONLY with JSON:
-{"plan": ["step1", "step2", ...]}
+Plan steps (one of): press_home, press_back, open_app:pkg, search:query, type:text, tap:description, scroll
+Max 6 steps. Respond: {"plan":["step1","step2",...]}
 """.trimIndent()
         return callLLM(prompt, 512)
     }
@@ -147,12 +139,8 @@ Respond ONLY with JSON:
             Log.d("LLDroid", "RAW: ${uiXml.replace("\n", " ").take(400)}")
 
             val stuckNote: String = when {
-                repeatCount >= 2 ->
-                    "STUCK: Action repeated $repeatCount times with no effect. Try BACK or HOME to reset."
-
-                uiXml == prevScreen && attempt > 1 ->
-                    "STUCK: Screen unchanged. Try different action."
-
+                repeatCount >= 2 -> "Action repeated $repeatCount times. Try BACK or HOME."
+                uiXml == prevScreen && attempt > 1 -> "Screen unchanged. Try different approach."
                 else -> ""
             }
 
@@ -244,20 +232,18 @@ Respond ONLY with JSON:
         uiSummary: String, stuckNote: String,
     ): String {
         val prompt = """
-You execute ONE step on Android. Current task: "$task".
-Goal: $stepGoal
-App: ${currentApp.ifBlank { "unknown" }}
+You execute ONE step on Android. Task: "$task". Goal: $stepGoal
 
-Respond with JSON: {"thinking":"what you see and plan to do","action":"...","params":{...}}
+CURRENT APP: ${currentApp.ifBlank { "unknown" }}
+CRITICAL: If app is "com.lldroid.agent" — this is YOUR OWN UI. Press HOME immediately to escape!
 
-ACTIONS: tap, swipe, input_text, press_key(HOME|BACK), launch_app, wait, done_step, fail_step
+Respond: {"thinking":"what I see and will do","action":"...","params":{...}}
+Actions: tap, swipe, input_text, press_key(HOME|BACK), launch_app, wait, done_step, fail_step
 
-$stuckNote
-CURRENT UI:
-$uiSummary
+${if (stuckNote.isNotEmpty()) "WARNING: $stuckNote" else ""}
 
-Respond ONLY with JSON.
-""".trimIndent()
+UI elements:
+$uiSummary""".trimIndent()
         return callLLM(prompt, 1024)
     }
 
