@@ -306,11 +306,6 @@ Respond ONLY with JSON.
         if (idx == 0) sb.appendLine("  (no elements)")
         return sb.toString()
     }
-            if (line.contains("/>")) depth--
-        }
-        if (idx == 0) sb.appendLine("  (no interactive elements)")
-        return sb.toString()
-    }
 
     private fun extractPackage(xml: String): String {
         return Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1) ?: ""
