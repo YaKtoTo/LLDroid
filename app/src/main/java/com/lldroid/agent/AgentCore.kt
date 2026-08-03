@@ -15,7 +15,7 @@ object AgentCore {
     private const val API_KEY = "sk-a2c96bdc22f2459aa953232a0439b628"
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
-    private const val MAX_RETRIES = 3
+    private const val MAX_RETRIES = 5
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -40,7 +40,7 @@ object AgentCore {
         var stuckCount = 0
         var planAttempt = 0
 
-        while (planAttempt < 5) {
+        while (planAttempt < 8) {
             planAttempt++
 
             val uiXml = LldroidAccessibilityService.getUiTree()
