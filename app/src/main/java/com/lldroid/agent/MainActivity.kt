@@ -1,10 +1,14 @@
 package com.lldroid.agent
 
 import android.os.Bundle
+import android.provider.Settings
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -16,16 +20,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LldroidTheme {
-                LldroidScreen()
+                LldroidScreen(
+                    onEnableAccessibility = {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                )
             }
         }
     }
 }
 
 @Composable
-fun LldroidScreen() {
+fun LldroidScreen(onEnableAccessibility: () -> Unit) {
     var task by remember { mutableStateOf("") }
-    var output by remember { mutableStateOf("LLDroid ready. Enter a task.") }
+    var output by remember { mutableStateOf("LLDroid ready.\nEnable Accessibility Service for full functionality.") }
     var isRunning by remember { mutableStateOf(false) }
     val agentManager = remember { AgentManager() }
 
@@ -39,10 +47,13 @@ fun LldroidScreen() {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "LLDroid Agent",
-                style = MaterialTheme.typography.headlineMedium,
-            )
+            Text("LLDroid Agent", style = MaterialTheme.typography.headlineMedium)
+
+            if (!LldroidAccessibilityService.isReady()) {
+                Button(onClick = onEnableAccessibility) {
+                    Text("Enable Accessibility Service")
+                }
+            }
 
             OutlinedTextField(
                 value = task,
@@ -60,10 +71,14 @@ fun LldroidScreen() {
                     onClick = {
                         isRunning = true
                         output = "Running: $task"
-                        agentManager.runTask(task) { result ->
-                            output = result
-                            isRunning = false
-                        }
+                        agentManager.runTask(
+                            task = task,
+                            onStep = { step -> output += "\n$step" },
+                            onResult = { result ->
+                                output = result
+                                isRunning = false
+                            },
+                        )
                     },
                     enabled = !isRunning && task.isNotBlank(),
                 ) {
@@ -71,10 +86,7 @@ fun LldroidScreen() {
                 }
 
                 OutlinedButton(
-                    onClick = {
-                        task = ""
-                        output = "Cleared."
-                    },
+                    onClick = { task = ""; output = "Cleared." },
                     enabled = !isRunning,
                 ) {
                     Text("Clear")
@@ -83,10 +95,7 @@ fun LldroidScreen() {
 
             HorizontalDivider()
 
-            Text(
-                text = "Output",
-                style = MaterialTheme.typography.titleSmall,
-            )
+            Text("Output", style = MaterialTheme.typography.titleSmall)
 
             Surface(
                 modifier = Modifier
@@ -97,7 +106,9 @@ fun LldroidScreen() {
             ) {
                 Text(
                     text = output,
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .verticalScroll(rememberScrollState()),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

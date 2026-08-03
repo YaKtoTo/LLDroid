@@ -1,0 +1,96 @@
+package com.lldroid.agent
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Context
+import android.content.Intent
+import android.graphics.Path
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
+
+object ActionExecutor {
+    private val a11y: LldroidAccessibilityService?
+        get() = LldroidAccessibilityService.instance
+
+    fun tap(x: Int, y: Int, callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .build()
+        srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(desc: GestureDescription?) { callback(true) }
+            override fun onCancelled(desc: GestureDescription?) { callback(false) }
+        }, null)
+    }
+
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        val path = Path().apply {
+            moveTo(x1.toFloat(), y1.toFloat())
+            lineTo(x2.toFloat(), y2.toFloat())
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .build()
+        srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(desc: GestureDescription?) { callback(true) }
+            override fun onCancelled(desc: GestureDescription?) { callback(false) }
+        }, null)
+    }
+
+    fun inputText(text: String, callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        val root = srv.rootInActiveWindow ?: run { callback(false); return }
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: run {
+            root.recycle(); callback(false); return
+        }
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        focused.recycle()
+        root.recycle()
+        callback(ok)
+    }
+
+    fun pressHome(callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        callback(srv.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
+    }
+
+    fun pressBack(callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        callback(srv.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+    }
+
+    fun pressRecents(callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        callback(srv.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS))
+    }
+
+    fun launchApp(context: Context, packageName: String, callback: (Boolean) -> Unit) {
+        try {
+            val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                callback(true)
+            } else {
+                callback(false)
+            }
+        } catch (e: Exception) {
+            callback(false)
+        }
+    }
+
+    fun screenshot(callback: (String) -> Unit) {
+        try {
+            val process = Runtime.getRuntime().exec("screencap -p /sdcard/lldroid_ss.png")
+            process.waitFor()
+            callback(if (process.exitValue() == 0) "OK" else "FAIL")
+        } catch (e: Exception) {
+            callback("FAIL: ${e.message}")
+        }
+    }
+}
