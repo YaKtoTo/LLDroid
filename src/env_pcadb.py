@@ -101,12 +101,16 @@ class PCADBEnvironment(Environment):
 
     def get_ui_dump(self) -> str:
         tmp = "/sdcard/lldroid_ui.xml"
-        self._run_adb("shell", "uiautomator", "dump", tmp, timeout=30)
-        time.sleep(0.3)
+        self._run_adb("shell", "rm", "-f", tmp, timeout=5)
+        result = self._run_adb("shell", "uiautomator", "dump", tmp, timeout=30)
+        time.sleep(1.0)
         cat = self._run_adb("shell", "cat", tmp, timeout=5)
         self._run_adb("shell", "rm", "-f", tmp, timeout=5)
         if cat.returncode != 0 or not cat.stdout.strip():
-            raise RuntimeError(f"UI dump failed: {cat.stderr.strip()}")
+            raise RuntimeError(
+                f"UI dump failed: code={result.returncode}, "
+                f"cat_output={cat.stdout[:80] if cat.stdout else 'empty'}"
+            )
         return cat.stdout
 
 

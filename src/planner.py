@@ -14,6 +14,7 @@ from .audit import AuditLogger
 from .checkpoint import CheckpointManager
 from .context import Context, StepRecord
 from .executor import Action, ActionResult
+from .metrics import Metrics
 from .ui_parser import Screen, UIParser
 from .watchdog import Watchdog
 
@@ -50,6 +51,7 @@ class Planner:
         audit: AuditLogger | None = None,
         checkpoint: CheckpointManager | None = None,
         watchdog: Watchdog | None = None,
+        metrics: Metrics | None = None,
     ) -> None:
         self._config = config
         self._env = env
@@ -60,6 +62,7 @@ class Planner:
         self._audit = audit
         self._checkpoint = checkpoint
         self._watchdog = watchdog
+        self._metrics = metrics
 
     async def run(self, task: str) -> PlanResult:
         ctx = Context(task=task)
@@ -149,6 +152,9 @@ class Planner:
                 if self._audit:
                     self._audit.log_action(action, result, level=guard_result.level.value.upper())
 
+                if self._metrics:
+                    self._metrics.record_action(action.action)
+
                 if self._checkpoint and step_num % 5 == 0:
                     self._checkpoint.save(ctx)
 
@@ -169,6 +175,8 @@ class Planner:
                 if action.action == "done":
                     total_ms = (time.perf_counter() - start_time) * 1000
                     logger.info("Task completed in %d steps (%.0fms)", len(ctx.steps), total_ms)
+                    if self._metrics:
+                        self._metrics.record_task(True, len(ctx.steps), total_ms)
                     return PlanResult(
                         success=True, task=task,
                         steps_completed=len(ctx.steps),
@@ -180,6 +188,8 @@ class Planner:
                 if action.action == "fail":
                     total_ms = (time.perf_counter() - start_time) * 1000
                     logger.warning("Task failed after %d steps: %s", len(ctx.steps), result.error)
+                    if self._metrics:
+                        self._metrics.record_task(False, len(ctx.steps), total_ms)
                     return PlanResult(
                         success=False, task=task,
                         steps_completed=len(ctx.steps),
@@ -202,6 +212,8 @@ class Planner:
 
         total_ms = (time.perf_counter() - start_time) * 1000
         logger.warning("Task timed out after %d steps", max_steps)
+        if self._metrics:
+            self._metrics.record_task(False, len(ctx.steps), total_ms)
         return PlanResult(
             success=False, task=task,
             steps_completed=len(ctx.steps),

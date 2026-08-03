@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-`85c7a62` — docs: project status document (updated before each commit)
+`51026e8` — Phase III.4: Structured logging (JSON-lines) + Metrics collector
 
 ## Что работает сейчас
 
@@ -24,7 +24,8 @@
 | **CLI** | --task --model --env --verbose, интерактивный режим, rich | `src/main.py` | ✅ |
 | **Аудит** | JSON-lines лог каждого действия, ротация (10MB, 5 файлов) | `src/audit.py` | ✅ |
 | **Checkpoint** | Сохранение/восстановление контекста каждые 5 шагов | `src/checkpoint.py` | ✅ |
-| **Watchdog** | Мониторинг зависаний Agent Loop, ping каждые 5с, таймаут 60с | `src/watchdog.py` | ✅ |
+| **Watchdog** | Мониторинг зависаний Agent Loop (таймаут 60с) | `src/watchdog.py` | ✅ |
+| **Метрики** | Счётчики задач/шагов/экшенов, Prometheus-экспорт | `src/metrics.py` | ✅ |
 
 ## Конфигурация окружения
 
@@ -69,8 +70,9 @@
 | Файл | Назначение |
 |------|-----------|
 | `lldroid.log` | Основной лог |
-| `lldroid_audit.log` | Аудит-лог (JSON-lines) |
+| `lldroid_audit.log` | Аудит-лог (JSON-lines, каждое действие) |
 | `checkpoints/checkpoint_*.json` | Чекпоинты состояния |
+| `structured.log` | Структурированный лог событий |
 
 ## Известные ограничения
 
@@ -87,5 +89,5 @@
 
 ## Ближайшие шаги по роадмапу
 
-- **Фаза III (осталось)**: Структурированное логирование, E2E-тесты на эмуляторе
-- **Фаза IV**: Termux-пакет, нативное Android-приложение
+- **Фаза III (осталось)**: Vision-аннотирование скриншотов, E2E-тесты на эмуляторе
+- **Фаза IV**: Termux-пакет, нативное Android-приложение (Chaquopy/Kotlin), Google Play OBT

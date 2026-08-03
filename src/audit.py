@@ -65,7 +65,7 @@ class AuditLogger:
             logger.warning("Failed to write audit log: %s", e)
 
     def _maybe_flush(self) -> None:
-        if len(self._entries) >= 10:
+        if len(self._entries) >= 3:
             self.flush()
 
     def _rotate_if_needed(self) -> None:
