@@ -144,6 +144,7 @@ Respond ONLY with JSON:
             val uiXml = LldroidAccessibilityService.getUiTree()
             val currentApp = extractPackage(uiXml)
             val uiSummary = summarizeUi(uiXml)
+            Log.d("LLDroid", "RAW: ${uiXml.replace("\n", " ").take(400)}")
 
             val stuckNote: String = when {
                 repeatCount >= 2 ->
