@@ -160,6 +160,7 @@ Respond ONLY with JSON:
             }
 
             Log.d("LLDroid", "UI: ${uiSummary.take(300)}")
+            Log.d("LLDroid", "XML: ${uiXml.take(500)}")
 
             val actionJson = callExecutor(stepGoal, task, currentApp, uiSummary, stuckNote)
             Log.d("LLDroid", "LLM: ${actionJson.take(200)}")
@@ -209,8 +210,11 @@ Respond ONLY with JSON:
             delay(waitMs)
 
             val newScreen = LldroidAccessibilityService.getUiTree()
-            val changed = extractPackage(newScreen) != extractPackage(prevScreen) ||
+            val newPkg = extractPackage(newScreen)
+            val oldPkg = extractPackage(prevScreen)
+            val changed = newPkg != oldPkg ||
                     newScreen.length != prevScreen.length
+            Log.d("LLDroid", "PKG: $oldPkg -> $newPkg $prevScreen.length->${newScreen.length}")
             prevScreen = newScreen
 
             val status = if (ok) "OK" else "FAIL"
@@ -280,19 +284,33 @@ Respond ONLY with JSON.
         for (line in xml.lines()) {
             if (line.contains("<node") && !line.contains("/>")) depth++
             val clickable = line.contains("clickable=\"true\"")
-            val text = Regex("""text="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
-            val desc = Regex("""content-desc="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
-            val cls = Regex("""class="[^.]*\.(\w+)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val isClickable = line.contains(" clickable=\"true\"")
+            val text = Regex("""text="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val desc = Regex("""content-desc="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val cls = Regex("""class="[^"]*\.(\w+)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
             val bm = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
             val cx = bm?.let { (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2 } ?: 0
             val cy = bm?.let { (it.groupValues[2].toInt() + it.groupValues[4].toInt()) / 2 } ?: 0
             val label = text.ifBlank { desc.ifBlank { cls } }
-            if (clickable || label.isNotBlank()) {
+            val editable = line.contains("editable=\"true\"") || line.contains("focusable=\"true\"")
+            if (isClickable || editable || text.isNotEmpty() || desc.isNotEmpty()) {
                 val indent = "  ".repeat(depth.coerceAtMost(4))
-                val type = if (clickable) "CLICK" else "TEXT"
+                val type = when {
+                    editable -> "INPUT"
+                    isClickable -> "BTN"
+                    text.isNotEmpty() -> "TXT"
+                    desc.isNotEmpty() -> "DESC"
+                    else -> "NODE"
+                }
                 sb.appendLine("$indent[$idx] $type \"$label\" @ ($cx,$cy)")
                 idx++
             }
+            if (line.contains("/>")) depth--
+            if (idx >= 30) { sb.appendLine("  ... (truncated)"); break }
+        }
+        if (idx == 0) sb.appendLine("  (no elements found — raw: ${xml.take(200)})")
+        return sb.toString()
+    }
             if (line.contains("/>")) depth--
         }
         if (idx == 0) sb.appendLine("  (no interactive elements)")
