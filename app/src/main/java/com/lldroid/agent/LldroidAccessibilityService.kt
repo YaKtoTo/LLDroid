@@ -44,14 +44,78 @@ class LldroidAccessibilityService : AccessibilityService() {
 
         fun getUiSummary(): String {
             val srv = instance ?: return "(no service)"
-            val root = srv.rootInActiveWindow ?: return "(no window)"
+            val root = srv.rootInActiveWindow
+            if (root != null) {
+                val result = buildSummary(root)
+                root.recycle()
+                return result
+            }
+            for (window in srv.windows) {
+                try {
+                    val wr = window.root ?: continue
+                    val result = buildSummary(wr)
+                    wr.recycle()
+                    return result
+                } catch (_: Exception) {}
+            }
+            return "(no window)"
+        }
+
+        private fun buildSummary(root: AccessibilityNodeInfo): String {
             val sb = StringBuilder()
             val pkg = root.packageName?.toString() ?: ""
-            sb.appendLine("App: $pkg | children: ${root.childCount}")
+            val cc = root.childCount
+            sb.appendLine("App: $pkg | rootChildren: $cc")
             val idx = intArrayOf(0)
-            collectNodes(root, sb, idx)
+            recurseNodes(root, sb, idx)
+            if (idx[0] == 0) {
+                for (i in 0 until cc) {
+                    val child = root.getChild(i) ?: continue
+                    recurseDeep(child, sb, idx, 0)
+                    child.recycle()
+                    if (idx[0] > 0) break
+                }
+            }
             if (idx[0] == 0) sb.appendLine("(no elements)")
             return sb.toString()
+        }
+
+        private fun recurseNodes(
+            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray,
+        ) {
+            if (idx[0] >= 35) return
+            val text = node.text?.toString() ?: ""
+            val desc = node.contentDescription?.toString() ?: ""
+            val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+            if (node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()) {
+                val rect = android.graphics.Rect()
+                node.getBoundsInScreen(rect)
+                val cx = (rect.left + rect.right) / 2
+                val cy = (rect.top + rect.bottom) / 2
+                val type = when {
+                    node.isEditable -> "EDIT"
+                    node.isClickable -> "BTN"
+                    desc.isNotEmpty() -> "DESC"
+                    else -> "TXT"
+                }
+                val label = text.ifBlank { desc }
+                val r = if (rid.isNotEmpty()) " #$rid" else ""
+                sb.appendLine("[${idx[0]}] $type \"${label.take(45)}\"$r @ ($cx,$cy)")
+                idx[0]++
+            }
+        }
+
+        private fun recurseDeep(
+            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray, depth: Int,
+        ) {
+            recurseNodes(node, sb, idx)
+            if (idx[0] >= 35 || depth > 50) return
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: break
+                recurseDeep(child, sb, idx, depth + 1)
+                child.recycle()
+                if (idx[0] >= 35) return
+            }
         }
 
         private fun collectNodes(
