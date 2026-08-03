@@ -41,6 +41,17 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
 
         fun isReady(): Boolean = instance?.rootInActiveWindow != null
+
+        fun getUiSummary(): String {
+            val srv = instance ?: return "(no service)"
+            val root = srv.rootInActiveWindow ?: return "(no window)"
+            val sb = StringBuilder()
+            val pkg = root.packageName?.toString() ?: ""
+            sb.appendLine("App: $pkg")
+            srv.summarizeNode(root, sb, intArrayOf(0))
+            root.recycle()
+            return sb.toString()
+        }
     }
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -105,6 +116,42 @@ class LldroidAccessibilityService : AccessibilityService() {
         serviceScope.cancel()
         instance = null
         super.onDestroy()
+    }
+
+    private fun summarizeNode(
+        node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray,
+    ) {
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        val cx = (rect.left + rect.right) / 2
+        val cy = (rect.top + rect.bottom) / 2
+        val text = node.text?.toString() ?: ""
+        val desc = node.contentDescription?.toString() ?: ""
+        val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
+        val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+
+        val type = when {
+            node.isEditable -> "EDIT"
+            node.isClickable -> "BTN"
+            node.isFocusable -> "FOC"
+            text.isNotEmpty() -> "TXT"
+            desc.isNotEmpty() -> "DESC"
+            else -> cls
+        }
+        val label = text.ifBlank { desc.ifBlank { rid.ifBlank { "" } } }
+        if (label.isNotEmpty() || node.isClickable || node.isEditable) {
+            val n = idx[0]
+            idx[0]++
+            val r = if (rid.isNotEmpty()) " #$rid" else ""
+            sb.appendLine("[$n] $type \"${label.take(50)}\"$r @ ($cx,$cy)")
+            if (idx[0] >= 35) return
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            summarizeNode(child, sb, idx)
+            child.recycle()
+            if (idx[0] >= 35) return
+        }
     }
 
     private fun dumpTree(root: AccessibilityNodeInfo): String {

@@ -136,7 +136,7 @@ Max 8 steps.
         for (attempt in 1..MAX_RETRIES) {
             val uiXml = LldroidAccessibilityService.getUiTree()
             val currentApp = extractPackage(uiXml)
-            val uiSummary = summarizeUi(uiXml)
+            val uiSummary = LldroidAccessibilityService.getUiSummary()
             Log.d("LLDroid", "RAW_XML: ${uiXml.replace("\n", "").take(400)}")
             Log.d("LLDroid", "RAW: ${uiXml.replace("\n", " ").take(400)}")
 
