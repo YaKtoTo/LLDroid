@@ -47,7 +47,8 @@ class VisionAnnotator:
         draw = ImageDraw.Draw(overlay)
 
         try:
-            font: ImageFont.FreeTypeFont | ImageFont.ImageFont = ImageFont.truetype("arial.ttf", size=14)
+            font: ImageFont.FreeTypeFont | ImageFont.ImageFont = \
+                ImageFont.truetype("arial.ttf", size=14)
         except OSError:
             font = ImageFont.load_default()
 

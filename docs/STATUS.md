@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-`2ae2902` — Phase IV: Native Android app skeleton (Compose UI + AccessibilityService)
+`cd9d5cd` — HTTP server mode in Python core + AgentCore as HTTP client
 
 ## Что работает сейчас
 
