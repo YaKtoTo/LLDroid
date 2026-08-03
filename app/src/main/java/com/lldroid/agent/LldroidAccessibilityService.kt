@@ -21,20 +21,23 @@ class LldroidAccessibilityService : AccessibilityService() {
         fun getUiTree(): String {
             val srv = instance ?: return ""
             val root = srv.rootInActiveWindow
+            val result: String
             if (root != null) {
-                val result = srv.dumpTree(root)
+                result = srv.dumpTree(root)
                 root.recycle()
-                return result
+            } else {
+                for (window in srv.windows) {
+                    try {
+                        val winRoot = window.root ?: continue
+                        result = srv.dumpTree(winRoot)
+                        winRoot.recycle()
+                        return result
+                    } catch (_: Exception) {}
+                }
+                return ""
             }
-            for (window in srv.windows) {
-                try {
-                    val winRoot = window.root ?: continue
-                    val result = srv.dumpTree(winRoot)
-                    winRoot.recycle()
-                    return result
-                } catch (_: Exception) {}
-            }
-            return ""
+            try { java.io.File("/sdcard/lldroid_a11y.xml").writeText(result) } catch (_: Exception) {}
+            return result
         }
 
         fun isReady(): Boolean = instance?.rootInActiveWindow != null
