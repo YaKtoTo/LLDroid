@@ -1,18 +1,22 @@
 package com.lldroid.agent
 
+import com.chaquo.python.Python
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 object AgentCore {
+    private const val API_KEY = ""
+    private const val MODEL = "deepseek"
+
     suspend fun execute(task: String): String {
-        val sb = StringBuilder()
-        sb.appendLine("Task: $task")
-        sb.appendLine()
-        sb.appendLine("AgentCore — Python integration pending.")
-        sb.appendLine()
-        sb.appendLine("Available modules:")
-        sb.appendLine("  - AccessibilityService: ready (LldroidAccessibilityService)")
-        sb.appendLine("  - UI tree: via getUiTree()")
-        sb.appendLine("  - Foreground service: AgentService")
-        sb.appendLine()
-        sb.appendLine("Next: integrate Python core via Chaquopy or Termux.")
-        return sb.toString()
+        return withContext(Dispatchers.IO) {
+            try {
+                val py = Python.getInstance()
+                val module = py.getModule("bridge")
+                module.callAttr("run_agent", task, API_KEY, MODEL).toString()
+            } catch (e: Exception) {
+                "Error: ${e.message}\n\n${e.stackTraceToString()}"
+            }
+        }
     }
 }
