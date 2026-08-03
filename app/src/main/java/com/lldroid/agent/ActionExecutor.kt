@@ -77,7 +77,12 @@ object ActionExecutor {
                 context.startActivity(intent)
                 callback(true)
             } else {
-                callback(false)
+                val proc = Runtime.getRuntime().exec(
+                    arrayOf("monkey", "-p", packageName, "-c",
+                            "android.intent.category.LAUNCHER", "1")
+                )
+                proc.waitFor()
+                callback(proc.exitValue() == 0)
             }
         } catch (e: Exception) {
             callback(false)

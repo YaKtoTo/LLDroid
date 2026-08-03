@@ -10,7 +10,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object AgentCore {
-    private const val API_KEY = ""
+    private const val API_KEY = "sk-a2c96bdc22f2459aa953232a0439b628"
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
     private const val MAX_STEPS = 10
@@ -147,8 +147,26 @@ Respond ONLY with JSON.
     }
 
     private fun formatAction(name: String, params: JSONObject): String {
-        val p = if (params.length() > 0) params.toString() else ""
-        return "$name($p)"
+        val pkg = params.optString("package", "")
+        val text = params.optString("text", "")
+        val key = params.optString("key", "")
+        val x = params.optInt("x", -1)
+        val y = params.optInt("y", -1)
+        return when (name) {
+            "launch_app" -> "launch_app($pkg)"
+            "input_text" -> "input_text(\"$text\")"
+            "press_key" -> "press_key($key)"
+            "tap" -> "tap($x, $y)"
+            "swipe" -> {
+                val x1 = params.optInt("x1"); val y1 = params.optInt("y1")
+                val x2 = params.optInt("x2"); val y2 = params.optInt("y2")
+                "swipe($x1,$y1 -> $x2,$y2)"
+            }
+            "wait" -> "wait(${params.optLong("ms")}ms)"
+            "done" -> "done(${params.optString("summary")})"
+            "fail" -> "fail(${params.optString("reason")})"
+            else -> "$name(${params})"
+        }
     }
 
     private fun runAction(name: String, params: JSONObject): Boolean {
@@ -183,8 +201,10 @@ Respond ONLY with JSON.
                 }
             }
             "launch_app" -> {
-                val srv = LldroidAccessibilityService.instance ?: return false
-                runBlockingExec { ActionExecutor.launchApp(srv, params.optString("package"), it) }
+                val pkg = params.optString("package")
+                val srv = LldroidAccessibilityService.instance
+                if (srv == null || pkg.isEmpty()) return false
+                runBlockingExec { ActionExecutor.launchApp(srv, pkg, it) }
             }
             "screenshot" -> {
                 runBlockingExecStr { ActionExecutor.screenshot(it) } == "OK"
