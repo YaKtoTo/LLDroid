@@ -60,7 +60,7 @@ object AgentCore {
             onStep("Plan: ${steps.size} steps")
 
             var allDone = true
-            for ((idx, stepGoal) in steps.withIndex()) {
+        for ((idx, stepGoal) in steps.withIndex()) {
                 val stepNum = idx + 1
                 sb.appendLine("\n--- Step $stepNum: $stepGoal ---")
                 onStep("Step $stepNum: $stepGoal")
@@ -103,12 +103,13 @@ object AgentCore {
 
     private suspend fun callPlanner(task: String, currentApp: String): String {
         val prompt = """
-Create a plan for: $task
-Current app: ${currentApp.ifBlank { "unknown" }}
-If app is "com.lldroid.agent" — you're inside your own UI. First step MUST be: press_home
+You are an Android automation agent. Create a plan for: $task
+You are currently in app: ${currentApp.ifBlank { "unknown" }}
 
-Plan steps (one of): press_home, press_back, open_app:pkg, search:query, type:text, tap:description, scroll
-Max 6 steps. Respond: {"plan":["step1","step2",...]}
+Think step by step. What needs to happen to complete this task?
+Respond with JSON: {"plan": ["step1", "step2", ...]}
+Each step describes WHAT to do, not HOW (executor handles details).
+Max 8 steps.
 """.trimIndent()
         return callLLM(prompt, 512)
     }
@@ -233,15 +234,19 @@ Max 6 steps. Respond: {"plan":["step1","step2",...]}
         uiSummary: String, stuckNote: String,
     ): String {
         val prompt = """
-You execute ONE step on Android. Task: "$task". Goal: $stepGoal
+You control an Android device. Overall task: "$task"
+Current sub-goal: $stepGoal
+You are in app: ${currentApp.ifBlank { "unknown" }}. Screen elements are listed below.
 
-CURRENT APP: ${currentApp.ifBlank { "unknown" }}
-CRITICAL: If app is "com.lldroid.agent" — this is YOUR OWN UI. Press HOME immediately to escape!
+Respond with JSON:
+{"thinking": "what I observe and plan to do",
+ "action": "tap|swipe|input_text|press_key|launch_app|wait|done_step|fail_step",
+ "params": {...}}
 
-Respond: {"thinking":"what I see and will do","action":"...","params":{...}}
-Actions: tap, swipe, input_text, press_key(HOME|BACK), launch_app, wait, done_step, fail_step
+Actions: tap(x,y), swipe(x1,y1,x2,y2), input_text(text), press_key(HOME|BACK), 
+         launch_app(package), wait(ms), done_step, fail_step
 
-${if (stuckNote.isNotEmpty()) "WARNING: $stuckNote" else ""}
+${if (stuckNote.isNotEmpty()) "NOTE: $stuckNote" else ""}
 
 UI elements:
 $uiSummary""".trimIndent()
