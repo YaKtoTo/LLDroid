@@ -136,6 +136,7 @@ Max 6 steps. Respond: {"plan":["step1","step2",...]}
             val uiXml = LldroidAccessibilityService.getUiTree()
             val currentApp = extractPackage(uiXml)
             val uiSummary = summarizeUi(uiXml)
+            Log.d("LLDroid", "RAW_XML: ${uiXml.replace("\n", "").take(400)}")
             Log.d("LLDroid", "RAW: ${uiXml.replace("\n", " ").take(400)}")
 
             val stuckNote: String = when {
