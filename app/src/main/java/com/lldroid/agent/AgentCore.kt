@@ -21,61 +21,63 @@ object AgentCore {
         .build()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun execute(task: String, onStep: (String) -> Unit): String {
-        return withContext(Dispatchers.IO) {
-            val sb = StringBuilder()
-            sb.appendLine("Task: $task")
+    suspend fun execute(task: String, onStep: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        val sb = StringBuilder()
+        sb.appendLine("Task: $task")
+        runLoop(task, sb, onStep)
+        sb.toString()
+    }
 
-            var stepNum = 0
-            while (stepNum < MAX_STEPS) {
-                stepNum++
-                val uiTree = LldroidAccessibilityService.getUiTree()
-                val uiSummary = summarizeUi(uiTree)
+    private suspend fun runLoop(
+        task: String, sb: StringBuilder, onStep: (String) -> Unit,
+    ) {
+        for (stepNum in 1..MAX_STEPS) {
+            val uiTree = LldroidAccessibilityService.getUiTree()
+            val uiSummary = summarizeUi(uiTree)
 
-                val prompt = buildPrompt(task, uiSummary, sb.toString())
-                val llmResponse = callLLM(prompt)
-                val action = parseAction(llmResponse) ?: run {
-                    sb.appendLine("\nStep $stepNum: LLM error — stopping")
-                    onStep("Step $stepNum: LLM error")
-                    break
-                }
-
-                val actionName = action.optString("action")
-                val params = action.optJSONObject("params") ?: JSONObject()
-                val label = formatAction(actionName, params)
-                sb.appendLine("Step $stepNum: $label")
-                onStep("Step $stepNum: $label")
-
-                if (actionName == "done") {
-                    sb.appendLine("\nCOMPLETED: ${params.optString("summary", "")}")
-                    break
-                }
-                if (actionName == "fail") {
-                    sb.appendLine("\nFAILED: ${params.optString("reason", "")}")
-                    break
-                }
-
-                val ok = executeAction(actionName, params)
-                if (!ok && actionName != "wait" && actionName != "screenshot") {
-                    sb.appendLine("  -> FAILED, continuing...")
-                }
-
-                delay(500)
+            val prompt = buildPrompt(task, uiSummary, sb.toString())
+            val llmResponse = callLLM(prompt)
+            val action = parseAction(llmResponse)
+            if (action == null) {
+                sb.appendLine("\nStep $stepNum: LLM error — stopping")
+                onStep("Step $stepNum: LLM error")
+                return
             }
 
-            if (stepNum >= MAX_STEPS) {
-                sb.appendLine("\nTIMEOUT: max $MAX_STEPS steps reached")
+            val actionName = action.optString("action")
+            val params = action.optJSONObject("params") ?: JSONObject()
+            val label = formatAction(actionName, params)
+            sb.appendLine("Step $stepNum: $label")
+            onStep("Step $stepNum: $label")
+
+            if (actionName == "done") {
+                sb.appendLine("\nCOMPLETED: ${params.optString("summary", "")}")
+                return
             }
-            sb.toString()
+            if (actionName == "fail") {
+                sb.appendLine("\nFAILED: ${params.optString("reason", "")}")
+                return
+            }
+
+            if (actionName == "wait") {
+                delay(params.optLong("ms", 1000))
+                continue
+            }
+
+            val ok = runAction(actionName, params)
+            if (!ok && actionName != "screenshot") {
+                sb.appendLine("  -> FAILED, continuing...")
+            }
+            delay(500)
         }
+        sb.appendLine("\nTIMEOUT: max $MAX_STEPS steps reached")
     }
 
     private fun summarizeUi(xml: String): String {
-        if (xml.isBlank()) return "(UI tree unavailable — enable Accessibility Service for LLDroid)"
+        if (xml.isBlank()) return "(UI tree unavailable)"
         val sb = StringBuilder()
-        val lines = xml.lines()
         var elementIndex = 0
-        for (line in lines) {
+        for (line in xml.lines()) {
             val clickable = line.contains("clickable=\"true\"")
             val textMatch = Regex("""text="([^"]*)"""").find(line)
             val text = textMatch?.groupValues?.getOrNull(1) ?: ""
@@ -96,7 +98,7 @@ object AgentCore {
                 elementIndex++
             }
         }
-        if (elementIndex == 0) sb.appendLine("  (no interactive elements visible)")
+        if (elementIndex == 0) sb.appendLine("  (no interactive elements)")
         return sb.toString()
     }
 
@@ -108,7 +110,7 @@ You control an Android device. Respond ONLY with a JSON object:
   "params": { ... }
 }
 
-Available params per action:
+Params per action:
   tap: {"x": int, "y": int}
   swipe: {"x1": int, "y1": int, "x2": int, "y2": int, "duration_ms": int}
   input_text: {"text": str}
@@ -119,7 +121,7 @@ Available params per action:
   done: {"summary": str}
   fail: {"reason": str}
 
-CURRENT UI (interactive elements only):
+CURRENT UI:
 $uiSummary
 
 TASK: $task
@@ -127,7 +129,7 @@ TASK: $task
 HISTORY:
 $history
 
-What action should I take next? Respond ONLY with JSON.
+Respond ONLY with JSON.
 """.trimIndent()
     }
 
@@ -139,9 +141,7 @@ What action should I take next? Respond ONLY with JSON.
             if (start >= 0 && end > start) {
                 JSONObject(text.substring(start, end + 1))
             } else null
-        } catch (_: Exception) {
-            null
-        }
+        } catch (_: Exception) { null }
     }
 
     private fun formatAction(name: String, params: JSONObject): String {
@@ -149,56 +149,73 @@ What action should I take next? Respond ONLY with JSON.
         return "$name($p)"
     }
 
-    private suspend fun executeAction(name: String, params: JSONObject): Boolean {
-        return suspendCancellableCoroutine { cont ->
-            when (name) {
-                "tap" -> {
-                    val x = params.optInt("x")
-                    val y = params.optInt("y")
-                    ActionExecutor.tap(x, y) { cont.resume(it) {} }
-                }
-                "swipe" -> {
-                    val dur = params.optLong("duration_ms", 300)
+    private fun runAction(name: String, params: JSONObject): Boolean {
+        return when (name) {
+            "tap" -> {
+                val x = params.optInt("x")
+                val y = params.optInt("y")
+                runBlockingExec { ActionExecutor.tap(x, y, it) }
+            }
+            "swipe" -> {
+                val dur = params.optLong("duration_ms", 300)
+                runBlockingExec {
                     ActionExecutor.swipe(
                         params.optInt("x1"), params.optInt("y1"),
-                        params.optInt("x2"), params.optInt("y2"),
-                        dur,
-                    ) { cont.resume(it) {} }
+                        params.optInt("x2"), params.optInt("y2"), dur, it,
+                    )
                 }
-                "input_text" -> {
-                    ActionExecutor.inputText(params.optString("text")) { cont.resume(it) {} }
-                }
-                "press_key" -> {
-                    val key = params.optString("key").uppercase()
+            }
+            "input_text" -> {
+                runBlockingExec { ActionExecutor.inputText(params.optString("text"), it) }
+            }
+            "press_key" -> {
+                val key = params.optString("key").uppercase()
+                runBlockingExec {
                     when (key) {
-                        "HOME" -> ActionExecutor.pressHome { cont.resume(it) {} }
-                        "BACK" -> ActionExecutor.pressBack { cont.resume(it) {} }
-                        "RECENT" -> ActionExecutor.pressRecents { cont.resume(it) {} }
-                        "ENTER" -> ActionExecutor.inputText("\n") { cont.resume(it) {} }
-                        else -> cont.resume(false) {}
+                        "HOME" -> ActionExecutor.pressHome(it)
+                        "BACK" -> ActionExecutor.pressBack(it)
+                        "RECENT" -> ActionExecutor.pressRecents(it)
+                        "ENTER" -> ActionExecutor.inputText("\n", it)
+                        else -> it(false)
                     }
                 }
-                "launch_app" -> {
-                    val srv = LldroidAccessibilityService.instance
-                    if (srv != null) {
-                        ActionExecutor.launchApp(srv, params.optString("package")) {
-                            cont.resume(it) {}
-                        }
-                    } else {
-                        cont.resume(false) {}
-                    }
-                }
-                "wait" -> {
-                    delay(params.optLong("ms", 1000))
-                    cont.resume(true) {}
-                }
-                "screenshot" -> {
-                    ActionExecutor.screenshot { cont.resume(it == "OK") {} }
-                }
-                "done", "fail" -> cont.resume(true) {}
-                else -> cont.resume(false) {}
+            }
+            "launch_app" -> {
+                val srv = LldroidAccessibilityService.instance ?: return false
+                runBlockingExec { ActionExecutor.launchApp(srv, params.optString("package"), it) }
+            }
+            "screenshot" -> {
+                runBlockingExecStr { ActionExecutor.screenshot(it) } == "OK"
+            }
+            "done", "fail" -> true
+            else -> false
+        }
+    }
+
+    private inline fun runBlockingExec(crossinline block: ((Boolean) -> Unit) -> Unit): Boolean {
+        var result = false
+        val lock = Object()
+        block { r ->
+            synchronized(lock) {
+                result = r
+                lock.notify()
             }
         }
+        synchronized(lock) { lock.wait(5000) }
+        return result
+    }
+
+    private inline fun runBlockingExecStr(crossinline block: ((String) -> Unit) -> Unit): String {
+        var result = ""
+        val lock = Object()
+        block { r ->
+            synchronized(lock) {
+                result = r
+                lock.notify()
+            }
+        }
+        synchronized(lock) { lock.wait(5000) }
+        return result
     }
 
     private suspend fun callLLM(prompt: String): String {
@@ -223,7 +240,7 @@ What action should I take next? Respond ONLY with JSON.
 
         val response = withContext(Dispatchers.IO) { client.newCall(request).execute() }
         val responseBody = response.body?.string() ?: throw Exception("Empty response")
-        if (!response.isSuccessful) throw Exception("API ${response.code}: $responseBody")
+        if (!response.isSuccessful) throw Exception("API ${response.code}")
         val json = JSONObject(responseBody)
         return json.getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").getString("content")
