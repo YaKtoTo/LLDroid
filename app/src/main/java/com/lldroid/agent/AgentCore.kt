@@ -7,9 +7,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 object AgentCore {
     private const val API_KEY = ""
@@ -102,41 +102,34 @@ object AgentCore {
     private fun summarizeUi(xml: String): String {
         if (xml.isBlank()) return "(UI tree unavailable)"
         val sb = StringBuilder()
-        val packageName = Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1) ?: ""
-        if (packageName.isNotEmpty()) sb.appendLine("App: $packageName")
+        val pkg = Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1) ?: ""
+        if (pkg.isNotEmpty()) sb.appendLine("App: $pkg")
 
-        var elementIndex = 0
+        var idx = 0
         var depth = 0
         for (line in xml.lines()) {
             if (line.contains("<node") && !line.contains("/>")) depth++
 
             val clickable = line.contains("clickable=\"true\"")
             val text = Regex("""text="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
-            val contentDesc = Regex("""content-desc="([^"]*)"""").find(line)
-                ?.groupValues?.getOrNull(1) ?: ""
-            val resourceId = Regex("""resource-id="([^"]*)"""").find(line)
-                ?.groupValues?.getOrNull(1) ?: ""
-            val className = Regex("""class="[^.]*\.(\w+)"""").find(line)
-                ?.groupValues?.getOrNull(1) ?: ""
-            val boundsMatch = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
-            val cx = boundsMatch?.let {
-                (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2
-            } ?: 0
-            val cy = boundsMatch?.let {
-                (it.groupValues[2].toInt() + it.groupValues[4].toInt()) / 2
-            } ?: 0
+            val desc = Regex("""content-desc="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val rid = Regex("""resource-id="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val cls = Regex("""class="[^.]*\.(\w+)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val bm = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
+            val cx = bm?.let { (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2 } ?: 0
+            val cy = bm?.let { (it.groupValues[2].toInt() + it.groupValues[4].toInt()) / 2 } ?: 0
 
-            val label = text.ifBlank { contentDesc.ifBlank { className } }
+            val label = text.ifBlank { desc.ifBlank { cls } }
             if (clickable || label.isNotBlank()) {
                 val indent = "  ".repeat(depth.coerceAtMost(4))
-                val rid = resourceId.takeLast(30).let { if (it.isNotEmpty()) " #$it" else "" }
+                val ridShort = rid.takeLast(30).let { if (it.isNotEmpty()) " #$it" else "" }
                 val type = if (clickable) "CLICK" else "TEXT"
-                sb.appendLine("$indent[$elementIndex] $type \"$label\"$rid @ ($cx,$cy)")
-                elementIndex++
+                sb.appendLine("$indent[$idx] $type \"$label\"$ridShort @ ($cx,$cy)")
+                idx++
             }
             if (line.contains("/>")) depth--
         }
-        if (elementIndex == 0) sb.appendLine("  (no interactive elements visible)")
+        if (idx == 0) sb.appendLine("  (no interactive elements visible)")
         return sb.toString()
     }
 
@@ -156,9 +149,8 @@ object AgentCore {
     ): String {
         val stateNote = if (stateChange.isNotEmpty()) "\nSCREEN CHANGE: $stateChange" else ""
         return """
-You control a Xiaomi Android phone (1220x2712). Use AccessibilityService.
-Respond ONLY with a JSON object:
-{"action": "...", "params": {...}}
+You control an Android phone (1220x2712). Use AccessibilityService.
+Respond ONLY with JSON: {"action": "...", "params": {...}}
 
 ACTIONS:
   tap — {"x": int, "y": int}
@@ -173,13 +165,13 @@ ACTIONS:
 EXAMPLES:
   launch_app(com.android.chrome) -> done("opened")
   press_key(HOME) -> done("at home")
-  launch_app(com.android.vending) -> wait(2000) -> tap(search coords) -> wait(500) -> input_text(query)
+  launch_app(com.android.vending) -> wait(2000) -> tap(search field coordinates) -> wait(500) -> input_text(query)
 
 RULES:
-- Use EXACT coordinates from CURRENT UI
-- To open app not on screen: press HOME first
-- To search in app: tap search field FIRST, wait, then input_text
-- If action fails: try coordinates of a nearby element or different approach
+- Use EXACT coordinates from CURRENT UI below
+- To find app not on screen: press HOME first
+- To search: tap search field FIRST, wait, then input_text
+- If action fails: try different coordinates or approach
 - Only done() when task is fully complete
 
 CURRENT UI:$stateNote
@@ -198,8 +190,10 @@ Next action JSON:
         val text = jsonText.trim()
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        return try { JSONObject(text.substring(start, end + 1)) } catch (_: Exception) { null }
+        if (start in 0 until end) {
+            return try { JSONObject(text.substring(start, end + 1)) } catch (_: Exception) { null }
+        }
+        return null
     }
 
     private fun formatAction(name: String, params: JSONObject): String = when (name) {
@@ -218,50 +212,50 @@ Next action JSON:
         else -> "$name()"
     }
 
-    private fun runAction(name: String, params: JSONObject): Boolean = when (name) {
-        "tap" -> runBlockingExec { ActionExecutor.tap(params.optInt("x"), params.optInt("y"), it) }
-        "swipe" -> runBlockingExec {
-            ActionExecutor.swipe(
-                params.optInt("x1"), params.optInt("y1"),
-                params.optInt("x2"), params.optInt("y2"),
-                params.optLong("duration_ms", 300), it,
-            )
-        }
-        "input_text" -> runBlockingExec { ActionExecutor.inputText(params.optString("text"), it) }
-        "press_key" -> runBlockingExec {
-            when (params.optString("key").uppercase()) {
-                "HOME" -> ActionExecutor.pressHome(it)
-                "BACK" -> ActionExecutor.pressBack(it)
-                "RECENT" -> ActionExecutor.pressRecents(it)
-                else -> it(false)
+    private fun runAction(name: String, params: JSONObject): Boolean {
+        return when (name) {
+            "tap" -> runBlockingExec { ActionExecutor.tap(params.optInt("x"), params.optInt("y"), it) }
+            "swipe" -> runBlockingExec {
+                ActionExecutor.swipe(
+                    params.optInt("x1"), params.optInt("y1"),
+                    params.optInt("x2"), params.optInt("y2"),
+                    params.optLong("duration_ms", 300), it,
+                )
             }
+            "input_text" -> runBlockingExec { ActionExecutor.inputText(params.optString("text"), it) }
+            "press_key" -> runBlockingExec {
+                when (params.optString("key").uppercase()) {
+                    "HOME" -> ActionExecutor.pressHome(it)
+                    "BACK" -> ActionExecutor.pressBack(it)
+                    "RECENT" -> ActionExecutor.pressRecents(it)
+                    else -> it(false)
+                }
+            }
+            "launch_app" -> {
+                val pkg = params.optString("package")
+                if (pkg.isEmpty()) return false
+                val srv = LldroidAccessibilityService.instance ?: return false
+                runBlockingExec { ActionExecutor.launchApp(srv, pkg, it) }
+            }
+            "screenshot" -> runBlockingExecStr { ActionExecutor.screenshot(it) } == "OK"
+            "done", "fail" -> true
+            else -> false
         }
-        "launch_app" -> {
-            val pkg = params.optString("package")
-            if (pkg.isEmpty()) return false
-            val srv = LldroidAccessibilityService.instance ?: return false
-            runBlockingExec { ActionExecutor.launchApp(srv, pkg, it) }
-        }
-        "screenshot" -> runBlockingExecStr { ActionExecutor.screenshot(it) } == "OK"
-        "done", "fail" -> true
-        else -> false
     }
 
     private fun runBlockingExec(block: ((Boolean) -> Unit) -> Unit): Boolean {
         var result = false
-        var done = false
-        val lock = Any()
-        block { r -> synchronized(lock) { result = r; done = true; lock.notify() } }
-        synchronized(lock) { if (!done) lock.wait(3000) }
+        val latch = CountDownLatch(1)
+        block { r -> result = r; latch.countDown() }
+        latch.await(3, TimeUnit.SECONDS)
         return result
     }
 
     private fun runBlockingExecStr(block: ((String) -> Unit) -> Unit): String {
         var result = ""
-        var done = false
-        val lock = Any()
-        block { r -> synchronized(lock) { result = r; done = true; lock.notify() } }
-        synchronized(lock) { if (!done) lock.wait(3000) }
+        val latch = CountDownLatch(1)
+        block { r -> result = r; latch.countDown() }
+        latch.await(3, TimeUnit.SECONDS)
         return result
     }
 
