@@ -9,7 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.time.Duration.Companion.milliseconds
 
 object AgentCore {
     private const val API_KEY = ""
@@ -84,7 +83,7 @@ object AgentCore {
                     sb.appendLine("\nHard stuck — forcing recovery")
                     onStep("Forcing recovery...")
                     ActionExecutor.pressHome { }
-                    delay(1000.milliseconds)
+                    delay(1000L)
                     stuckCount = 0
                 }
             } else {
@@ -130,6 +129,7 @@ Respond ONLY with JSON:
         stepGoal: String, task: String, sb: StringBuilder,
     ): String {
         var lastAction = ""
+        var lastParams = ""
         var repeatCount = 0
         var prevScreen = LldroidAccessibilityService.getUiTree()
 
@@ -139,11 +139,11 @@ Respond ONLY with JSON:
             val uiSummary = summarizeUi(uiXml)
 
             val stuckNote: String = when {
-                uiXml == prevScreen && attempt > 1 ->
-                    "\nSTUCK WARNING: Screen unchanged after ${attempt - 1} attempts. Try different action."
+                repeatCount >= 2 ->
+                    "STUCK: Action repeated $repeatCount times with no effect. Try BACK or HOME to reset."
 
-                (lastAction.isNotEmpty() && repeatCount >= 2) ->
-                    "\nSTUCK WARNING: Action \"$lastAction\" repeated $repeatCount times with no effect. Try PRESS_BACK or HOME to reset."
+                uiXml == prevScreen && attempt > 1 ->
+                    "STUCK: Screen unchanged. Try different action."
 
                 else -> ""
             }
@@ -158,13 +158,15 @@ Respond ONLY with JSON:
 
             val actionName = action.optString("action")
             val params = action.optJSONObject("params") ?: JSONObject()
+            val paramsStr = params.toString()
 
-            if (actionName == stepAction(actionName, lastAction)) {
+            if (actionName == lastAction && paramsStr == lastParams) {
                 repeatCount++
             } else {
                 repeatCount = 0
             }
             lastAction = actionName
+            lastParams = paramsStr
 
             if (actionName == "done_step") {
                 sb.appendLine("  -> ${params.optString("summary", "OK")}")
@@ -198,16 +200,13 @@ Respond ONLY with JSON:
             if (!ok && !changed && attempt >= 2) {
                 sb.appendLine("  Auto-correcting: pressing BACK...")
                 ActionExecutor.pressBack { }
-                delay(500.milliseconds)
+                delay(500L)
             }
 
             if (ok && changed) return "ok"
         }
         return "ok"
     }
-
-    private fun stepAction(current: String, previous: String): Boolean =
-        current == previous && current in setOf("tap", "swipe")
 
     private suspend fun callExecutor(
         stepGoal: String, task: String, currentApp: String,
@@ -298,30 +297,32 @@ Respond ONLY with JSON.
         else -> "$name()"
     }
 
-    private fun executeAction(name: String, params: JSONObject): Boolean = when (name) {
-        "tap" -> exec { ActionExecutor.tap(params.optInt("x"), params.optInt("y"), it) }
-        "swipe" -> exec {
-            ActionExecutor.swipe(
-                params.optInt("x1"), params.optInt("y1"),
-                params.optInt("x2"), params.optInt("y2"),
-                params.optLong("duration_ms", 300), it,
-            )
-        }
-        "input_text" -> exec { ActionExecutor.inputText(params.optString("text"), it) }
-        "press_key" -> exec {
-            when (params.optString("key").uppercase()) {
-                "HOME" -> ActionExecutor.pressHome(it)
-                "BACK" -> ActionExecutor.pressBack(it)
-                else -> it(false)
+    private fun executeAction(name: String, params: JSONObject): Boolean {
+        return when (name) {
+            "tap" -> exec { ActionExecutor.tap(params.optInt("x"), params.optInt("y"), it) }
+            "swipe" -> exec {
+                ActionExecutor.swipe(
+                    params.optInt("x1"), params.optInt("y1"),
+                    params.optInt("x2"), params.optInt("y2"),
+                    params.optLong("duration_ms", 300), it,
+                )
             }
+            "input_text" -> exec { ActionExecutor.inputText(params.optString("text"), it) }
+            "press_key" -> exec {
+                when (params.optString("key").uppercase()) {
+                    "HOME" -> ActionExecutor.pressHome(it)
+                    "BACK" -> ActionExecutor.pressBack(it)
+                    else -> it(false)
+                }
+            }
+            "launch_app" -> {
+                val pkg = params.optString("package")
+                if (pkg.isEmpty()) return false
+                val srv = LldroidAccessibilityService.instance ?: return false
+                exec { ActionExecutor.launchApp(srv, pkg, it) }
+            }
+            else -> false
         }
-        "launch_app" -> {
-            val pkg = params.optString("package")
-            if (pkg.isEmpty()) return false
-            val srv = LldroidAccessibilityService.instance ?: return false
-            exec { ActionExecutor.launchApp(srv, pkg, it) }
-        }
-        else -> false
     }
 
     private fun exec(block: ((Boolean) -> Unit) -> Unit): Boolean {
