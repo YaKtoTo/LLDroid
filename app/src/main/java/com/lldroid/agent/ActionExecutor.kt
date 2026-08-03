@@ -16,7 +16,7 @@ object ActionExecutor {
         val srv = a11y ?: run { callback(false); return }
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 1))
             .build()
         srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(desc: GestureDescription?) { callback(true) }
@@ -42,16 +42,37 @@ object ActionExecutor {
     fun inputText(text: String, callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
         val root = srv.rootInActiveWindow ?: run { callback(false); return }
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: run {
-            root.recycle(); callback(false); return
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null) {
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text
+                )
+            }
+            val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            focused.recycle()
+            root.recycle()
+            callback(ok)
+            return
         }
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        val nodes = root.findAccessibilityNodeInfosByText("")
+        for (node in nodes) {
+            if (node.isEditable && node.isFocused) {
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text
+                    )
+                }
+                val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                node.recycle()
+                root.recycle()
+                callback(ok)
+                return
+            }
+            node.recycle()
         }
-        val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        focused.recycle()
         root.recycle()
-        callback(ok)
+        callback(false)
     }
 
     fun pressHome(callback: (Boolean) -> Unit) {
@@ -76,15 +97,24 @@ object ActionExecutor {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
                 callback(true)
-            } else {
-                val proc = Runtime.getRuntime().exec(
-                    arrayOf("monkey", "-p", packageName, "-c",
-                            "android.intent.category.LAUNCHER", "1")
-                )
-                proc.waitFor()
-                callback(proc.exitValue() == 0)
+                return
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {}
+        try {
+            val proc = Runtime.getRuntime().exec(
+                arrayOf("am", "start", "-n", "$packageName/.MainActivity")
+            )
+            proc.waitFor()
+            if (proc.exitValue() == 0) { callback(true); return }
+        } catch (_: Exception) {}
+        try {
+            val proc = Runtime.getRuntime().exec(
+                arrayOf("monkey", "-p", packageName, "-c",
+                        "android.intent.category.LAUNCHER", "1")
+            )
+            proc.waitFor()
+            callback(proc.exitValue() == 0)
+        } catch (_: Exception) {
             callback(false)
         }
     }

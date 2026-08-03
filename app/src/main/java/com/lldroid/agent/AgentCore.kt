@@ -106,22 +106,29 @@ object AgentCore {
 
     private fun buildPrompt(task: String, uiSummary: String, history: String): String {
         return """
-You control an Android device. Respond ONLY with a JSON object:
+You control an Android device (Xiaomi, 1220x2712, Play Store = com.android.vending).
+Use these actions via AccessibilityService. Respond ONLY with a JSON object:
 {
   "action": "<tap|swipe|input_text|press_key|launch_app|wait|screenshot|done|fail>",
   "params": { ... }
 }
 
-Params per action:
-  tap: {"x": int, "y": int}
+Params:
+  tap: {"x": int, "y": int} — tap at coordinates from CURRENT UI list
   swipe: {"x1": int, "y1": int, "x2": int, "y2": int, "duration_ms": int}
-  input_text: {"text": str}
-  press_key: {"key": "BACK"|"HOME"|"ENTER"|"RECENT"}
+  input_text: {"text": str} — type into already-focused field
+  press_key: {"key": "BACK"|"HOME"}
   launch_app: {"package": str}
   wait: {"ms": int}
-  screenshot: {}
   done: {"summary": str}
   fail: {"reason": str}
+
+IMPORTANT:
+- Use element coordinates from CURRENT UI below
+- To open an app: use launch_app with its package name
+- To search in Play Store: launch_app("com.android.vending"), wait(2000), tap on search bar (find its coords in CURRENT UI), wait(500), input_text("query")
+- If you don't see the app icon: press HOME to go home, then find it
+- If an action fails, try a different approach
 
 CURRENT UI:
 $uiSummary
