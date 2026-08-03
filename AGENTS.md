@@ -1,0 +1,77 @@
+# AGENTS.md — LLDroid project guide for AI agents
+
+## Two separate codebases
+
+| Stack | Language | Entry | Build | Tests |
+|-------|----------|-------|-------|-------|
+| **Python core** | Python 3.11+ | `src/main.py` | `pip install -r requirements.txt` | `pytest tests/` |
+| **Android app** | Kotlin 1.9.24 | `app/src/main/java/.../AgentCore.kt` | Android Studio or `./gradlew assembleDebug` | — |
+
+These are **independent**. The Android app has its own agent loop in Kotlin (`AgentCore.kt`) that calls DeepSeek API directly — it does NOT depend on the Python core. The Python core has a CLI + HTTP server mode for PC-based control.
+
+## Python core commands
+
+```bash
+# Always in this order
+.venv\Scripts\ruff.exe check src/ tests/     # lint (must pass first)
+.venv\Scripts\mypy.exe src/                   # typecheck (strict mode)
+.venv\Scripts\pytest.exe tests/ -q            # 144 tests
+
+# Run on PC with ADB-connected phone
+python -m src.main --task "Open Chrome"
+
+# Run as HTTP server (app integration via localhost:8765)
+python -m src.main --server --port 8765
+```
+
+**Strict config:** `mypy` strict mode ON, `ruff` with `line-length=100`. Do NOT skip linting.
+
+## Android app constraints (DO NOT BLINDLY BUMP)
+
+| Component | Version | Why locked |
+|-----------|---------|-----------|
+| Kotlin | 1.9.24 | 2.0+ requires Compose Compiler plugin (conflicts) |
+| Gradle | 8.10 | 9.5.1 works too. 9.6.1 breaks AGP 8.7.0 |
+| AGP | 8.7.0 | Must stay in sync with Gradle |
+| Compose compiler | 1.5.14 | Must match Kotlin 1.9.x |
+| compileSdk | 35 | `android-35` and `android-36` are installed. `37` needs `android-37.0` directory |
+
+**Critical:** Open `C:\WorkData\LLDroid` (root, not `app/`) in Android Studio. The `settings.gradle.kts` in root includes the `:app` module.
+
+**Build:** `./gradlew assembleDebug` from root. Or use Android Studio GUI.
+
+**Before running on device:** Enable Accessibility Service for LLDroid (Settings → Accessibility → LLDroid → ON).
+
+**API key:** Set in `AgentCore.kt` line `private const val API_KEY = ""`. Default: DeepSeek `sk-...`.
+
+## .env configuration
+
+```
+LLM_MODEL=deepseek              # gemini|claude|openai|deepseek
+DEEPSEEK_MODEL=deepseek-v4-pro  # deepseek-v4-flash|deepseek-v4-pro
+ENVIRONMENT=pcadb               # auto|mock|pcadb|termux|native
+SAFETY_MODE=permissive
+```
+
+PCADB mode requires `adb devices` showing a connected phone.
+
+## Key architecture notes
+
+- **Python Environment layer** (`src/environment.py`): abstract interface with 4 backends — `MockEnvironment` (PC testing), `PCADBEnvironment` (PC→ADB→phone), `TermuxEnvironment` (on-device), `NativeAppEnvironment` (stub)
+- **Android AgentCore** (`app/.../AgentCore.kt`): full agent loop in Kotlin — UI tree via `AccessibilityService` → LLM via OkHttp → actions via `dispatchGesture`/`performAction`/`startActivity`. No Python runtime needed.
+- **AccessibilityService** (`LldroidAccessibilityService.kt`): provides UI tree as XML string and `dispatchGesture` for taps/swipes. Singleton accessor: `LldroidAccessibilityService.instance`.
+- **STATUS.md** must be updated before every commit.
+
+## Files that break things if touched wrong
+
+- `gradle/wrapper/gradle-wrapper.properties` — Gradle version. Never use 9.6+ with AGP 8.7.
+- `app/build.gradle.kts` — if adding Compose plugin separately (Kotlin 2.0+), it conflicts with `kotlin-android`.
+- `.env` — gitignored. `.env.example` is the template.
+- `settings.gradle.kts` — must be at root, includes `:app`.
+
+## Repository conventions
+
+- All commits in Russian (project language)
+- `docs/STATUS.md` updated before each push
+- Python: `ruff` → `mypy` → `pytest` before commit
+- Android: compile before commit (no automated JVM tests yet)
