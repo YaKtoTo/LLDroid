@@ -1,21 +1,71 @@
 package com.lldroid.agent
 
-import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 
 object AgentCore {
     private const val API_KEY = ""
-    private const val MODEL = "deepseek"
+    private const val API_URL = "https://api.deepseek.com/chat/completions"
+    private const val MODEL = "deepseek-chat"
+
+    private val client = OkHttpClient()
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun execute(task: String): String {
         return withContext(Dispatchers.IO) {
             try {
-                val py = Python.getInstance()
-                val module = py.getModule("bridge")
-                module.callAttr("run_agent", task, API_KEY, MODEL).toString()
+                val systemPrompt = """
+You are an Android automation agent. You control a mobile device.
+The user gives you a task. You respond with a plan — a sequence of actions
+to accomplish the task. Use only these actions:
+  tap(x, y), swipe(x1, y1, x2, y2), input_text("text"),
+  press_key("HOME"|"BACK"|"ENTER"), launch_app("package"),
+  wait(ms), screenshot, done(summary), fail(reason)
+
+Respond ONLY with a JSON object: {"plan": [...], "reasoning": "..."}
+""".trimIndent()
+
+                val messages = JSONObject().apply {
+                    put("model", MODEL)
+                    put("messages", org.json.JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("role", "system")
+                            put("content", systemPrompt)
+                        })
+                        put(JSONObject().apply {
+                            put("role", "user")
+                            put("content", "Task: $task")
+                        })
+                    })
+                    put("max_tokens", 1024)
+                }
+
+                val body = messages.toString().toRequestBody(jsonMediaType)
+                val request = Request.Builder()
+                    .url(API_URL)
+                    .addHeader("Authorization", "Bearer $API_KEY")
+                    .addHeader("Content-Type", "application/json")
+                    .post(body)
+                    .build()
+
+                val response = client.newCall(request).execute()
+                val responseBody = response.body?.string() ?: "No response"
+
+                if (!response.isSuccessful) {
+                    "API Error ${response.code}: $responseBody"
+                } else {
+                    val json = JSONObject(responseBody)
+                    val choice = json.getJSONArray("choices").getJSONObject(0)
+                    val content = choice.getJSONObject("message").getString("content")
+                    "Task: $task\n\nAgent response:\n$content"
+                }
             } catch (e: Exception) {
-                "Error: ${e.message}\n\n${e.stackTraceToString()}"
+                "Error: ${e.message}"
             }
         }
     }
