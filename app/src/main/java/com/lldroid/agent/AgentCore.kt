@@ -8,6 +8,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 object AgentCore {
     private const val API_KEY = ""
@@ -74,7 +76,6 @@ object AgentCore {
 
             val ok = runAction(actionName, params)
             val newUiXml = LldroidAccessibilityService.getUiTree()
-            val newSummary = summarizeUi(newUiXml)
             val changeNote = detectChange(uiXml, newUiXml)
 
             val status = if (ok) "OK" else "FAIL"
@@ -93,33 +94,31 @@ object AgentCore {
             }
 
             prevUi = newUiXml
-            delay(800)
+            delay(800.milliseconds)
         }
         sb.appendLine("\nTIMEOUT: max $MAX_STEPS steps reached")
     }
 
     private fun summarizeUi(xml: String): String {
-        if (xml.isBlank()) return "(UI tree unavailable — enable Accessibility Service)"
+        if (xml.isBlank()) return "(UI tree unavailable)"
         val sb = StringBuilder()
         val packageName = Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1) ?: ""
         if (packageName.isNotEmpty()) sb.appendLine("App: $packageName")
 
         var elementIndex = 0
-        val lines = xml.lines()
         var depth = 0
-        for (line in lines) {
-            if (line.contains("/>")) depth--
+        for (line in xml.lines()) {
             if (line.contains("<node") && !line.contains("/>")) depth++
+
             val clickable = line.contains("clickable=\"true\"")
-            val textMatch = Regex("""text="([^"]*)"""").find(line)
-            val text = textMatch?.groupValues?.getOrNull(1) ?: ""
+            val text = Regex("""text="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
             val contentDesc = Regex("""content-desc="([^"]*)"""").find(line)
                 ?.groupValues?.getOrNull(1) ?: ""
             val resourceId = Regex("""resource-id="([^"]*)"""").find(line)
                 ?.groupValues?.getOrNull(1) ?: ""
             val className = Regex("""class="[^.]*\.(\w+)"""").find(line)
                 ?.groupValues?.getOrNull(1) ?: ""
-            val boundsMatch = Regex("""bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"""").find(line)
+            val boundsMatch = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
             val cx = boundsMatch?.let {
                 (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2
             } ?: 0
@@ -135,6 +134,7 @@ object AgentCore {
                 sb.appendLine("$indent[$elementIndex] $type \"$label\"$rid @ ($cx,$cy)")
                 elementIndex++
             }
+            if (line.contains("/>")) depth--
         }
         if (elementIndex == 0) sb.appendLine("  (no interactive elements visible)")
         return sb.toString()
@@ -144,11 +144,11 @@ object AgentCore {
         if (before.isBlank() || after.isBlank()) return ""
         val pkgBefore = Regex("""package="([^"]*)"""").find(before)?.groupValues?.get(1) ?: ""
         val pkgAfter = Regex("""package="([^"]*)"""").find(after)?.groupValues?.get(1) ?: ""
-        if (pkgBefore != pkgAfter) return "app changed: $pkgBefore -> $pkgAfter"
+        if (pkgBefore != pkgAfter) return "app: $pkgBefore -> $pkgAfter"
         val cntBefore = Regex("text=\"").findAll(before).count()
         val cntAfter = Regex("text=\"").findAll(after).count()
-        if (cntBefore != cntAfter) return "elements changed: $cntBefore -> $cntAfter text"
-        return if (before == after) "no visible change (action may have failed)" else "screen updated"
+        if (cntBefore != cntAfter) return "texts: $cntBefore -> $cntAfter"
+        return if (before == after) "no change" else "updated"
     }
 
     private fun buildPrompt(
@@ -156,35 +156,31 @@ object AgentCore {
     ): String {
         val stateNote = if (stateChange.isNotEmpty()) "\nSCREEN CHANGE: $stateChange" else ""
         return """
-You control a Xiaomi Android phone (1220x2712). Use AccessibilityService to interact.
+You control a Xiaomi Android phone (1220x2712). Use AccessibilityService.
 Respond ONLY with a JSON object:
 {"action": "...", "params": {...}}
 
-AVAILABLE ACTIONS:
-  tap — tap element by its [N] coordinates: {"x": int, "y": int}
-  swipe — scroll: {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":300}
-  input_text — type into focused field: {"text": str}
-  press_key — system key: {"key": "HOME"|"BACK"}
-  launch_app — open app: {"package": str}
-  wait — pause: {"ms": int}
-  done — task complete: {"summary": str}
-  fail — cannot complete: {"reason": str}
+ACTIONS:
+  tap — {"x": int, "y": int}
+  swipe — {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":300}
+  input_text — {"text": str}
+  press_key — {"key": "HOME"|"BACK"}
+  launch_app — {"package": str}
+  wait — {"ms": int}
+  done — {"summary": str}
+  fail — {"reason": str}
 
 EXAMPLES:
-  "Open Chrome": launch_app(com.android.chrome) -> done("opened")
-  "Go home": press_key(HOME) -> done("at home screen")
-  "Search Play Store for Spotify":
-    launch_app(com.android.vending) -> wait(2000) ->
-    tap(N of search bar) -> wait(500) -> input_text("Spotify") -> done("searched")
-  "Scroll down": swipe(x1, 1500, x2, 500)
+  launch_app(com.android.chrome) -> done("opened")
+  press_key(HOME) -> done("at home")
+  launch_app(com.android.vending) -> wait(2000) -> tap(search coords) -> wait(500) -> input_text(query)
 
 RULES:
-- Use EXACT coordinates from CURRENT UI (the [N] elements with @ coordinates)
-- To open app: launch_app, then if not found — press HOME first
-- To search: tap search box FIRST, wait, then input_text
-- If action fails: try different coordinates or approach
-- If 2 taps fail: the element may have moved, get fresh UI next step
-- Only use done() when confident task is complete
+- Use EXACT coordinates from CURRENT UI
+- To open app not on screen: press HOME first
+- To search in app: tap search field FIRST, wait, then input_text
+- If action fails: try coordinates of a nearby element or different approach
+- Only done() when task is fully complete
 
 CURRENT UI:$stateNote
 $uiSummary
@@ -251,19 +247,19 @@ Next action JSON:
         else -> false
     }
 
-    private inline fun runBlockingExec(crossinline block: ((Boolean) -> Unit) -> Unit): Boolean {
+    private fun runBlockingExec(block: ((Boolean) -> Unit) -> Unit): Boolean {
         var result = false
         var done = false
-        val lock = Object()
+        val lock = Any()
         block { r -> synchronized(lock) { result = r; done = true; lock.notify() } }
         synchronized(lock) { if (!done) lock.wait(3000) }
         return result
     }
 
-    private inline fun runBlockingExecStr(crossinline block: ((String) -> Unit) -> Unit): String {
+    private fun runBlockingExecStr(block: ((String) -> Unit) -> Unit): String {
         var result = ""
         var done = false
-        val lock = Object()
+        val lock = Any()
         block { r -> synchronized(lock) { result = r; done = true; lock.notify() } }
         synchronized(lock) { if (!done) lock.wait(3000) }
         return result
