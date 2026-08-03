@@ -111,7 +111,7 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
 Each step describes WHAT to do, not HOW (executor handles details).
 Max 8 steps.
 """.trimIndent()
-        return callLLM(prompt, 256)
+        return callLLM(prompt, 512)
     }
 
     private fun parsePlan(response: String): List<String> {
