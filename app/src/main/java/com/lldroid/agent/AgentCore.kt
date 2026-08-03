@@ -103,13 +103,16 @@ object AgentCore {
 
     private suspend fun callPlanner(task: String, currentApp: String): String {
         val prompt = """
-You are an Android automation agent. Create a plan for: $task
-You are currently in app: ${currentApp.ifBlank { "unknown" }}
+You are an Android automation agent. Your goal: $task
+You are currently in: ${currentApp.ifBlank { "unknown" }}
 
-Think step by step. What needs to happen to complete this task?
+Analyze what needs to happen. Break it into high-level steps.
+Use natural language, be specific.
+Important: the Executor will handle finding UI elements and coordinates.
+You only need to decide WHAT to do, not HOW.
+
 Respond with JSON: {"plan": ["step1", "step2", ...]}
-Each step describes WHAT to do, not HOW (executor handles details).
-Max 8 steps.
+Example: {"plan": ["Go to home screen", "Open Play Store", "Search for WhatsApp", "Tap Install button", "Wait for installation", "Open WhatsApp"]}
 """.trimIndent()
         return callLLM(prompt, 512)
     }
@@ -234,19 +237,30 @@ Max 8 steps.
         uiSummary: String, stuckNote: String,
     ): String {
         val prompt = """
-You control an Android device. Overall task: "$task"
-Current sub-goal: $stepGoal
-You are in app: ${currentApp.ifBlank { "unknown" }}. Screen elements are listed below.
+You are controlling an Android phone. 
+Overall task: "$task"
+What you need to accomplish now: $stepGoal
+Current app: ${currentApp.ifBlank { "unknown"}} 
 
-Respond with JSON:
-{"thinking": "what I observe and plan to do",
+The UI elements visible on screen are listed below. Use THEIR exact coordinates.
+If there's a search bar, tap it before typing. If there's a button, tap its coordinates.
+
+Respond ONLY with:
+{"thinking": "describe what you see and your plan",
  "action": "tap|swipe|input_text|press_key|launch_app|wait|done_step|fail_step",
  "params": {...}}
 
-Actions: tap(x,y), swipe(x1,y1,x2,y2), input_text(text), press_key(HOME|BACK), 
-         launch_app(package), wait(ms), done_step, fail_step
+Available params per action:
+  tap — {"x": int, "y": int}
+  swipe — {"x1":int,"y1":int,"x2":int,"y2":int}
+  input_text — {"text": str}
+  press_key — {"key": "HOME"|"BACK"}
+  launch_app — {"package": str}  
+  wait — {"ms": int}
+  done_step — {"summary": str}
+  fail_step — {"reason": str}
 
-${if (stuckNote.isNotEmpty()) "NOTE: $stuckNote" else ""}
+${if (stuckNote.isNotEmpty()) "NOTE: $stuckNote. Try a DIFFERENT approach." else ""}
 
 UI elements:
 $uiSummary""".trimIndent()
