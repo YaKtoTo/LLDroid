@@ -81,7 +81,9 @@ object AgentCore {
             }
 
             val newUiXml = LldroidAccessibilityService.getUiTree()
-            if (newUiXml == prevScreen) {
+            val screenChanged = extractPackage(newUiXml) != extractPackage(prevScreen) ||
+                    newUiXml.length != prevScreen.length
+            if (!screenChanged) {
                 stuckCount++
                 if (stuckCount >= 3) {
                     Log.d("LLDroid", "ERROR: Hard stuck after 3 attempts — forcing HOME")
@@ -202,7 +204,8 @@ Respond ONLY with JSON:
             val status = if (ok) "OK" else "FAIL"
 
             val newScreen = LldroidAccessibilityService.getUiTree()
-            val changed = newScreen != prevScreen
+            val changed = extractPackage(newScreen) != extractPackage(prevScreen) ||
+                    newScreen.length != prevScreen.length
             prevScreen = newScreen
             Log.d("LLDroid", "RESULT: $status changed=$changed")
 

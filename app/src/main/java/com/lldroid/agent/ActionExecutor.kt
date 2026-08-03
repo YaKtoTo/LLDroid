@@ -18,17 +18,15 @@ object ActionExecutor {
         if (srv == null) { callback(false); return }
 
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 100)
+        val stroke = GestureDescription.StrokeDescription(path, 0, 1)
         val gesture = GestureDescription.Builder()
             .addStroke(stroke)
             .build()
-        val dispatched = srv.dispatchGesture(gesture,
-            object : AccessibilityService.GestureResultCallback() {
-                override fun onCompleted(desc: GestureDescription?) { callback(true) }
-                override fun onCancelled(desc: GestureDescription?) { callback(false) }
-            }, null)
+        val dispatched = srv.dispatchGesture(gesture, null, null)
         if (!dispatched) {
             tryClickNode(srv, x, y, callback)
+        } else {
+            callback(true)
         }
     }
 
