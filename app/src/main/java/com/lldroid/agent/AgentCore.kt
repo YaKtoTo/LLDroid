@@ -251,34 +251,41 @@ $uiSummary""".trimIndent()
     private fun summarizeUi(xml: String): String {
         if (xml.isBlank()) return "(UI tree unavailable)"
         val sb = StringBuilder()
+        val lines = xml.lines()
         var idx = 0
-        for (line in xml.lines()) {
+        for (line in lines) {
+            val bm = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line) ?: continue
+            val cx = (bm.groupValues[1].toInt() + bm.groupValues[3].toInt()) / 2
+            val cy = (bm.groupValues[2].toInt() + bm.groupValues[4].toInt()) / 2
+
             val clickable = line.contains("clickable=\"true\"")
-            val text = (Regex("""text="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
-                ?: Regex("""text='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
-            val desc = (Regex("""content-desc="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
-                ?: Regex("""content-desc='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
-            val rid = Regex("""resource-id="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
-                ?: Regex("""resource-id='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: ""
-            val bm = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
-            val cx = bm?.let { (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2 } ?: 0
-            val cy = bm?.let { (it.groupValues[2].toInt() + it.groupValues[4].toInt()) / 2 } ?: 0
-            val label = text.ifBlank { desc }
             val editable = line.contains("editable=\"true\"")
+            val focusable = line.contains("focusable=\"true\"")
+
+            val text = (Regex("""text="([^"]*)"""").find(line)?.groupValues?.getOrNull(1)
+                ?: Regex("""text='([^']*)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
+            val desc = (Regex("""content-desc="([^"]*)"""").find(line)?.groupValues?.getOrNull(1)
+                ?: Regex("""content-desc='([^']*)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
+            val rid = (Regex("""resource-id="([^"]*)"""").find(line)?.groupValues?.getOrNull(1)
+                ?: Regex("""resource-id='([^']*)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
+            val cls = Regex("""class="[^.]*\.(\w+)"""").find(line)?.groupValues?.getOrNull(1)
+                ?: Regex("""class='[^.]*\.(\w+)'""").find(line)?.groupValues?.getOrNull(1) ?: ""
+
             val type = when {
-                editable -> "INPUT"
+                editable -> "EDIT"
                 clickable -> "BTN"
+                focusable -> "FOCUS"
                 text.isNotEmpty() -> "TXT"
                 desc.isNotEmpty() -> "DESC"
-                else -> ""
+                cls.isNotEmpty() -> cls.uppercase()
+                else -> continue
             }
-            if (type.isNotEmpty() && label.length < 80) {
-                val ridShort = rid.takeLast(20)
-                val ridLabel = if (ridShort.isNotEmpty()) " #$ridShort" else ""
-                sb.appendLine("[$idx] $type \"$label\"$ridLabel @ ($cx,$cy)")
-                idx++
-            }
-            if (idx >= 30) { sb.appendLine("... ($idx elements, truncated)"); break }
+            val label = text.ifBlank { desc.ifBlank { "" } }
+            val labelStr = if (label.length > 50) label.take(47) + "..." else label
+            val ridShort = rid.takeLast(25).let { if (it.isNotEmpty()) " #$it" else "" }
+            sb.appendLine("[$idx] $type \"$labelStr\"$ridShort @ ($cx,$cy)")
+            idx++
+            if (idx >= 40) { sb.appendLine("... (${lines.size} lines total, truncated)"); break }
         }
         if (idx == 0) sb.appendLine("(no elements)")
         return sb.toString()
