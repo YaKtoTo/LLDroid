@@ -48,8 +48,34 @@ class LldroidAccessibilityService : AccessibilityService() {
             val sb = StringBuilder()
             val pkg = root.packageName?.toString() ?: ""
             sb.appendLine("App: $pkg")
-            srv.summarizeNode(root, sb, intArrayOf(0))
+            val nodes = root.findAccessibilityNodeInfosByText("")
+            var idx = 0
+            for (node in nodes) {
+                val rect = android.graphics.Rect()
+                node.getBoundsInScreen(rect)
+                val cx = (rect.left + rect.right) / 2
+                val cy = (rect.top + rect.bottom) / 2
+                val text = node.text?.toString() ?: ""
+                val desc = node.contentDescription?.toString() ?: ""
+                val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
+                val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+                val label = text.ifBlank { desc.ifBlank { "" } }
+                if (node.isClickable || node.isEditable || label.isNotEmpty()) {
+                    val t = when {
+                        node.isEditable -> "EDIT"
+                        node.isClickable -> "BTN"
+                        desc.isNotEmpty() -> "DESC"
+                        else -> "TXT"
+                    }
+                    val r = if (rid.isNotEmpty()) " #$rid" else ""
+                    sb.appendLine("[$idx] $t \"${label.take(40)}\"$r @ ($cx,$cy)")
+                    idx++
+                }
+                if (idx >= 35) break
+            }
+            nodes.forEach { it.recycle() }
             root.recycle()
+            if (idx == 0) sb.appendLine("(no visible elements)")
             return sb.toString()
         }
     }
