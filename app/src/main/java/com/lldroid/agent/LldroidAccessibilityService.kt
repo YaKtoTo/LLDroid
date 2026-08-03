@@ -48,35 +48,43 @@ class LldroidAccessibilityService : AccessibilityService() {
             val sb = StringBuilder()
             val pkg = root.packageName?.toString() ?: ""
             sb.appendLine("App: $pkg")
-            val nodes = root.findAccessibilityNodeInfosByText("")
-            var idx = 0
-            for (node in nodes) {
-                val rect = android.graphics.Rect()
-                node.getBoundsInScreen(rect)
-                val cx = (rect.left + rect.right) / 2
-                val cy = (rect.top + rect.bottom) / 2
-                val text = node.text?.toString() ?: ""
-                val desc = node.contentDescription?.toString() ?: ""
-                val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
-                val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-                val label = text.ifBlank { desc.ifBlank { "" } }
-                if (node.isClickable || node.isEditable || label.isNotEmpty()) {
-                    val t = when {
-                        node.isEditable -> "EDIT"
-                        node.isClickable -> "BTN"
-                        desc.isNotEmpty() -> "DESC"
-                        else -> "TXT"
-                    }
-                    val r = if (rid.isNotEmpty()) " #$rid" else ""
-                    sb.appendLine("[$idx] $t \"${label.take(40)}\"$r @ ($cx,$cy)")
-                    idx++
-                }
-                if (idx >= 35) break
-            }
-            nodes.forEach { it.recycle() }
+            val idx = intArrayOf(0)
+            collectNodes(root, sb, idx)
             root.recycle()
-            if (idx == 0) sb.appendLine("(no visible elements)")
+            if (idx[0] == 0) sb.appendLine("(no elements)")
             return sb.toString()
+        }
+
+        private fun collectNodes(
+            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray,
+        ) {
+            val rect = android.graphics.Rect()
+            node.getBoundsInScreen(rect)
+            val cx = (rect.left + rect.right) / 2
+            val cy = (rect.top + rect.bottom) / 2
+            val text = node.text?.toString() ?: ""
+            val desc = node.contentDescription?.toString() ?: ""
+            val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+
+            if (node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()) {
+                val type = when {
+                    node.isEditable -> "EDIT"
+                    node.isClickable -> "BTN"
+                    desc.isNotEmpty() -> "DESC"
+                    else -> "TXT"
+                }
+                val label = text.ifBlank { desc }
+                val rt = if (rid.isNotEmpty()) " #$rid" else ""
+                sb.appendLine("[${idx[0]}] $type \"${label.take(45)}\"$rt @ ($cx,$cy)")
+                idx[0]++
+            }
+            if (idx[0] >= 35) return
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: break
+                collectNodes(child, sb, idx)
+                child.recycle()
+                if (idx[0] >= 35) return
+            }
         }
     }
 

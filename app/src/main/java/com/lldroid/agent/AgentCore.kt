@@ -111,7 +111,7 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
 Each step describes WHAT to do, not HOW (executor handles details).
 Max 8 steps.
 """.trimIndent()
-        return callLLM(prompt, 512)
+        return callLLM(prompt, 256)
     }
 
     private fun parsePlan(response: String): List<String> {
@@ -250,7 +250,7 @@ ${if (stuckNote.isNotEmpty()) "NOTE: $stuckNote" else ""}
 
 UI elements:
 $uiSummary""".trimIndent()
-        return callLLM(prompt, 1024)
+        return callLLM(prompt, 2048)
     }
 
     private fun summarizeUi(xml: String): String {
