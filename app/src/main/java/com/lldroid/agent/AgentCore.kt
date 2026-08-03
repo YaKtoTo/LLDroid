@@ -357,6 +357,7 @@ $uiSummary""".trimIndent()
     }
 
     private suspend fun callLLM(prompt: String, maxTokens: Int): String {
+        Log.d("LLDroid", "REQ: ${prompt.take(200)}")
         val body = JSONObject().apply {
             put("model", MODEL)
             put("messages", JSONArray().apply {
