@@ -120,11 +120,11 @@ class LldroidAccessibilityService : AccessibilityService() {
 
         sb.append("${indent}<node")
         sb.append(" index=\"0\"")
-        sb.append(" text=\"${node.text?.toString()?.replace("\"", "\\\"") ?: ""}\"")
+        sb.append(" text=\"${node.text?.toString()?.replace("&", "&amp;")?.replace("<", "&lt;")?.replace(">", "&gt;")?.replace("\"", "&quot;") ?: ""}\"")
         sb.append(" resource-id=\"${node.viewIdResourceName ?: ""}\"")
         sb.append(" class=\"${node.className ?: ""}\"")
         sb.append(" package=\"${node.packageName ?: ""}\"")
-        sb.append(" content-desc=\"${node.contentDescription?.toString()?.replace("\"", "\\\"") ?: ""}\"")
+        sb.append(" content-desc=\"${node.contentDescription?.toString()?.replace("&", "&amp;")?.replace("<", "&lt;")?.replace(">", "&gt;")?.replace("\"", "&quot;") ?: ""}\"")
         sb.append(" checkable=\"${node.isCheckable}\"")
         sb.append(" checked=\"${node.isChecked}\"")
         sb.append(" clickable=\"${node.isClickable}\"")
