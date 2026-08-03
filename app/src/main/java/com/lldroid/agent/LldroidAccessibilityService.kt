@@ -49,17 +49,8 @@ class LldroidAccessibilityService : AccessibilityService() {
             val pkg = root.packageName?.toString() ?: ""
             sb.appendLine("App: $pkg | children: ${root.childCount}")
             val idx = intArrayOf(0)
-            for (i in 0 until root.childCount) {
-                val child = root.getChild(i) ?: continue
-                collectNodes(child, sb, idx)
-                child.recycle()
-                if (idx[0] >= 35) break
-            }
-            root.recycle()
-            if (idx[0] == 0) {
-                sb.appendLine("(no elements)")
-                try { java.io.File("/sdcard/lldroid_debug.txt").writeText("childCount=${root.childCount}") } catch (_: Exception) {}
-            }
+            collectNodes(root, sb, idx)
+            if (idx[0] == 0) sb.appendLine("(no elements)")
             return sb.toString()
         }
 
