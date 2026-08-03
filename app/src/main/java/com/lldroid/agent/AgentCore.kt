@@ -15,7 +15,7 @@ object AgentCore {
     private const val API_KEY = ""
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
-    private const val MAX_STEPS = 15
+    private const val MAX_RETRIES = 3
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -27,173 +27,264 @@ object AgentCore {
         return withContext(Dispatchers.IO) {
             val sb = StringBuilder()
             sb.appendLine("Task: $task")
-            runLoop(task, sb, onStep)
+            runPlannerLoop(task, sb, onStep)
             sb.toString()
         }
     }
 
-    private suspend fun runLoop(task: String, sb: StringBuilder, onStep: (String) -> Unit) {
-        var prevUi = ""
-        var consecutiveFails = 0
+    private suspend fun runPlannerLoop(
+        task: String, sb: StringBuilder, onStep: (String) -> Unit,
+    ) {
+        var prevScreen = ""
+        var stuckCount = 0
+        var planAttempt = 0
 
-        for (stepNum in 1..MAX_STEPS) {
+        while (planAttempt < 5) {
+            planAttempt++
+
             val uiXml = LldroidAccessibilityService.getUiTree()
-            val uiSummary = summarizeUi(uiXml)
-            val stateChange = detectChange(prevUi, uiXml)
+            val currentApp = extractPackage(uiXml)
+            val plan = callPlanner(task, currentApp)
+            val steps = parsePlan(plan)
 
-            val context = buildPrompt(task, uiSummary, sb.toString(), stateChange)
-            val llmResponse = callLLM(context)
-            val action = parseAction(llmResponse)
+            if (steps.isEmpty()) {
+                sb.appendLine("Planner failed to create plan")
+                onStep("Plan failed")
+                return
+            }
+
+            sb.appendLine("Plan (attempt $planAttempt):")
+            steps.forEachIndexed { i, s -> sb.appendLine("  ${i + 1}. $s") }
+            onStep("Plan: ${steps.size} steps")
+
+            var allDone = true
+            for ((idx, stepGoal) in steps.withIndex()) {
+                val stepNum = idx + 1
+                sb.appendLine("\n--- Step $stepNum: $stepGoal ---")
+                onStep("Step $stepNum: $stepGoal")
+
+                val stepResult = runExecutorStep(stepGoal, task, sb)
+                if (stepResult == "retry") {
+                    sb.appendLine("  STUCK — resetting")
+                    onStep("  Stuck, retrying...")
+                    allDone = false
+                    break
+                }
+            }
+
+            if (allDone) {
+                sb.appendLine("\nCOMPLETED")
+                return
+            }
+
+            val newUiXml = LldroidAccessibilityService.getUiTree()
+            if (newUiXml == prevScreen) {
+                stuckCount++
+                if (stuckCount >= 3) {
+                    sb.appendLine("\nHard stuck — forcing recovery")
+                    onStep("Forcing recovery...")
+                    ActionExecutor.pressHome { }
+                    delay(1000.milliseconds)
+                    stuckCount = 0
+                }
+            } else {
+                stuckCount = 0
+            }
+            prevScreen = newUiXml
+        }
+        sb.appendLine("\nGave up after 5 plan attempts")
+    }
+
+    private suspend fun callPlanner(task: String, currentApp: String): String {
+        val prompt = """
+You are a planner for an Android automation agent. Create a SHORT plan.
+Task: $task
+Current app: ${currentApp.ifBlank { "unknown" }}
+
+Rules:
+- If not in the right app, first step MUST be press_home or open_app:pkg
+- Break task into concrete, executable steps
+- Each step must be ONE of: press_home, press_back, open_app:pkg, 
+  search:query, type:text, tap_element:description, scroll_down, scroll_up
+- Max 6 steps
+- Be specific: "search:Spotify" not "search_for_app"
+
+Respond ONLY with JSON:
+{"plan": ["step1", "step2", ...]}
+""".trimIndent()
+        return callLLM(prompt, 512)
+    }
+
+    private fun parsePlan(response: String): List<String> {
+        val start = response.indexOf('{')
+        val end = response.lastIndexOf('}')
+        if (start < 0 || end <= start) return emptyList()
+        return try {
+            val json = JSONObject(response.substring(start, end + 1))
+            val arr = json.optJSONArray("plan") ?: return emptyList()
+            (0 until arr.length()).map { arr.getString(it) }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private suspend fun runExecutorStep(
+        stepGoal: String, task: String, sb: StringBuilder,
+    ): String {
+        var lastAction = ""
+        var repeatCount = 0
+        var prevScreen = LldroidAccessibilityService.getUiTree()
+
+        for (attempt in 1..MAX_RETRIES) {
+            val uiXml = LldroidAccessibilityService.getUiTree()
+            val currentApp = extractPackage(uiXml)
+            val uiSummary = summarizeUi(uiXml)
+
+            val stuckNote: String = when {
+                uiXml == prevScreen && attempt > 1 ->
+                    "\nSTUCK WARNING: Screen unchanged after ${attempt - 1} attempts. Try different action."
+
+                (lastAction.isNotEmpty() && repeatCount >= 2) ->
+                    "\nSTUCK WARNING: Action \"$lastAction\" repeated $repeatCount times with no effect. Try PRESS_BACK or HOME to reset."
+
+                else -> ""
+            }
+
+            val actionJson = callExecutor(stepGoal, task, currentApp, uiSummary, stuckNote)
+            val action = parseAction(actionJson)
 
             if (action == null) {
-                sb.appendLine("\nStep $stepNum: LLM parse error")
-                onStep("Step $stepNum: parse error")
-                consecutiveFails++
-                if (consecutiveFails >= 3) { sb.appendLine("Too many errors, stopping"); return }
+                sb.appendLine("  Attempt $attempt: parse error")
                 continue
             }
 
             val actionName = action.optString("action")
             val params = action.optJSONObject("params") ?: JSONObject()
-            val label = formatAction(actionName, params)
-            onStep("Step $stepNum: $label")
 
-            if (actionName == "done") {
-                sb.appendLine("\nStep $stepNum: $label")
-                sb.appendLine("COMPLETED: ${params.optString("summary", "")}")
-                return
+            if (actionName == stepAction(actionName, lastAction)) {
+                repeatCount++
+            } else {
+                repeatCount = 0
             }
-            if (actionName == "fail") {
-                sb.appendLine("\nStep $stepNum: $label")
-                sb.appendLine("FAILED: ${params.optString("reason", "")}")
-                return
+            lastAction = actionName
+
+            if (actionName == "done_step") {
+                sb.appendLine("  -> ${params.optString("summary", "OK")}")
+                return "ok"
+            }
+            if (actionName == "fail_step") {
+                sb.appendLine("  -> FAIL: ${params.optString("reason")}")
+                return "ok"
             }
             if (actionName == "wait") {
-                sb.appendLine("Step $stepNum: $label")
+                sb.appendLine("  wait(${params.optLong("ms")}ms)")
                 delay(params.optLong("ms", 1000))
                 continue
             }
-
-            val ok = runAction(actionName, params)
-            val newUiXml = LldroidAccessibilityService.getUiTree()
-            val changeNote = detectChange(uiXml, newUiXml)
-
-            val status = if (ok) "OK" else "FAIL"
-            sb.appendLine("Step $stepNum: $label -> $status")
-            if (changeNote.isNotEmpty()) sb.appendLine("  Screen: $changeNote")
-
-            if (ok) {
-                consecutiveFails = 0
-            } else {
-                consecutiveFails++
-                sb.appendLine("  Action failed — try alternative approach")
-                if (consecutiveFails >= 3) {
-                    sb.appendLine("Too many consecutive failures, stopping")
-                    return
-                }
+            if (actionName == "stuck_retry") {
+                return "retry"
             }
 
-            prevUi = newUiXml
-            delay(800.milliseconds)
+            val ok = executeAction(actionName, params)
+            val status = if (ok) "OK" else "FAIL"
+
+            val newScreen = LldroidAccessibilityService.getUiTree()
+            val changed = newScreen != prevScreen
+            prevScreen = newScreen
+
+            sb.appendLine(
+                "  Attempt $attempt: ${formatAction(actionName, params)} -> $status" +
+                        if (changed) " (screen changed)" else ""
+            )
+
+            if (!ok && !changed && attempt >= 2) {
+                sb.appendLine("  Auto-correcting: pressing BACK...")
+                ActionExecutor.pressBack { }
+                delay(500.milliseconds)
+            }
+
+            if (ok && changed) return "ok"
         }
-        sb.appendLine("\nTIMEOUT: max $MAX_STEPS steps reached")
+        return "ok"
+    }
+
+    private fun stepAction(current: String, previous: String): Boolean =
+        current == previous && current in setOf("tap", "swipe")
+
+    private suspend fun callExecutor(
+        stepGoal: String, task: String, currentApp: String,
+        uiSummary: String, stuckNote: String,
+    ): String {
+        val prompt = """
+You execute ONE step on Android. Current task: "$task".
+Goal for this step: $stepGoal
+App: ${currentApp.ifBlank { "unknown" }}
+
+ACTIONS:
+  tap — {"action":"tap","params":{"x":int,"y":int}}
+  swipe — {"action":"swipe","params":{"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":300}}
+  input_text — {"action":"input_text","params":{"text":str}}
+  press_key — {"action":"press_key","params":{"key":"HOME"|"BACK"}}
+  launch_app — {"action":"launch_app","params":{"package":str}}
+  wait — {"action":"wait","params":{"ms":int}}
+  done_step — {"action":"done_step","params":{"summary":str}}
+  fail_step — {"action":"fail_step","params":{"reason":str}}
+
+CRITICAL RULES:
+- If stepGoal starts with "press_home", use press_key HOME
+- If stepGoal starts with "press_back", use press_key BACK  
+- If stepGoal starts with "open_app:", extract package after colon, use launch_app
+- If stepGoal starts with "search:", tap search field FIRST, wait(500), then input_text
+- If stepGoal starts with "type:", just use input_text
+- Use EXACT coordinates from CURRENT UI below
+- If STUCK WARNING appears, try press_key BACK first, then different coordinates
+- If step cannot be completed, use fail_step
+- When step is done, use done_step
+
+$stuckNote
+CURRENT UI:
+$uiSummary
+
+Respond ONLY with JSON.
+""".trimIndent()
+        return callLLM(prompt, 1024)
     }
 
     private fun summarizeUi(xml: String): String {
         if (xml.isBlank()) return "(UI tree unavailable)"
         val sb = StringBuilder()
-        val pkg = Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1) ?: ""
-        if (pkg.isNotEmpty()) sb.appendLine("App: $pkg")
-
         var idx = 0
         var depth = 0
         for (line in xml.lines()) {
             if (line.contains("<node") && !line.contains("/>")) depth++
-
             val clickable = line.contains("clickable=\"true\"")
             val text = Regex("""text="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
             val desc = Regex("""content-desc="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
-            val rid = Regex("""resource-id="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
             val cls = Regex("""class="[^.]*\.(\w+)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
             val bm = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
             val cx = bm?.let { (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2 } ?: 0
             val cy = bm?.let { (it.groupValues[2].toInt() + it.groupValues[4].toInt()) / 2 } ?: 0
-
             val label = text.ifBlank { desc.ifBlank { cls } }
             if (clickable || label.isNotBlank()) {
                 val indent = "  ".repeat(depth.coerceAtMost(4))
-                val ridShort = rid.takeLast(30).let { if (it.isNotEmpty()) " #$it" else "" }
                 val type = if (clickable) "CLICK" else "TEXT"
-                sb.appendLine("$indent[$idx] $type \"$label\"$ridShort @ ($cx,$cy)")
+                sb.appendLine("$indent[$idx] $type \"$label\" @ ($cx,$cy)")
                 idx++
             }
             if (line.contains("/>")) depth--
         }
-        if (idx == 0) sb.appendLine("  (no interactive elements visible)")
+        if (idx == 0) sb.appendLine("  (no interactive elements)")
         return sb.toString()
     }
 
-    private fun detectChange(before: String, after: String): String {
-        if (before.isBlank() || after.isBlank()) return ""
-        val pkgBefore = Regex("""package="([^"]*)"""").find(before)?.groupValues?.get(1) ?: ""
-        val pkgAfter = Regex("""package="([^"]*)"""").find(after)?.groupValues?.get(1) ?: ""
-        if (pkgBefore != pkgAfter) return "app: $pkgBefore -> $pkgAfter"
-        val cntBefore = Regex("text=\"").findAll(before).count()
-        val cntAfter = Regex("text=\"").findAll(after).count()
-        if (cntBefore != cntAfter) return "texts: $cntBefore -> $cntAfter"
-        return if (before == after) "no change" else "updated"
-    }
-
-    private fun buildPrompt(
-        task: String, uiSummary: String, history: String, stateChange: String,
-    ): String {
-        val stateNote = if (stateChange.isNotEmpty()) "\nSCREEN CHANGE: $stateChange" else ""
-        return """
-You control an Android phone (1220x2712). Use AccessibilityService.
-Respond ONLY with JSON: {"action": "...", "params": {...}}
-
-ACTIONS:
-  tap — {"x": int, "y": int}
-  swipe — {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":300}
-  input_text — {"text": str}
-  press_key — {"key": "HOME"|"BACK"}
-  launch_app — {"package": str}
-  wait — {"ms": int}
-  done — {"summary": str}
-  fail — {"reason": str}
-
-EXAMPLES:
-  launch_app(com.android.chrome) -> done("opened")
-  press_key(HOME) -> done("at home")
-  launch_app(com.android.vending) -> wait(2000) -> tap(search field coordinates) -> wait(500) -> input_text(query)
-
-RULES:
-- Use EXACT coordinates from CURRENT UI below
-- To find app not on screen: press HOME first
-- To search: tap search field FIRST, wait, then input_text
-- If action fails: try different coordinates or approach
-- Only done() when task is fully complete
-
-CURRENT UI:$stateNote
-$uiSummary
-
-TASK: $task
-
-HISTORY:
-$history
-
-Next action JSON:
-""".trimIndent()
+    private fun extractPackage(xml: String): String {
+        return Regex("""package="([^"]*)"""").find(xml)?.groupValues?.get(1) ?: ""
     }
 
     private fun parseAction(jsonText: String): JSONObject? {
         val text = jsonText.trim()
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
-        if (start in 0 until end) {
-            return try { JSONObject(text.substring(start, end + 1)) } catch (_: Exception) { null }
-        }
-        return null
+        if (start !in 0 until end) return null
+        return try { JSONObject(text.substring(start, end + 1)) } catch (_: Exception) { null }
     }
 
     private fun formatAction(name: String, params: JSONObject): String = when (name) {
@@ -201,49 +292,39 @@ Next action JSON:
         "input_text" -> "input_text(\"${params.optString("text")}\")"
         "press_key" -> "press_key(${params.optString("key")})"
         "tap" -> "tap(${params.optInt("x")}, ${params.optInt("y")})"
-        "swipe" -> {
-            val x1 = params.optInt("x1"); val y1 = params.optInt("y1")
-            val x2 = params.optInt("x2"); val y2 = params.optInt("y2")
-            "swipe($x1,$y1->$x2,$y2)"
-        }
+        "swipe" -> "swipe(${params.optInt("x1")},${params.optInt("y1")}->" +
+                "${params.optInt("x2")},${params.optInt("y2")})"
         "wait" -> "wait(${params.optLong("ms")}ms)"
-        "done" -> "done(${params.optString("summary")})"
-        "fail" -> "fail(${params.optString("reason")})"
         else -> "$name()"
     }
 
-    private fun runAction(name: String, params: JSONObject): Boolean {
-        return when (name) {
-            "tap" -> runBlockingExec { ActionExecutor.tap(params.optInt("x"), params.optInt("y"), it) }
-            "swipe" -> runBlockingExec {
-                ActionExecutor.swipe(
-                    params.optInt("x1"), params.optInt("y1"),
-                    params.optInt("x2"), params.optInt("y2"),
-                    params.optLong("duration_ms", 300), it,
-                )
-            }
-            "input_text" -> runBlockingExec { ActionExecutor.inputText(params.optString("text"), it) }
-            "press_key" -> runBlockingExec {
-                when (params.optString("key").uppercase()) {
-                    "HOME" -> ActionExecutor.pressHome(it)
-                    "BACK" -> ActionExecutor.pressBack(it)
-                    "RECENT" -> ActionExecutor.pressRecents(it)
-                    else -> it(false)
-                }
-            }
-            "launch_app" -> {
-                val pkg = params.optString("package")
-                if (pkg.isEmpty()) return false
-                val srv = LldroidAccessibilityService.instance ?: return false
-                runBlockingExec { ActionExecutor.launchApp(srv, pkg, it) }
-            }
-            "screenshot" -> runBlockingExecStr { ActionExecutor.screenshot(it) } == "OK"
-            "done", "fail" -> true
-            else -> false
+    private fun executeAction(name: String, params: JSONObject): Boolean = when (name) {
+        "tap" -> exec { ActionExecutor.tap(params.optInt("x"), params.optInt("y"), it) }
+        "swipe" -> exec {
+            ActionExecutor.swipe(
+                params.optInt("x1"), params.optInt("y1"),
+                params.optInt("x2"), params.optInt("y2"),
+                params.optLong("duration_ms", 300), it,
+            )
         }
+        "input_text" -> exec { ActionExecutor.inputText(params.optString("text"), it) }
+        "press_key" -> exec {
+            when (params.optString("key").uppercase()) {
+                "HOME" -> ActionExecutor.pressHome(it)
+                "BACK" -> ActionExecutor.pressBack(it)
+                else -> it(false)
+            }
+        }
+        "launch_app" -> {
+            val pkg = params.optString("package")
+            if (pkg.isEmpty()) return false
+            val srv = LldroidAccessibilityService.instance ?: return false
+            exec { ActionExecutor.launchApp(srv, pkg, it) }
+        }
+        else -> false
     }
 
-    private fun runBlockingExec(block: ((Boolean) -> Unit) -> Unit): Boolean {
+    private fun exec(block: ((Boolean) -> Unit) -> Unit): Boolean {
         var result = false
         val latch = CountDownLatch(1)
         block { r -> result = r; latch.countDown() }
@@ -251,28 +332,20 @@ Next action JSON:
         return result
     }
 
-    private fun runBlockingExecStr(block: ((String) -> Unit) -> Unit): String {
-        var result = ""
-        val latch = CountDownLatch(1)
-        block { r -> result = r; latch.countDown() }
-        latch.await(3, TimeUnit.SECONDS)
-        return result
-    }
-
-    private suspend fun callLLM(prompt: String): String {
+    private suspend fun callLLM(prompt: String, maxTokens: Int): String {
         val body = JSONObject().apply {
             put("model", MODEL)
             put("messages", JSONArray().apply {
                 put(JSONObject().apply { put("role", "user"); put("content", prompt) })
             })
-            put("max_tokens", 1024)
+            put("max_tokens", maxTokens)
         }.toString().toRequestBody(jsonMediaType)
 
         val request = Request.Builder().url(API_URL)
             .addHeader("Authorization", "Bearer $API_KEY")
             .addHeader("Content-Type", "application/json").post(body).build()
         val response = withContext(Dispatchers.IO) { client.newCall(request).execute() }
-        val bodyStr = response.body?.string() ?: throw Exception("Empty response")
+        val bodyStr = response.body?.string() ?: throw Exception("Empty")
         if (!response.isSuccessful) throw Exception("API ${response.code}")
         return JSONObject(bodyStr).getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").getString("content")
