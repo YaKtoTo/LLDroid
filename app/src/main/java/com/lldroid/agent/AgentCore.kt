@@ -251,36 +251,35 @@ $uiSummary""".trimIndent()
         if (xml.isBlank()) return "(UI tree unavailable)"
         val sb = StringBuilder()
         var idx = 0
-        var depth = 0
         for (line in xml.lines()) {
-            if (line.contains("<node") && !line.contains("/>")) depth++
             val clickable = line.contains("clickable=\"true\"")
             val text = (Regex("""text="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
                 ?: Regex("""text='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
             val desc = (Regex("""content-desc="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
                 ?: Regex("""content-desc='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: "")
-            val cls = Regex("""class="[^"]*\.(\w+)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+            val rid = Regex("""resource-id="([^"]*?)"""").find(line)?.groupValues?.getOrNull(1)
+                ?: Regex("""resource-id='([^']*?)'""").find(line)?.groupValues?.getOrNull(1) ?: ""
             val bm = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(line)
             val cx = bm?.let { (it.groupValues[1].toInt() + it.groupValues[3].toInt()) / 2 } ?: 0
             val cy = bm?.let { (it.groupValues[2].toInt() + it.groupValues[4].toInt()) / 2 } ?: 0
-            val label = text.ifBlank { desc.ifBlank { cls } }
+            val label = text.ifBlank { desc }
             val editable = line.contains("editable=\"true\"")
-            if (clickable || editable || text.isNotEmpty() || desc.isNotEmpty()) {
-                val indent = "  ".repeat(depth.coerceAtMost(4))
-                val type = when {
-                    editable -> "INPUT"
-                    clickable -> "BTN"
-                    text.isNotEmpty() -> "TXT"
-                    desc.isNotEmpty() -> "DESC"
-                    else -> "NODE"
-                }
-                sb.appendLine("$indent[$idx] $type \"$label\" @ ($cx,$cy)")
+            val type = when {
+                editable -> "INPUT"
+                clickable -> "BTN"
+                text.isNotEmpty() -> "TXT"
+                desc.isNotEmpty() -> "DESC"
+                else -> ""
+            }
+            if (type.isNotEmpty() && label.length < 80) {
+                val ridShort = rid.takeLast(20)
+                val ridLabel = if (ridShort.isNotEmpty()) " #$ridShort" else ""
+                sb.appendLine("[$idx] $type \"$label\"$ridLabel @ ($cx,$cy)")
                 idx++
             }
-            if (line.contains("/>")) depth--
-            if (idx >= 30) { sb.appendLine("  ... (truncated)"); break }
+            if (idx >= 30) { sb.appendLine("... ($idx elements, truncated)"); break }
         }
-        if (idx == 0) sb.appendLine("  (no elements)")
+        if (idx == 0) sb.appendLine("(no elements)")
         return sb.toString()
     }
 
