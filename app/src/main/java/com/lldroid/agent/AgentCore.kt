@@ -21,11 +21,13 @@ object AgentCore {
         .build()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun execute(task: String, onStep: (String) -> Unit): String = withContext(Dispatchers.IO) {
-        val sb = StringBuilder()
-        sb.appendLine("Task: $task")
-        runLoop(task, sb, onStep)
-        sb.toString()
+    suspend fun execute(task: String, onStep: (String) -> Unit): String {
+        return withContext(Dispatchers.IO) {
+            val sb = StringBuilder()
+            sb.appendLine("Task: $task")
+            runLoop(task, sb, onStep)
+            sb.toString()
+        }
     }
 
     private suspend fun runLoop(
