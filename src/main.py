@@ -10,6 +10,8 @@ import sys
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
+from .audit import AuditLogger
+from .checkpoint import CheckpointManager
 from .config import Config
 from .environment import create_environment
 from .executor import Executor
@@ -38,8 +40,10 @@ async def run_task(task: str, config: Config) -> None:
     executor = Executor(env)
     ui_parser = UIParser()
     guard = Guard(config.safety_mode)
+    audit = AuditLogger(config.log_file.replace(".log", "_audit.log"))
+    checkpoint = CheckpointManager()
 
-    planner = Planner(config, env, llm, executor, ui_parser, guard)
+    planner = Planner(config, env, llm, executor, ui_parser, guard, audit, checkpoint)
 
     with Progress(
         SpinnerColumn(),
@@ -59,8 +63,10 @@ async def interactive_mode(config: Config) -> None:
     executor = Executor(env)
     ui_parser = UIParser()
     guard = Guard(config.safety_mode)
+    audit = AuditLogger(config.log_file.replace(".log", "_audit.log"))
+    checkpoint = CheckpointManager()
 
-    planner = Planner(config, env, llm, executor, ui_parser, guard)
+    planner = Planner(config, env, llm, executor, ui_parser, guard, audit, checkpoint)
 
     console.print("[bold green]LLDroid agent ready.[/] Type a task or [bold]/quit[/]")
     console.print(f"Model: {config.llm_model} | Safety: {config.safety_mode}")

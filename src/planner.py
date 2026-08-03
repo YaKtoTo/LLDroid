@@ -10,9 +10,12 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from .audit import AuditLogger
+from .checkpoint import CheckpointManager
 from .context import Context, StepRecord
 from .executor import Action, ActionResult
 from .ui_parser import Screen, UIParser
+from .watchdog import Watchdog
 
 if TYPE_CHECKING:
     from .config import Config
@@ -44,6 +47,9 @@ class Planner:
         executor: Executor,
         ui_parser: UIParser,
         guard: Guard,
+        audit: AuditLogger | None = None,
+        checkpoint: CheckpointManager | None = None,
+        watchdog: Watchdog | None = None,
     ) -> None:
         self._config = config
         self._env = env
@@ -51,6 +57,9 @@ class Planner:
         self._executor = executor
         self._ui_parser = ui_parser
         self._guard = guard
+        self._audit = audit
+        self._checkpoint = checkpoint
+        self._watchdog = watchdog
 
     async def run(self, task: str) -> PlanResult:
         ctx = Context(task=task)
@@ -58,11 +67,17 @@ class Planner:
         start_time = time.perf_counter()
         consecutive_errors = 0
 
+        if self._audit:
+            self._audit.log_event("task_start", task=task)
+
         logger.info("Starting task: %s (max %d steps)", task, max_steps)
 
         for _step in range(max_steps):
             step_num = len(ctx.steps) + 1
             logger.info("--- Step %d/%d ---", step_num, max_steps)
+
+            if self._watchdog:
+                self._watchdog.ping()
 
             try:
                 screen = await self._observe()
@@ -130,6 +145,12 @@ class Planner:
                     screen_after=screen_after,
                 )
                 ctx.add_step(record)
+
+                if self._audit:
+                    self._audit.log_action(action, result, level=guard_result.level.value.upper())
+
+                if self._checkpoint and step_num % 5 == 0:
+                    self._checkpoint.save(ctx)
 
                 if result.success:
                     consecutive_errors = 0
