@@ -1,5 +1,6 @@
 package com.lldroid.agent
 
+import android.util.Log
 import kotlinx.coroutines.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -11,7 +12,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 object AgentCore {
-    private const val API_KEY = ""
+    private const val API_KEY = "sk-a2c96bdc22f2459aa953232a0439b628"
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
     private const val MAX_RETRIES = 3
@@ -23,6 +24,7 @@ object AgentCore {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun execute(task: String, onStep: (String) -> Unit): String {
+        Log.d("LLDroid", "TASK: $task")
         return withContext(Dispatchers.IO) {
             val sb = StringBuilder()
             sb.appendLine("Task: $task")
@@ -54,6 +56,7 @@ object AgentCore {
 
             sb.appendLine("Plan (attempt $planAttempt):")
             steps.forEachIndexed { i, s -> sb.appendLine("  ${i + 1}. $s") }
+            Log.d("LLDroid", "PLAN: ${steps.joinToString(" | ")}")
             onStep("Plan: ${steps.size} steps")
 
             var allDone = true
@@ -61,6 +64,7 @@ object AgentCore {
                 val stepNum = idx + 1
                 sb.appendLine("\n--- Step $stepNum: $stepGoal ---")
                 onStep("Step $stepNum: $stepGoal")
+                Log.d("LLDroid", "STEP: $stepGoal ($currentApp)")
 
                 val stepResult = runExecutorStep(stepGoal, task, sb)
                 if (stepResult == "retry") {
@@ -80,6 +84,7 @@ object AgentCore {
             if (newUiXml == prevScreen) {
                 stuckCount++
                 if (stuckCount >= 3) {
+                    Log.d("LLDroid", "ERROR: Hard stuck after 3 attempts — forcing HOME")
                     sb.appendLine("\nHard stuck — forcing recovery")
                     onStep("Forcing recovery...")
                     ActionExecutor.pressHome { }
@@ -148,7 +153,14 @@ Respond ONLY with JSON:
                 else -> ""
             }
 
+            if (stuckNote.isNotEmpty()) {
+                Log.d("LLDroid", "STUCK: $stuckNote")
+            }
+
+            Log.d("LLDroid", "UI: ${uiSummary.take(300)}")
+
             val actionJson = callExecutor(stepGoal, task, currentApp, uiSummary, stuckNote)
+            Log.d("LLDroid", "LLM: ${actionJson.take(200)}")
             val action = parseAction(actionJson)
 
             if (action == null) {
@@ -186,11 +198,13 @@ Respond ONLY with JSON:
             }
 
             val ok = executeAction(actionName, params)
+            Log.d("LLDroid", "ACTION: $actionName($params) -> $ok")
             val status = if (ok) "OK" else "FAIL"
 
             val newScreen = LldroidAccessibilityService.getUiTree()
             val changed = newScreen != prevScreen
             prevScreen = newScreen
+            Log.d("LLDroid", "RESULT: $status changed=$changed")
 
             sb.appendLine(
                 "  Attempt $attempt: ${formatAction(actionName, params)} -> $status" +
@@ -198,6 +212,7 @@ Respond ONLY with JSON:
             )
 
             if (!ok && !changed && attempt >= 2) {
+                Log.d("LLDroid", "STUCK: auto-correcting — press BACK")
                 sb.appendLine("  Auto-correcting: pressing BACK...")
                 ActionExecutor.pressBack { }
                 delay(500L)
