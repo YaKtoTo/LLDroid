@@ -16,6 +16,7 @@ from .context import Context, StepRecord
 from .executor import Action, ActionResult
 from .metrics import Metrics
 from .ui_parser import Screen, UIParser
+from .vision import VisionAnnotator
 from .watchdog import Watchdog
 
 if TYPE_CHECKING:
@@ -63,6 +64,7 @@ class Planner:
         self._checkpoint = checkpoint
         self._watchdog = watchdog
         self._metrics = metrics
+        self._vision = VisionAnnotator()
 
     async def run(self, task: str) -> PlanResult:
         ctx = Context(task=task)
@@ -236,6 +238,12 @@ class Planner:
         for attempt in range(3):
             try:
                 use_vision = ctx.current_screenshot is not None
+                if use_vision and ctx.current_screen and ctx.current_screenshot:
+                    annotated = self._vision.annotate(
+                        ctx.current_screenshot, ctx.current_screen,
+                    )
+                    ctx.update_screenshot(annotated)
+
                 if use_vision:
                     messages = ctx.to_llm_messages_with_vision(self._ui_parser)
                 else:
