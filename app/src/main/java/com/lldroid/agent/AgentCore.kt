@@ -173,6 +173,11 @@ Respond ONLY with JSON:
 
             val actionName = action.optString("action")
             val params = action.optJSONObject("params") ?: JSONObject()
+            val thinking = action.optString("thinking", "")
+            if (thinking.isNotEmpty()) {
+                sb.appendLine("  Agent: $thinking")
+                Log.d("LLDroid", "THINK: $thinking")
+            }
             val paramsStr = params.toString()
 
             if (actionName == lastAction && paramsStr == lastParams) {
@@ -240,29 +245,12 @@ Respond ONLY with JSON:
     ): String {
         val prompt = """
 You execute ONE step on Android. Current task: "$task".
-Goal for this step: $stepGoal
+Goal: $stepGoal
 App: ${currentApp.ifBlank { "unknown" }}
 
-ACTIONS:
-  tap — {"action":"tap","params":{"x":int,"y":int}}
-  swipe — {"action":"swipe","params":{"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":300}}
-  input_text — {"action":"input_text","params":{"text":str}}
-  press_key — {"action":"press_key","params":{"key":"HOME"|"BACK"}}
-  launch_app — {"action":"launch_app","params":{"package":str}}
-  wait — {"action":"wait","params":{"ms":int}}
-  done_step — {"action":"done_step","params":{"summary":str}}
-  fail_step — {"action":"fail_step","params":{"reason":str}}
+Respond with JSON: {"thinking":"what you see and plan to do","action":"...","params":{...}}
 
-CRITICAL RULES:
-- If stepGoal starts with "press_home", use press_key HOME
-- If stepGoal starts with "press_back", use press_key BACK  
-- If stepGoal starts with "open_app:", extract package after colon, use launch_app
-- If stepGoal starts with "search:", tap search field FIRST, wait(500), then input_text
-- If stepGoal starts with "type:", just use input_text
-- Use EXACT coordinates from CURRENT UI below
-- If STUCK WARNING appears, try press_key BACK first, then different coordinates
-- If step cannot be completed, use fail_step
-- When step is done, use done_step
+ACTIONS: tap, swipe, input_text, press_key(HOME|BACK), launch_app, wait, done_step, fail_step
 
 $stuckNote
 CURRENT UI:
