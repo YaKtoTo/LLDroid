@@ -133,19 +133,20 @@ class LldroidAccessibilityService : AccessibilityService() {
         val type = when {
             node.isEditable -> "EDIT"
             node.isClickable -> "BTN"
-            node.isFocusable -> "FOC"
             text.isNotEmpty() -> "TXT"
             desc.isNotEmpty() -> "DESC"
-            else -> cls
+            node.isScrollable -> "SCROLL"
+            else -> ""
         }
-        val label = text.ifBlank { desc.ifBlank { rid.ifBlank { "" } } }
-        if (label.isNotEmpty() || node.isClickable || node.isEditable) {
+        val label = text.ifBlank { desc.ifBlank { "" } }
+        if (label.isNotEmpty() || node.isClickable || node.isEditable || node.isScrollable) {
             val n = idx[0]
             idx[0]++
             val r = if (rid.isNotEmpty()) " #$rid" else ""
-            sb.appendLine("[$n] $type \"${label.take(50)}\"$r @ ($cx,$cy)")
-            if (idx[0] >= 35) return
+            val t = if (type.isNotEmpty()) type else cls.take(4).uppercase()
+            sb.appendLine("[$n] $t \"${label.take(40)}\"$r @ ($cx,$cy)")
         }
+        if (idx[0] >= 35) return
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             summarizeNode(child, sb, idx)
