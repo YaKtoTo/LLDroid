@@ -16,14 +16,31 @@ class LldroidAccessibilityService : AccessibilityService() {
 
         fun getUiTree(): String {
             val srv = instance ?: return ""
-            val root = srv.rootInActiveWindow ?: return ""
-            val sb = StringBuilder()
-            sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
-            sb.appendLine("<hierarchy rotation=\"0\">")
-            srv.dumpNode(root, sb, 0)
-            sb.appendLine("</hierarchy>")
-            root.recycle()
-            return sb.toString()
+            val root = srv.rootInActiveWindow
+            if (root != null) {
+                val sb = StringBuilder()
+                sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
+                sb.appendLine("<hierarchy rotation=\"0\">")
+                srv.dumpNode(root, sb, 0)
+                sb.appendLine("</hierarchy>")
+                root.recycle()
+                return sb.toString()
+            }
+            for (window in srv.windows) {
+                try {
+                    val winRoot = window.root
+                    if (winRoot != null) {
+                        val sb = StringBuilder()
+                        sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
+                        sb.appendLine("<hierarchy rotation=\"0\">")
+                        srv.dumpNode(winRoot, sb, 0)
+                        sb.appendLine("</hierarchy>")
+                        winRoot.recycle()
+                        return sb.toString()
+                    }
+                } catch (_: Exception) {}
+            }
+            return ""
         }
 
         fun isReady(): Boolean = instance?.rootInActiveWindow != null

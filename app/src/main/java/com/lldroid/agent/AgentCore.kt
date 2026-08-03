@@ -200,14 +200,17 @@ Respond ONLY with JSON:
             }
 
             val ok = executeAction(actionName, params)
-            Log.d("LLDroid", "ACTION: $actionName($params) -> $ok")
-            val status = if (ok) "OK" else "FAIL"
+            if (actionName == "launch_app") {
+                delay(2000L)
+            }
 
             val newScreen = LldroidAccessibilityService.getUiTree()
             val changed = extractPackage(newScreen) != extractPackage(prevScreen) ||
                     newScreen.length != prevScreen.length
             prevScreen = newScreen
-            Log.d("LLDroid", "RESULT: $status changed=$changed")
+
+            val status = if (ok) "OK" else "FAIL"
+            Log.d("LLDroid", "ACTION: $actionName -> $ok; RESULT: $status changed=$changed")
 
             sb.appendLine(
                 "  Attempt $attempt: ${formatAction(actionName, params)} -> $status" +
