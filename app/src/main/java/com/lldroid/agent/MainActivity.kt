@@ -86,6 +86,21 @@ fun LldroidScreen(onEnableAccessibility: () -> Unit) {
                     Text(if (isRunning) "Running..." else "Run")
                 }
 
+                if (isRunning) {
+                    Button(
+                        onClick = {
+                            agentManager.stop()
+                            output += "\n\nSTOPPED by user"
+                            isRunning = false
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text("Stop")
+                    }
+                }
+
                 OutlinedButton(
                     onClick = { task = ""; output = "Cleared." },
                     enabled = !isRunning,

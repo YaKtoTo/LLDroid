@@ -108,6 +108,11 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun stopAgent() {
+        agentJob?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
     private fun startForegroundNotification(text: String) {
         val pi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),

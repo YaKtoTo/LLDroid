@@ -1,7 +1,5 @@
 package com.lldroid.agent
 
-import kotlinx.coroutines.*
-
 class AgentManager {
     fun runTask(task: String, onStep: (String) -> Unit, onResult: (String) -> Unit) {
         val srv = LldroidAccessibilityService.instance
@@ -10,5 +8,9 @@ class AgentManager {
         } else {
             onResult("Accessibility Service not running. Enable it in Settings.")
         }
+    }
+
+    fun stop() {
+        LldroidAccessibilityService.instance?.stopAgent()
     }
 }
