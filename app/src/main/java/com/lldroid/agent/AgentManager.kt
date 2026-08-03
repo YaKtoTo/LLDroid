@@ -4,16 +4,18 @@ import kotlinx.coroutines.*
 
 class AgentManager {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var currentStep = ""
 
     fun runTask(task: String, onStep: (String) -> Unit, onResult: (String) -> Unit) {
         scope.launch {
             try {
                 val result = AgentCore.execute(task) { step ->
-                    withContext(Dispatchers.Main) { onStep(step) }
+                    currentStep = step
+                    launch(Dispatchers.Main) { onStep(step) }
                 }
-                withContext(Dispatchers.Main) { onResult(result) }
+                launch(Dispatchers.Main) { onResult(result) }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
+                launch(Dispatchers.Main) {
                     onResult("Error: ${e.message}\n${e.stackTraceToString()}")
                 }
             }
