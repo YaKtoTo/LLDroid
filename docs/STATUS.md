@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-`51026e8` — Phase III.4: Structured logging (JSON-lines) + Metrics collector
+`2ae2902` — Phase IV: Native Android app skeleton (Compose UI + AccessibilityService)
 
 ## Что работает сейчас
 
@@ -27,6 +27,7 @@
 | **Watchdog** | Мониторинг зависаний Agent Loop (таймаут 60с) | `src/watchdog.py` | ✅ |
 | **Метрики** | Счётчики задач/шагов/экшенов, Prometheus-экспорт | `src/metrics.py` | ✅ |
 | **Vision** | Аннотирование скриншотов: bounding boxes + нумерация элементов | `src/vision.py` | ✅ |
+| **Android App** | Скелет: Compose UI, AccessibilityService, AgentService, AgentCore-заглушка | `app/` | 🚧 |
 
 ## Конфигурация окружения
 
@@ -90,5 +91,5 @@
 
 ## Ближайшие шаги по роадмапу
 
-- **Фаза III (осталось)**: E2E-тесты на эмуляторе
-- **Фаза IV**: Termux-пакет, нативное Android-приложение (Chaquopy/Kotlin), Google Play OBT
+- **Фаза IV (в процессе)**: Открыть `app/` в Android Studio → Gradle Sync → собрать APK → протестировать на устройстве
+- После сборки: заменить `AgentCore.kt` на вызов Python-ядра через Termux/Chaquopy

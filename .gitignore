@@ -1,3 +1,10 @@
+# Android
+.gradle/
+local.properties
+*.iml
+*.apk
+*.aab
+
 # Environment
 .env
 .venv/
