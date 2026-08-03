@@ -9,7 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 object AgentCore {
-    private const val API_KEY = ""
+    private const val API_KEY = "sk-a2c96bdc22f2459aa953232a0439b628"
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
 
@@ -62,7 +62,23 @@ Respond ONLY with a JSON object: {"plan": [...], "reasoning": "..."}
                     val json = JSONObject(responseBody)
                     val choice = json.getJSONArray("choices").getJSONObject(0)
                     val content = choice.getJSONObject("message").getString("content")
-                    "Task: $task\n\nAgent response:\n$content"
+                    val sb = StringBuilder()
+                    sb.appendLine("Task: $task")
+                    sb.appendLine()
+                    try {
+                        val plan = JSONObject(content)
+                        sb.appendLine("Reasoning: ${plan.optString("reasoning", "")}")
+                        sb.appendLine()
+                        val steps = plan.optJSONArray("plan")
+                        if (steps != null) {
+                            for (i in 0 until steps.length()) {
+                                sb.appendLine("  ${i + 1}. ${steps.getString(i)}")
+                            }
+                        }
+                    } catch (_: Exception) {
+                        sb.appendLine(content)
+                    }
+                    sb.toString()
                 }
             } catch (e: Exception) {
                 "Error: ${e.message}"
