@@ -223,27 +223,35 @@ Respond ONLY with JSON.
 
     private inline fun runBlockingExec(crossinline block: ((Boolean) -> Unit) -> Unit): Boolean {
         var result = false
+        var done = false
         val lock = Object()
         block { r ->
             synchronized(lock) {
                 result = r
+                done = true
                 lock.notify()
             }
         }
-        synchronized(lock) { lock.wait(5000) }
+        synchronized(lock) {
+            if (!done) lock.wait(3000)
+        }
         return result
     }
 
     private inline fun runBlockingExecStr(crossinline block: ((String) -> Unit) -> Unit): String {
         var result = ""
+        var done = false
         val lock = Object()
         block { r ->
             synchronized(lock) {
                 result = r
+                done = true
                 lock.notify()
             }
         }
-        synchronized(lock) { lock.wait(5000) }
+        synchronized(lock) {
+            if (!done) lock.wait(3000)
+        }
         return result
     }
 

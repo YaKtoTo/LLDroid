@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -13,15 +14,44 @@ object ActionExecutor {
         get() = LldroidAccessibilityService.instance
 
     fun tap(x: Int, y: Int, callback: (Boolean) -> Unit) {
-        val srv = a11y ?: run { callback(false); return }
+        val srv = a11y
+        if (srv == null) { callback(false); return }
+
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 100)
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 1))
+            .addStroke(stroke)
             .build()
-        srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(desc: GestureDescription?) { callback(true) }
-            override fun onCancelled(desc: GestureDescription?) { callback(false) }
-        }, null)
+        val dispatched = srv.dispatchGesture(gesture,
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(desc: GestureDescription?) { callback(true) }
+                override fun onCancelled(desc: GestureDescription?) { callback(false) }
+            }, null)
+        if (!dispatched) {
+            tryClickNode(srv, x, y, callback)
+        }
+    }
+
+    private fun tryClickNode(
+        srv: LldroidAccessibilityService, x: Int, y: Int, callback: (Boolean) -> Unit,
+    ) {
+        val root = srv.rootInActiveWindow
+        if (root == null) { callback(false); return }
+        val nodes = root.findAccessibilityNodeInfosByText("")
+        for (node in nodes) {
+            val rect = android.graphics.Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.contains(x, y) && node.isClickable) {
+                val ok = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                node.recycle()
+                root.recycle()
+                callback(ok)
+                return
+            }
+            node.recycle()
+        }
+        root.recycle()
+        callback(false)
     }
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, callback: (Boolean) -> Unit) {
