@@ -10,6 +10,16 @@ TAG = "LLDroid"
 LOG_FILE = "lldroid_debug.log"
 
 
+def get_device() -> str:
+    result = subprocess.run(
+        ["adb", "devices"], capture_output=True, text=True, timeout=5,
+    )
+    for line in result.stdout.strip().split("\n")[1:]:
+        if "\tdevice" in line and "emulator" not in line:
+            return line.split("\t")[0]
+    return ""
+
+
 def format_line(line: str) -> str:
     ts = datetime.now().strftime("%H:%M:%S")
     if "PLAN:" in line:
@@ -38,7 +48,14 @@ def format_line(line: str) -> str:
 
 
 def main() -> None:
+    device = get_device()
+    if not device:
+        print("ERROR: No physical device found. Connect via USB or disable emulator.")
+        print("Run: adb devices")
+        return
+
     print("LLDroid Debug Monitor — watching logcat...")
+    print(f"Device: {device}")
     print(f"Filter: {TAG}")
     print(f"Output: {LOG_FILE}")
     print("Press Ctrl+C to stop.\n")
@@ -47,7 +64,7 @@ def main() -> None:
         log.write(f"=== LLDroid Debug Session — {datetime.now().isoformat()} ===\n\n")
 
         proc = subprocess.Popen(
-            ["adb", "logcat", "-v", "brief"],
+            ["adb", "-s", get_device(), "logcat", "-v", "brief"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
