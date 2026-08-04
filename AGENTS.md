@@ -75,3 +75,11 @@ PCADB mode requires `adb devices` showing a connected phone.
 - `docs/STATUS.md` updated before each push
 - Python: `ruff` → `mypy` → `pytest` before commit
 - Android: compile before commit (no automated JVM tests yet)
+
+## Design conventions (Android app)
+
+- **UI framework:** Material Expressive 3 (dynamic color on Android 12+, expressive shapes with large rounded corners — `LldroidTheme` in `app/src/main/java/com/lldroid/agent/ui/theme/Theme.kt`).
+- **Motion:** flexible paths — screen transitions use `AnimatedContent` with slide+fade; avoid abrupt state switches.
+- **Icons:** only `material-icons-core` (small). Do NOT add `material-icons-extended` — it is ~5000 icons and causes Gradle `OutOfMemoryError` with default heap.
+- **Navigation:** simple in-memory state toggle between `MainScreen` and `SettingsScreen` in `MainActivity.kt` (no Navigation Compose dependency).
+- **Settings persistence:** `SettingsManager` (SharedPreferences). Vision mode stored as `VisionMode` enum name.

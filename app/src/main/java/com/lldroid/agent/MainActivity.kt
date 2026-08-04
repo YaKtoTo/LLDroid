@@ -12,13 +12,18 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.animation.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import com.lldroid.agent.ui.theme.LldroidTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,13 +46,29 @@ class MainActivity : ComponentActivity() {
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
 
-    if (showSettings) {
-        SettingsScreen(onBack = { showSettings = false })
-    } else {
-        MainScreen(
-            onSettings = { showSettings = true },
-            onEnableAccessibility = onEnableAccessibility,
-        )
+    AnimatedContent(
+        targetState = showSettings,
+        transitionSpec = {
+            val enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn()
+            val exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut()
+            val backEnter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn()
+            val backExit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+            if (targetState) {
+                (enter togetherWith exit).using(SizeTransform(clip = false))
+            } else {
+                (backEnter togetherWith backExit).using(SizeTransform(clip = false))
+            }
+        },
+        label = "settingsNav",
+    ) { settings ->
+        if (settings) {
+            SettingsScreen(onBack = { showSettings = false })
+        } else {
+            MainScreen(
+                onSettings = { showSettings = true },
+                onEnableAccessibility = onEnableAccessibility,
+            )
+        }
     }
 }
 
@@ -75,8 +96,15 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("LLDroid Agent", style = MaterialTheme.typography.headlineMedium)
-                TextButton(onClick = onSettings) {
-                    Text("\u2699")
+                IconButton(
+                    onClick = onSettings,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        modifier = Modifier.size(36.dp),
+                    )
                 }
             }
 
@@ -186,8 +214,12 @@ fun SettingsScreen(onBack: () -> Unit) {
             TopAppBar(
                 title = { Text("Settings") },
                 navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("\u2190 Back")
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(28.dp),
+                        )
                     }
                 },
             )
@@ -289,12 +321,4 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
         }
     }
-}
-
-@Composable
-fun LldroidTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(),
-        content = content,
-    )
 }
