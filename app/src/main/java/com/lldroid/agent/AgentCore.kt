@@ -133,6 +133,7 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
         var lastParams = ""
         var repeatCount = 0
         var prevScreen = LldroidAccessibilityService.getUiTree()
+        var actionResultCtx = ""
 
         for (attempt in 1..MAX_RETRIES) {
             val uiXml = LldroidAccessibilityService.getUiTree()
@@ -143,7 +144,6 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
 
             val stuckNote: String = when {
                 repeatCount >= 2 -> "Action repeated $repeatCount times. Try BACK or HOME."
-                uiXml == prevScreen && attempt > 1 -> "Screen unchanged. Try different approach."
                 else -> ""
             }
 
@@ -153,7 +153,7 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
 
             Log.d("LLDroid", "UI: ${uiSummary.take(300)}")
 
-            val actionJson = callExecutor(stepGoal, task, currentApp, uiSummary, stuckNote)
+            val actionJson = callExecutor(stepGoal, task, currentApp, uiSummary, stuckNote, actionResultCtx)
             Log.d("LLDroid", "LLM: ${actionJson.take(200)}")
             val action = parseAction(actionJson)
 
@@ -210,6 +210,13 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
                     newScreen.length != prevScreen.length
             prevScreen = newScreen
 
+            actionResultCtx = when {
+                ok && changed -> "Previous action $actionName SUCCEEDED (screen changed)."
+                ok && !changed -> "Previous action $actionName dispatched ok, but screen detection is degraded (may have worked)."
+                !ok && changed -> "Previous action $actionName FAILED but screen changed anyway."
+                else -> "Previous action $actionName FAILED, screen unchanged."
+            }
+
             val status = if (ok) "OK" else "FAIL"
             Log.d("LLDroid", "ACTION: $actionName -> $ok; RESULT: $status changed=$changed")
 
@@ -225,15 +232,22 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
                 delay(500L)
             }
 
-            if (ok && changed) return "ok"
+            val degraded = LldroidAccessibilityService.isUiTreeDegraded()
+            val stepDone = when {
+                actionName == "launch_app" -> ok && changed
+                degraded -> ok
+                else -> ok && changed
+            }
+            if (stepDone) return "ok"
         }
         return "retry"
     }
 
     private suspend fun callExecutor(
         stepGoal: String, task: String, currentApp: String,
-        uiSummary: String, stuckNote: String,
+        uiSummary: String, stuckNote: String, actionResultCtx: String,
     ): String {
+        val ctxLine = if (actionResultCtx.isNotEmpty()) "\n$actionResultCtx" else ""
         val prompt = """
 You are controlling an Android phone. 
 Overall task: "$task"
@@ -242,18 +256,20 @@ Current app: ${currentApp.ifBlank { "unknown"}}
 
 The UI elements visible on screen are listed below. Use THEIR exact coordinates.
 If there's a search bar, tap it before typing. If there's a button, tap its coordinates.
+IMPORTANT: After tapping a search field or text field, use `input_text` to type.$ctxLine
 
 Respond ONLY with:
 {"thinking": "describe what you see and your plan",
- "action": "tap|swipe|input_text|press_key|launch_app|wait|done_step|fail_step",
+ "action": "tap|swipe|input_text|press_key|launch_app|press_recents|wait|done_step|fail_step",
  "params": {...}}
 
 Available params per action:
   tap — {"x": int, "y": int}
   swipe — {"x1":int,"y1":int,"x2":int,"y2":int}
   input_text — {"text": str}
-  press_key — {"key": "HOME"|"BACK"}
+  press_key — {"key": "HOME"|"BACK"|"RECENTS"}
   launch_app — {"package": str}  
+  press_recents — {}
   wait — {"ms": int}
   done_step — {"summary": str}
   fail_step — {"reason": str}
@@ -329,6 +345,7 @@ $uiSummary""".trimIndent()
         "swipe" -> "swipe(${params.optInt("x1")},${params.optInt("y1")}->" +
                 "${params.optInt("x2")},${params.optInt("y2")})"
         "wait" -> "wait(${params.optLong("ms")}ms)"
+        "press_recents" -> "press_recents"
         else -> "$name()"
     }
 
@@ -350,6 +367,7 @@ $uiSummary""".trimIndent()
                     else -> it(false)
                 }
             }
+            "press_recents" -> exec { ActionExecutor.pressRecents(it) }
             "launch_app" -> {
                 val pkg = params.optString("package")
                 if (pkg.isEmpty()) return false

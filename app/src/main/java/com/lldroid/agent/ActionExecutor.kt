@@ -80,8 +80,7 @@ object ActionExecutor {
             val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             focused.recycle()
             root.recycle()
-            callback(ok)
-            return
+            if (ok) { callback(true); return }
         }
         val nodes = root.findAccessibilityNodeInfosByText("")
         for (node in nodes) {
@@ -94,13 +93,19 @@ object ActionExecutor {
                 val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                 node.recycle()
                 root.recycle()
-                callback(ok)
-                return
+                if (ok) { callback(true); return }
             }
             node.recycle()
         }
         root.recycle()
-        callback(false)
+        try {
+            val escaped = text.replace("\"", "\\\"")
+            val proc = Runtime.getRuntime().exec(arrayOf("sh", "-c", "input text \"$escaped\""))
+            proc.waitFor()
+            callback(proc.exitValue() == 0)
+        } catch (_: Exception) {
+            callback(false)
+        }
     }
 
     fun pressHome(callback: (Boolean) -> Unit) {
@@ -141,6 +146,23 @@ object ActionExecutor {
                 arrayOf("am", "start", "-a", "android.intent.action.MAIN",
                         "-c", "android.intent.category.LAUNCHER",
                         "-n", "$packageName/.MainActivity")
+            )
+            proc.waitFor()
+            if (proc.exitValue() == 0) { callback(true); return }
+        } catch (_: Exception) {}
+        try {
+            val proc = Runtime.getRuntime().exec(
+                arrayOf("am", "start", "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.LAUNCHER",
+                        "-p", packageName)
+            )
+            proc.waitFor()
+            if (proc.exitValue() == 0) { callback(true); return }
+        } catch (_: Exception) {}
+        try {
+            val proc = Runtime.getRuntime().exec(
+                arrayOf("am", "start", "-a", "android.intent.action.MAIN",
+                        packageName)
             )
             proc.waitFor()
             if (proc.exitValue() == 0) { callback(true); return }
