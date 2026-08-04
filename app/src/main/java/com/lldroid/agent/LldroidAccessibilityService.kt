@@ -42,6 +42,36 @@ class LldroidAccessibilityService : AccessibilityService() {
 
         fun isReady(): Boolean = instance?.rootInActiveWindow != null
 
+        fun isUiTreeDegraded(): Boolean {
+            val srv = instance ?: return true
+            val root = srv.rootInActiveWindow ?: return true
+            val probe = intArrayOf(0)
+            try {
+                checkProps(root, probe, 0)
+            } finally {
+                root.recycle()
+            }
+            return probe[0] == 0
+        }
+
+        private fun checkProps(
+            node: AccessibilityNodeInfo, probe: IntArray, depth: Int,
+        ) {
+            if (probe[0] != 0 || depth > 20) return
+            val text = node.text?.toString()
+            val desc = node.contentDescription?.toString()
+            if (!text.isNullOrEmpty() || !desc.isNullOrEmpty() || node.isClickable || node.isEditable) {
+                probe[0] = 1
+                return
+            }
+            for (i in 0 until node.childCount) {
+                if (probe[0] != 0) return
+                val child = node.getChild(i) ?: continue
+                checkProps(child, probe, depth + 1)
+                child.recycle()
+            }
+        }
+
         fun getUiSummary(): String {
             val srv = instance ?: return "(no service)"
             val root = srv.rootInActiveWindow
@@ -76,8 +106,40 @@ class LldroidAccessibilityService : AccessibilityService() {
                     if (idx[0] > 0) break
                 }
             }
-            if (idx[0] == 0) sb.appendLine("(no elements)")
+            if (idx[0] == 0) {
+                sb.appendLine("(!) UI tree degraded — text/desc/clickable not available.")
+                sb.appendLine("    Use visual heuristics or screenshot. Coordinates still work.")
+                val coordIdx = intArrayOf(0)
+                for (i in 0 until cc) {
+                    val child = root.getChild(i) ?: continue
+                    dumpCoords(child, sb, coordIdx, 0)
+                    child.recycle()
+                    if (coordIdx[0] >= 25) break
+                }
+            }
             return sb.toString()
+        }
+
+        private fun dumpCoords(
+            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray, depth: Int,
+        ) {
+            if (idx[0] >= 25 || depth > 40) return
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val w = rect.right - rect.left
+            val h = rect.bottom - rect.top
+            if (w > 0 && h > 0 && w < 2000 && h < 2000) {
+                val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
+                sb.appendLine("[${idx[0]}] $cls (${rect.left},${rect.top})-(${rect.right},${rect.bottom}) " +
+                        "center=(${(rect.left+rect.right)/2},${(rect.top+rect.bottom)/2}) size=${w}x$h")
+                idx[0]++
+            }
+            for (i in 0 until node.childCount) {
+                if (idx[0] >= 25) return
+                val child = node.getChild(i) ?: continue
+                dumpCoords(child, sb, idx, depth + 1)
+                child.recycle()
+            }
         }
 
         private fun recurseNodes(
@@ -148,6 +210,16 @@ class LldroidAccessibilityService : AccessibilityService() {
                 child.recycle()
                 if (idx[0] >= 35) return
             }
+        }
+    }
+
+    fun takeScreenshot(callback: (Boolean) -> Unit) {
+        try {
+            val p = Runtime.getRuntime().exec("screencap -p /sdcard/lldroid_ss.png")
+            p.waitFor()
+            callback(p.exitValue() == 0)
+        } catch (_: Exception) {
+            callback(false)
         }
     }
 
