@@ -45,7 +45,8 @@ object AgentCore {
 
             val uiXml = LldroidAccessibilityService.getUiTree()
             val currentApp = extractPackage(uiXml)
-            val plan = callPlanner(task, currentApp)
+            val failedStep = if (planAttempt > 1) "PREVIOUS ATTEMPT FAILED. Try a COMPLETELY DIFFERENT approach." else ""
+            val plan = callPlanner(task, currentApp, failedStep)
             val steps = parsePlan(plan)
 
             if (steps.isEmpty()) {
@@ -68,8 +69,9 @@ object AgentCore {
 
                 val stepResult = runExecutorStep(stepGoal, task, sb)
                 if (stepResult == "retry") {
-                    sb.appendLine("  Step failed — skipping to next step")
-                    continue
+                    sb.appendLine("  FAILED: $stepGoal — replanning with different approach")
+                    allDone = false
+                    break
                 }
             }
 
@@ -99,18 +101,16 @@ object AgentCore {
         sb.appendLine("\nGave up after 5 plan attempts")
     }
 
-    private suspend fun callPlanner(task: String, currentApp: String): String {
+    private suspend fun callPlanner(task: String, currentApp: String, hint: String): String {
+        val hintLine = if (hint.isNotEmpty()) "$hint\n" else ""
         val prompt = """
 You are an Android automation agent. Your goal: $task
 You are currently in: ${currentApp.ifBlank { "unknown" }}
-
+$hintLine
 Analyze what needs to happen. Break it into high-level steps.
-Use natural language, be specific.
-Important: the Executor will handle finding UI elements and coordinates.
-You only need to decide WHAT to do, not HOW.
+If a previous plan failed, try a different strategy (e.g. search instead of launch, scroll instead of tap).
 
 Respond with JSON: {"plan": ["step1", "step2", ...]}
-Example: {"plan": ["Go to home screen", "Open Play Store", "Search for WhatsApp", "Tap Install button", "Wait for installation", "Open WhatsApp"]}
 """.trimIndent()
         return callLLM(prompt, 512)
     }
