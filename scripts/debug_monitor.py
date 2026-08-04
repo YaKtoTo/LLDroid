@@ -47,7 +47,7 @@ def main() -> None:
         log.write(f"=== LLDroid Debug Session — {datetime.now().isoformat()} ===\n\n")
 
         proc = subprocess.Popen(
-            ["adb", "logcat", "-v", "brief", "-s", f"{TAG}:*"],
+            ["adb", "logcat", "-v", "brief"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -59,7 +59,7 @@ def main() -> None:
         try:
             for line in proc.stdout:
                 line = line.strip()
-                if not line:
+                if TAG not in line:
                     continue
                 formatted = format_line(line)
                 if formatted:
