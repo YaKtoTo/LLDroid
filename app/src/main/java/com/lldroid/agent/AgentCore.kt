@@ -68,10 +68,8 @@ object AgentCore {
 
                 val stepResult = runExecutorStep(stepGoal, task, sb)
                 if (stepResult == "retry") {
-                    sb.appendLine("  STUCK — resetting")
-                    onStep("  Stuck, retrying...")
-                    allDone = false
-                    break
+                    sb.appendLine("  Step failed — skipping to next step")
+                    continue
                 }
             }
 

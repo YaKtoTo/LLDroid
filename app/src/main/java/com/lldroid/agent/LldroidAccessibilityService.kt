@@ -94,12 +94,11 @@ class LldroidAccessibilityService : AccessibilityService() {
         private fun buildSummary(root: AccessibilityNodeInfo): String {
             val sb = StringBuilder()
             val pkg = root.packageName?.toString() ?: ""
-            val cc = root.childCount
-            sb.appendLine("App: $pkg | rootChildren: $cc")
+            sb.appendLine("App: $pkg | children: ${root.childCount}")
             val idx = intArrayOf(0)
             recurseNodes(root, sb, idx)
             if (idx[0] == 0) {
-                for (i in 0 until cc) {
+                for (i in 0 until root.childCount) {
                     val child = root.getChild(i) ?: continue
                     recurseDeep(child, sb, idx, 0)
                     child.recycle()
@@ -107,15 +106,8 @@ class LldroidAccessibilityService : AccessibilityService() {
                 }
             }
             if (idx[0] == 0) {
-                sb.appendLine("(!) UI tree degraded — text/desc/clickable not available.")
-                sb.appendLine("    Use visual heuristics or screenshot. Coordinates still work.")
-                val coordIdx = intArrayOf(0)
-                for (i in 0 until cc) {
-                    val child = root.getChild(i) ?: continue
-                    dumpCoords(child, sb, coordIdx, 0)
-                    child.recycle()
-                    if (coordIdx[0] >= 25) break
-                }
+                sb.appendLine("(!) UI tree degraded — showing element outlines.")
+                dumpCoords(root, sb, intArrayOf(0), 0)
             }
             return sb.toString()
         }
@@ -128,10 +120,9 @@ class LldroidAccessibilityService : AccessibilityService() {
             node.getBoundsInScreen(rect)
             val w = rect.right - rect.left
             val h = rect.bottom - rect.top
-            if (w > 0 && h > 0 && w < 2000 && h < 2000) {
+            if (w in 20..1200 && h in 20..1200) {
                 val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
-                sb.appendLine("[${idx[0]}] $cls (${rect.left},${rect.top})-(${rect.right},${rect.bottom}) " +
-                        "center=(${(rect.left+rect.right)/2},${(rect.top+rect.bottom)/2}) size=${w}x$h")
+                sb.appendLine("[${idx[0]}] $cls @ (${(rect.left+rect.right)/2},${(rect.top+rect.bottom)/2}) ${w}x$h")
                 idx[0]++
             }
             for (i in 0 until node.childCount) {

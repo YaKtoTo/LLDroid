@@ -130,21 +130,22 @@ object ActionExecutor {
         } catch (_: Exception) {}
         try {
             val proc = Runtime.getRuntime().exec(
-                arrayOf("am", "start", "-n", "$packageName/.MainActivity")
+                arrayOf("monkey", "-p", packageName, "-c",
+                        "android.intent.category.LAUNCHER", "1")
             )
             proc.waitFor()
             if (proc.exitValue() == 0) { callback(true); return }
         } catch (_: Exception) {}
         try {
             val proc = Runtime.getRuntime().exec(
-                arrayOf("monkey", "-p", packageName, "-c",
-                        "android.intent.category.LAUNCHER", "1")
+                arrayOf("am", "start", "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.LAUNCHER",
+                        "-n", "$packageName/.MainActivity")
             )
             proc.waitFor()
-            callback(proc.exitValue() == 0)
-        } catch (_: Exception) {
-            callback(false)
-        }
+            if (proc.exitValue() == 0) { callback(true); return }
+        } catch (_: Exception) {}
+        callback(false)
     }
 
     fun screenshot(callback: (String) -> Unit) {
