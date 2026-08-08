@@ -32,22 +32,33 @@ object MLKitVisionProvider {
         val rec = recognizer ?: return "(ML Kit not available)"
 
         val ssFile = File(screenshotDir, "lldroid_ss.png")
+        screenshotDir.mkdirs()
         try {
             val proc = Runtime.getRuntime().exec(
                 arrayOf("screencap", "-p", ssFile.absolutePath)
             )
             proc.waitFor()
+            val exitCode = proc.exitValue()
+            if (exitCode != 0) return "(screencap failed: exit=$exitCode)"
         } catch (e: Exception) {
+            Log.e("LLDroid", "MLKit: screencap error ${e.message}")
             return "(screencap error: ${e.message})"
         }
 
+        if (!ssFile.exists() || ssFile.length() == 0L) {
+            Log.e("LLDroid", "MLKit: screenshot file missing or empty: ${ssFile.absolutePath}")
+            return "(screenshot file empty)"
+        }
+
         val bitmap = BitmapFactory.decodeFile(ssFile.absolutePath)
-        if (bitmap == null) return "(failed to decode screenshot)"
+        if (bitmap == null) {
+            Log.e("LLDroid", "MLKit: BitmapFactory.decodeFile failed, size=${ssFile.length()} path=${ssFile.absolutePath}")
+            return "(failed to decode screenshot)"
+        }
 
         try {
             val image = InputImage.fromBitmap(bitmap, 0)
             val text = recognize(rec, image)
-
             val sb = StringBuilder()
             sb.appendLine("App: (OCR mode)")
 
@@ -70,8 +81,10 @@ object MLKitVisionProvider {
             }
 
             if (lines.isEmpty()) sb.appendLine("(no text found by OCR)")
+            Log.d("LLDroid", "MLKit: OCR mode — ${lines.size} text elements found")
             return sb.toString()
         } catch (e: Exception) {
+            Log.e("LLDroid", "MLKit: OCR error ${e.message}")
             return "(OCR error: ${e.message})"
         } finally {
             bitmap.recycle()

@@ -11,6 +11,7 @@ Usage:
 
 import argparse
 import subprocess
+import sys
 from datetime import datetime
 
 TAG = "LLDroid"
@@ -112,6 +113,7 @@ def run(device: str, logfile: str) -> None:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="LLDroid debug monitor")
     parser.add_argument("--device", "-d", help="Device serial (default: auto)")
     parser.add_argument("--emulator", "-e", action="store_true", help="Prefer emulator")
