@@ -37,7 +37,7 @@ adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh
 
 - `A11Y` — текущий режим (деградирует на Xiaomi)
 - `SHIZUKU` — заглушка → реализовать через uiautomator dump
-- `ML_KIT` — заглушка → реализовать через Google ML Kit text recognition
+- `ML_KIT` — **реализовано** через Google ML Kit text recognition (`MLKitVisionProvider.kt`)
 - `VISION_LLM` — заглушка → реализовать через vision-модель DeepSeek/Gemini/GPT-4V
 
 Каждый режим должен отдавать единый интерфейс `UiSnapshot` (список элементов
