@@ -250,8 +250,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                     val status = when (mode) {
                         VisionMode.A11Y -> "Active"
                         VisionMode.SHIZUKU -> "Not configured"
-                        VisionMode.ML_KIT -> "Not implemented"
+                        VisionMode.ML_KIT -> if (MLKitVisionProvider.isReady) "Ready" else "Initializing..."
                         VisionMode.VISION_LLM -> "Not configured"
+                    }
+                    if (mode == VisionMode.ML_KIT) {
+                        LaunchedEffect(Unit) { MLKitVisionProvider.init() }
                     }
                     Card(
                         modifier = Modifier

@@ -72,8 +72,15 @@ class LldroidAccessibilityService : AccessibilityService() {
             }
         }
 
-        fun getUiSummary(): String {
-            val srv = instance ?: return "(no service)"
+    fun getUiSummary(): String {
+        if (SettingsManager.visionMode == VisionMode.ML_KIT) {
+            val srv = instance
+            if (srv != null) {
+                return MLKitVisionProvider.getUiSummary(srv.cacheDir)
+            }
+            return "(no service for ML Kit)"
+        }
+        val srv = instance ?: return "(no service)"
             val root = srv.rootInActiveWindow
             if (root != null) {
                 val result = buildSummary(root)
