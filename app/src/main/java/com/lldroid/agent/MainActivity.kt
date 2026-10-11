@@ -440,16 +440,19 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            val context = LocalContext.current
             Column(modifier = Modifier.selectableGroup()) {
                 VisionMode.entries.forEach { mode ->
                     val status = when (mode) {
                         VisionMode.A11Y -> "Active"
-                        VisionMode.SHIZUKU -> "Not configured"
-                        VisionMode.ML_KIT -> if (MLKitVisionProvider.isReady) "Ready" else "Initializing..."
-                        VisionMode.VISION_LLM -> "Not configured"
-                    }
-                    if (mode == VisionMode.ML_KIT) {
-                        LaunchedEffect(Unit) { MLKitVisionProvider.init() }
+                        VisionMode.SHIZUKU -> "Not implemented"
+                        VisionMode.TESSERACT -> when (val s = TesseractVisionProvider.statusState.value) {
+                            TesseractVisionProvider.Status.Idle -> "Not started"
+                            TesseractVisionProvider.Status.Downloading -> "Downloading data…"
+                            TesseractVisionProvider.Status.Ready -> "Ready"
+                            is TesseractVisionProvider.Status.Failed -> "Error: ${s.msg.take(60)}"
+                        }
+                        VisionMode.VISION_LLM -> "Not implemented"
                     }
                     Card(
                         modifier = Modifier
@@ -460,6 +463,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 onClick = {
                                     selected = mode
                                     SettingsManager.visionMode = mode
+                                    if (mode == VisionMode.TESSERACT) {
+                                        TesseractVisionProvider.init(context)
+                                    }
                                 },
                                 role = Role.RadioButton,
                             ),

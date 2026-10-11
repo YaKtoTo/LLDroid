@@ -30,6 +30,7 @@
 | **Android App** | Чат-UI (OpenCode-стиль): история диалога, стриминг шагов агента, автопрокрутка; история диалога передаётся в промпты planner/executor | `app/.../MainActivity.kt`, `ChatModels.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Зрение: Tesseract OCR (rus+eng) вместо ML Kit; кадры через системный `takeScreenshot()`; честный статус; фолбек A11Y; починка обхода дерева; `screenChanged` по хэшу | `TesseractVisionProvider.kt`, `LldroidAccessibilityService.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |
 
 ## Конфигурация окружения

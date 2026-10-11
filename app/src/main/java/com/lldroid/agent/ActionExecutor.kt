@@ -170,13 +170,4 @@ object ActionExecutor {
         callback(false)
     }
 
-    fun screenshot(callback: (String) -> Unit) {
-        try {
-            val process = Runtime.getRuntime().exec("screencap -p /sdcard/lldroid_ss.png")
-            process.waitFor()
-            callback(if (process.exitValue() == 0) "OK" else "FAIL")
-        } catch (e: Exception) {
-            callback("FAIL: ${e.message}")
-        }
-    }
 }

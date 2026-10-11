@@ -37,8 +37,11 @@ adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh
 
 - `A11Y` — текущий режим (деградирует на Xiaomi)
 - `SHIZUKU` — заглушка → реализовать через uiautomator dump
-- `ML_KIT` — **реализовано** через Google ML Kit text recognition (`MLKitVisionProvider.kt`)
+- `TESSERACT` — **реализовано** через Tesseract tess-two (`TesseractVisionProvider.kt`, rus+eng, кадры через системный `AccessibilityService.takeScreenshot`)
 - `VISION_LLM` — заглушка → реализовать через vision-модель DeepSeek/Gemini/GPT-4V
+
+ML Kit выпилен: latin-модель не читает кириллицу, а `screencap` из процесса
+приложения не имеет доступа к экрану на API 29–36.
 
 Каждый режим должен отдавать единый интерфейс `UiSnapshot` (список элементов
 с координатами и текстом) для `AgentCore`.

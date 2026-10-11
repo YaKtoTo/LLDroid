@@ -54,6 +54,8 @@ You have these tools — reply with ONE tool call per message:
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" @ (x,y). Use exact coordinates from the snapshot. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
 
+In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
+
 Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|done","params":{...}}
 """.trimIndent()
 
@@ -159,13 +161,16 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
         }
     }
 
-    private var lastScreen = ""
+    private var lastTreeHash = 0
+    private var lastTreePkg = ""
 
     private fun screenChanged(): Boolean {
         val cur = LldroidAccessibilityService.getUiTree()
-        val changed = extractPackage(cur) != extractPackage(lastScreen) ||
-                cur.length != lastScreen.length
-        lastScreen = cur
+        val hash = cur.hashCode()
+        val pkg = extractPackage(cur)
+        val changed = hash != lastTreeHash || pkg != lastTreePkg
+        lastTreeHash = hash
+        lastTreePkg = pkg
         return changed
     }
 

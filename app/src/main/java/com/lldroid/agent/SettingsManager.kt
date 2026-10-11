@@ -10,14 +10,21 @@ object SettingsManager {
     private lateinit var prefs: SharedPreferences
 
     fun init(context: Context) {
-        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!::prefs.isInitialized) {
+            prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }
     }
 
+    val isInitialized: Boolean get() = ::prefs.isInitialized
+
     var visionMode: VisionMode
-        get() = try {
-            VisionMode.valueOf(prefs.getString(KEY_VISION_MODE, VisionMode.A11Y.name)!!)
-        } catch (_: Exception) {
-            VisionMode.A11Y
+        get() {
+            try {
+                if (!isInitialized) return VisionMode.A11Y
+                return VisionMode.valueOf(prefs.getString(KEY_VISION_MODE, VisionMode.A11Y.name)!!)
+            } catch (_: Exception) {
+                return VisionMode.A11Y
+            }
         }
         set(value) {
             prefs.edit().putString(KEY_VISION_MODE, value.name).apply()

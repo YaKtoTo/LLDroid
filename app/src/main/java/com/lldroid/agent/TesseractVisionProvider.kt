@@ -1,0 +1,148 @@
+package com.lldroid.agent
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import com.googlecode.tesseract.android.TessBaseAPI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * OCR через Tesseract (rus+eng — кириллицу берёт, в отличие от ML Kit latin).
+ * Языковые данные докачиваются один раз в filesDir/tessdata.
+ */
+object TesseractVisionProvider {
+    private const val LANG = "rus+eng"
+    private const val MAX_WORDS = 40
+    private const val CACHE_TTL_MS = 1500L
+
+    private val DATA_URLS = mapOf(
+        "rus" to "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata",
+        "eng" to "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata",
+    )
+
+    sealed interface Status {
+        data object Idle : Status
+        data object Downloading : Status
+        data object Ready : Status
+        data class Failed(val msg: String) : Status
+    }
+
+    val statusState: MutableState<Status> = mutableStateOf(Status.Idle)
+    val isReady: Boolean get() = statusState.value == Status.Ready
+
+    fun statusText(): String = when (val s = statusState.value) {
+        Status.Idle -> "не инициализирован"
+        Status.Downloading -> "скачивание языковых данных…"
+        Status.Ready -> "готов"
+        is Status.Failed -> "ошибка: ${s.msg}"
+    }
+
+    private var api: TessBaseAPI? = null
+    private var initJob: Job? = null
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private var cacheText: String? = null
+    private var cacheAt = 0L
+
+    @Synchronized
+    fun init(context: Context) {
+        if (api != null) return
+        if (initJob?.isActive == true) return
+        val appContext = context.applicationContext
+        statusState.value = Status.Downloading
+        initJob = scope.launch {
+            try {
+                val dir = File(appContext.filesDir, "tessdata")
+                dir.mkdirs()
+                for ((lang, url) in DATA_URLS) {
+                    val f = File(dir, "$lang.traineddata")
+                    if (!f.exists() || f.length() == 0L) download(url, f)
+                }
+                val tess = TessBaseAPI()
+                if (!tess.init(appContext.filesDir.absolutePath, LANG)) {
+                    throw IOException("TessBaseAPI.init failed")
+                }
+                api = tess
+                statusState.value = Status.Ready
+                Log.d("LLDroid", "Tesseract: ready (rus+eng)")
+            } catch (e: Exception) {
+                Log.e("LLDroid", "Tesseract init failed: ${e.message}")
+                statusState.value = Status.Failed(e.message ?: "init error")
+            }
+        }
+    }
+
+    private fun download(url: String, dest: File) {
+        val req = Request.Builder().url(url).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} for $url")
+            val body = resp.body ?: throw IOException("empty body: $url")
+            dest.outputStream().use { out -> body.byteStream().copyTo(out) }
+        }
+        Log.d("LLDroid", "Tesseract: downloaded ${dest.name} (${dest.length()} bytes)")
+    }
+
+    @Synchronized
+    fun getUiSummary(bitmap: Bitmap): String {
+        val now = System.currentTimeMillis()
+        cacheText?.let { if (now - cacheAt < CACHE_TTL_MS) return it }
+        val tess = api ?: return "(OCR не готов: ${statusText()})"
+        return try {
+            tess.setImage(bitmap)
+            val it = tess.resultIterator
+            if (it == null) {
+                Log.e("LLDroid", "Tesseract: resultIterator is null")
+                return "(OCR ошибка: нет результата)"
+            }
+            val sb = StringBuilder()
+            var idx = 0
+            try {
+                it.begin()
+                do {
+                    if (idx >= MAX_WORDS) break
+                    val txt = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim().orEmpty()
+                    if (txt.isEmpty()) continue
+                    val box = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD) ?: continue
+                    val cx = box.centerX()
+                    val cy = box.centerY()
+                    val w = box.width()
+                    val h = box.height()
+                    val label = if (txt.length > 50) txt.take(47) + "..." else txt
+                    sb.appendLine("[$idx] TXT \"$label\" @ ($cx,$cy) ${w}x$h")
+                    idx++
+                } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
+            } finally {
+                it.delete()
+            }
+            if (idx == 0) sb.appendLine("(OCR не нашёл текст)")
+            Log.d("LLDroid", "Tesseract: $idx слов")
+            sb.toString().also { cacheText = it; cacheAt = now }
+        } catch (e: Exception) {
+            Log.e("LLDroid", "Tesseract OCR error: ${e.message}")
+            "(OCR ошибка: ${e.message})"
+        }
+    }
+
+    @Synchronized
+    fun close() {
+        try { api?.end() } catch (_: Exception) {}
+        api = null
+        initJob = null
+        cacheText = null
+    }
+}

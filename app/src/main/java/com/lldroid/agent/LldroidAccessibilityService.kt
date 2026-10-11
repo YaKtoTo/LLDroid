@@ -5,12 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class LldroidAccessibilityService : AccessibilityService() {
 
@@ -36,66 +41,58 @@ class LldroidAccessibilityService : AccessibilityService() {
                 }
                 return ""
             }
-            try { java.io.File("/sdcard/lldroid_a11y.xml").writeText(result) } catch (_: Exception) {}
             return result
         }
 
         fun isReady(): Boolean = instance?.rootInActiveWindow != null
 
-        fun isUiTreeDegraded(): Boolean {
-            val srv = instance ?: return true
-            val root = srv.rootInActiveWindow ?: return true
-            val probe = intArrayOf(0)
-            try {
-                checkProps(root, probe, 0)
-            } finally {
-                root.recycle()
-            }
-            return probe[0] == 0
-        }
-
-        private fun checkProps(
-            node: AccessibilityNodeInfo, probe: IntArray, depth: Int,
-        ) {
-            if (probe[0] != 0 || depth > 20) return
-            val text = node.text?.toString()
-            val desc = node.contentDescription?.toString()
-            if (!text.isNullOrEmpty() || !desc.isNullOrEmpty() || node.isClickable || node.isEditable) {
-                probe[0] = 1
-                return
-            }
-            for (i in 0 until node.childCount) {
-                if (probe[0] != 0) return
-                val child = node.getChild(i) ?: continue
-                checkProps(child, probe, depth + 1)
-                child.recycle()
-            }
-        }
-
     fun getUiSummary(): String {
-        if (SettingsManager.visionMode == VisionMode.ML_KIT) {
-            val srv = instance
-            if (srv != null) {
-                return MLKitVisionProvider.getUiSummary(srv.cacheDir)
+            return when (SettingsManager.visionMode) {
+                VisionMode.TESSERACT -> ocrSummary() ?: a11ySummary("(OCR недоступен — A11Y фолбек)")
+                VisionMode.SHIZUKU -> a11ySummary("(Shizuku не реализован — A11Y фолбек)")
+                VisionMode.VISION_LLM -> a11ySummary("(VisionLLM не реализован — A11Y фолбек)")
+                VisionMode.A11Y -> a11ySummary(null)
             }
-            return "(no service for ML Kit)"
         }
-        val srv = instance ?: return "(no service)"
+
+        private fun ocrSummary(): String? {
+            val srv = instance ?: return null
+            TesseractVisionProvider.init(srv.applicationContext)
+            if (!TesseractVisionProvider.isReady) return null
+            var bmp: Bitmap? = null
+            val latch = CountDownLatch(1)
+            srv.takeScreenshotBitmap { b -> bmp = b; latch.countDown() }
+            latch.await(4, TimeUnit.SECONDS)
+            val bitmap = bmp ?: return null
+            return try {
+                TesseractVisionProvider.getUiSummary(bitmap)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        private fun a11ySummary(note: String?): String {
+            val srv = instance ?: return "(no service)"
+            val sb = StringBuilder()
+            if (note != null) sb.appendLine(note)
             val root = srv.rootInActiveWindow
             if (root != null) {
                 val result = buildSummary(root)
                 root.recycle()
-                return result
+                sb.append(result)
+                return sb.toString()
             }
             for (window in srv.windows) {
                 try {
                     val wr = window.root ?: continue
                     val result = buildSummary(wr)
                     wr.recycle()
-                    return result
+                    sb.append(result)
+                    return sb.toString()
                 } catch (_: Exception) {}
             }
-            return "(no window)"
+            sb.appendLine("(no window)")
+            return sb.toString()
         }
 
         private fun buildSummary(root: AccessibilityNodeInfo): String {
@@ -103,14 +100,9 @@ class LldroidAccessibilityService : AccessibilityService() {
             val pkg = root.packageName?.toString() ?: ""
             sb.appendLine("App: $pkg | children: ${root.childCount}")
             val idx = intArrayOf(0)
-            recurseNodes(root, sb, idx)
+            collectLabeled(root, sb, idx, 0, lenient = false)
             if (idx[0] == 0) {
-                for (i in 0 until root.childCount) {
-                    val child = root.getChild(i) ?: continue
-                    recurseDeep(child, sb, idx, 0)
-                    child.recycle()
-                    if (idx[0] > 0) break
-                }
+                collectLabeled(root, sb, idx, 0, lenient = true)
             }
             if (idx[0] == 0) {
                 sb.appendLine("(!) UI tree degraded — showing element outlines.")
@@ -122,33 +114,39 @@ class LldroidAccessibilityService : AccessibilityService() {
         private fun dumpCoords(
             node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray, depth: Int,
         ) {
-            if (idx[0] >= 25 || depth > 40) return
+            if (idx[0] >= 35 || depth > 50) return
             val rect = Rect()
             node.getBoundsInScreen(rect)
             val w = rect.right - rect.left
             val h = rect.bottom - rect.top
-            if (w in 20..1200 && h in 20..1200) {
+            val dm = instance?.resources?.displayMetrics
+            val fullW = dm?.widthPixels ?: 0
+            val fullH = dm?.heightPixels ?: 0
+            val fullscreen = fullW > 0 && fullH > 0 && w >= fullW * 0.9 && h >= fullH * 0.9
+            if (!fullscreen && w in 12..1600 && h in 12..1600) {
                 val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
-                sb.appendLine("[${idx[0]}] $cls @ (${(rect.left+rect.right)/2},${(rect.top+rect.bottom)/2}) ${w}x$h")
+                sb.appendLine("[${idx[0]}] UNKNOWN $cls @ (${(rect.left+rect.right)/2},${(rect.top+rect.bottom)/2}) ${w}x$h")
                 idx[0]++
             }
             for (i in 0 until node.childCount) {
-                if (idx[0] >= 25) return
+                if (idx[0] >= 35) return
                 val child = node.getChild(i) ?: continue
                 dumpCoords(child, sb, idx, depth + 1)
                 child.recycle()
             }
         }
 
-        private fun recurseNodes(
-            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray,
+        private fun collectLabeled(
+            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray, depth: Int, lenient: Boolean,
         ) {
-            if (idx[0] >= 35) return
+            if (idx[0] >= 35 || depth > 50) return
             val text = node.text?.toString() ?: ""
             val desc = node.contentDescription?.toString() ?: ""
             val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-            if (node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()) {
-                val rect = android.graphics.Rect()
+            val strict = node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()
+            val extra = lenient && (node.isScrollable || rid.isNotEmpty())
+            if (strict || extra) {
+                val rect = Rect()
                 node.getBoundsInScreen(rect)
                 val cx = (rect.left + rect.right) / 2
                 val cy = (rect.top + rect.bottom) / 2
@@ -156,68 +154,58 @@ class LldroidAccessibilityService : AccessibilityService() {
                     node.isEditable -> "EDIT"
                     node.isClickable -> "BTN"
                     desc.isNotEmpty() -> "DESC"
-                    else -> "TXT"
+                    text.isNotEmpty() -> "TXT"
+                    node.isScrollable -> "SCROLL"
+                    else -> "RID"
                 }
-                val label = text.ifBlank { desc }
+                val label = text.ifBlank { desc.ifBlank { rid } }
                 val r = if (rid.isNotEmpty()) " #$rid" else ""
                 sb.appendLine("[${idx[0]}] $type \"${label.take(45)}\"$r @ ($cx,$cy)")
                 idx[0]++
             }
-        }
-
-        private fun recurseDeep(
-            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray, depth: Int,
-        ) {
-            recurseNodes(node, sb, idx)
-            if (idx[0] >= 35 || depth > 50) return
             for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: break
-                recurseDeep(child, sb, idx, depth + 1)
-                child.recycle()
-                if (idx[0] >= 35) return
-            }
-        }
-
-        private fun collectNodes(
-            node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray,
-        ) {
-            val rect = android.graphics.Rect()
-            node.getBoundsInScreen(rect)
-            val cx = (rect.left + rect.right) / 2
-            val cy = (rect.top + rect.bottom) / 2
-            val text = node.text?.toString() ?: ""
-            val desc = node.contentDescription?.toString() ?: ""
-            val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-
-            if (node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()) {
-                val type = when {
-                    node.isEditable -> "EDIT"
-                    node.isClickable -> "BTN"
-                    desc.isNotEmpty() -> "DESC"
-                    else -> "TXT"
-                }
-                val label = text.ifBlank { desc }
-                val rt = if (rid.isNotEmpty()) " #$rid" else ""
-                sb.appendLine("[${idx[0]}] $type \"${label.take(45)}\"$rt @ ($cx,$cy)")
-                idx[0]++
-            }
-            if (idx[0] >= 35) return
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: break
-                collectNodes(child, sb, idx)
+                val child = node.getChild(i) ?: continue
+                collectLabeled(child, sb, idx, depth + 1, lenient)
                 child.recycle()
                 if (idx[0] >= 35) return
             }
         }
     }
 
-    fun takeScreenshot(callback: (Boolean) -> Unit) {
+    fun takeScreenshotBitmap(callback: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            callback(null)
+            return
+        }
         try {
-            val p = Runtime.getRuntime().exec("screencap -p /sdcard/lldroid_ss.png")
-            p.waitFor()
-            callback(p.exitValue() == 0)
+            val display = getSystemService(DisplayManager::class.java)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)
+            if (display == null) {
+                callback(null)
+                return
+            }
+            takeScreenshot(
+                display.displayId,
+                mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                        try {
+                            val hb = screenshot.hardwareBuffer
+                            val raw = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                            hb.close()
+                            callback(raw?.copy(Bitmap.Config.ARGB_8888, false).also { raw?.recycle() })
+                        } catch (_: Exception) {
+                            callback(null)
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        callback(null)
+                    }
+                },
+            )
         } catch (_: Exception) {
-            callback(false)
+            callback(null)
         }
     }
 
@@ -290,45 +278,9 @@ class LldroidAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         agentJob?.cancel()
         serviceScope.cancel()
+        TesseractVisionProvider.close()
         instance = null
         super.onDestroy()
-    }
-
-    private fun summarizeNode(
-        node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray,
-    ) {
-        val rect = android.graphics.Rect()
-        node.getBoundsInScreen(rect)
-        val cx = (rect.left + rect.right) / 2
-        val cy = (rect.top + rect.bottom) / 2
-        val text = node.text?.toString() ?: ""
-        val desc = node.contentDescription?.toString() ?: ""
-        val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
-        val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-
-        val type = when {
-            node.isEditable -> "EDIT"
-            node.isClickable -> "BTN"
-            text.isNotEmpty() -> "TXT"
-            desc.isNotEmpty() -> "DESC"
-            node.isScrollable -> "SCROLL"
-            else -> ""
-        }
-        val label = text.ifBlank { desc.ifBlank { "" } }
-        if (label.isNotEmpty() || node.isClickable || node.isEditable || node.isScrollable) {
-            val n = idx[0]
-            idx[0]++
-            val r = if (rid.isNotEmpty()) " #$rid" else ""
-            val t = if (type.isNotEmpty()) type else cls.take(4).uppercase()
-            sb.appendLine("[$n] $t \"${label.take(40)}\"$r @ ($cx,$cy)")
-        }
-        if (idx[0] >= 35) return
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            summarizeNode(child, sb, idx)
-            child.recycle()
-            if (idx[0] >= 35) return
-        }
     }
 
     private fun dumpTree(root: AccessibilityNodeInfo): String {
