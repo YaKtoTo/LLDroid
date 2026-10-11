@@ -28,6 +28,7 @@
 | **Метрики** | Счётчики задач/шагов/экшенов, Prometheus-экспорт | `src/metrics.py` | ✅ |
 | **Vision** | Аннотирование скриншотов: bounding boxes + нумерация элементов | `src/vision.py` | ✅ |
 | **Android App** | Чат-UI (OpenCode-стиль): история диалога, стриминг шагов агента, автопрокрутка; история диалога передаётся в промпты planner/executor | `app/.../MainActivity.kt`, `ChatModels.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |
 
 ## Конфигурация окружения

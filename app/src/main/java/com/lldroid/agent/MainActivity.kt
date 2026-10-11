@@ -99,6 +99,21 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         }
     }
 
+    fun renderEvent(event: AgentCore.AgentEvent): String = when (event) {
+        is AgentCore.AgentEvent.Plan ->
+            "План:\n" + event.steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
+        is AgentCore.AgentEvent.StepStart -> "\n▸ Шаг ${event.number}: ${event.goal}"
+        is AgentCore.AgentEvent.Thinking -> "💭 ${event.text.take(300)}"
+        is AgentCore.AgentEvent.Action -> {
+            val mark = if (event.ok) "✓" else "✗"
+            val change = if (event.changed) ", экран изменился" else ""
+            "  $mark ${event.label}$change"
+        }
+        is AgentCore.AgentEvent.StepDone -> "  → ${event.summary}"
+        is AgentCore.AgentEvent.StepFailed -> "  ✗ Не вышло: ${event.reason} — пробую иначе…"
+        AgentCore.AgentEvent.Recovering -> "  ↺ Залип — возвращаюсь на главный экран…"
+    }
+
     fun appendAgent(agentId: Long, step: String) {
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx < 0) return
@@ -140,7 +155,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         agentManager.runTask(
             task = text,
             history = history,
-            onStep = { step -> appendAgent(agentId, step) },
+            onEvent = { event -> appendAgent(agentId, renderEvent(event)) },
             onResult = { result ->
                 finishAgent(agentId, result)
                 isRunning = false

@@ -233,14 +233,14 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     fun runAgent(
         task: String, history: List<AgentCore.ChatTurn> = emptyList(),
-        onStep: (String) -> Unit, onResult: (String) -> Unit,
+        onEvent: (AgentCore.AgentEvent) -> Unit, onResult: (String) -> Unit,
     ) {
         agentJob?.cancel()
         agentJob = serviceScope.launch {
             startForegroundNotification("Running: $task")
             try {
-                val result = AgentCore.execute(task, history) { step ->
-                    launch(Dispatchers.Main) { onStep(step) }
+                val result = AgentCore.execute(task, history) { event ->
+                    launch(Dispatchers.Main) { onEvent(event) }
                 }
                 launch(Dispatchers.Main) { onResult(result) }
             } catch (e: Exception) {

@@ -25,15 +25,22 @@ object AgentCore {
 
     data class ChatTurn(val role: String, val text: String)
 
+    sealed interface AgentEvent {
+        data class Plan(val steps: List<String>) : AgentEvent
+        data class StepStart(val number: Int, val goal: String) : AgentEvent
+        data class Thinking(val text: String) : AgentEvent
+        data class Action(val label: String, val ok: Boolean, val changed: Boolean) : AgentEvent
+        data class StepDone(val summary: String) : AgentEvent
+        data class StepFailed(val reason: String) : AgentEvent
+        data object Recovering : AgentEvent
+    }
+
     suspend fun execute(
-        task: String, history: List<ChatTurn> = emptyList(), onStep: (String) -> Unit,
+        task: String, history: List<ChatTurn> = emptyList(), onEvent: (AgentEvent) -> Unit,
     ): String {
         Log.d("LLDroid", "TASK: $task")
         return withContext(Dispatchers.IO) {
-            val sb = StringBuilder()
-            sb.appendLine("Task: $task")
-            runPlannerLoop(task, history, sb, onStep)
-            sb.toString()
+            runPlannerLoop(task, history, onEvent)
         }
     }
 
@@ -46,8 +53,8 @@ object AgentCore {
     }
 
     private suspend fun runPlannerLoop(
-        task: String, history: List<ChatTurn>, sb: StringBuilder, onStep: (String) -> Unit,
-    ) {
+        task: String, history: List<ChatTurn>, onEvent: (AgentEvent) -> Unit,
+    ): String {
         var prevScreen = ""
         var stuckCount = 0
         var planAttempt = 0
@@ -62,34 +69,34 @@ object AgentCore {
             val steps = parsePlan(plan)
 
             if (steps.isEmpty()) {
-                sb.appendLine("Planner failed to create plan")
-                onStep("Plan failed")
-                return
+                Log.d("LLDroid", "ERROR: planner failed to create plan")
+                return "⚠️ Не смог составить план. Попробуйте переформулировать задачу."
             }
 
-            sb.appendLine("Plan (attempt $planAttempt):")
-            steps.forEachIndexed { i, s -> sb.appendLine("  ${i + 1}. $s") }
             Log.d("LLDroid", "PLAN: ${steps.joinToString(" | ")}")
-            onStep("Plan: ${steps.size} steps")
+            onEvent(AgentEvent.Plan(steps))
 
             var allDone = true
-        for ((idx, stepGoal) in steps.withIndex()) {
+            val outcomes = mutableListOf<String>()
+            for ((idx, stepGoal) in steps.withIndex()) {
                 val stepNum = idx + 1
-                sb.appendLine("\n--- Step $stepNum: $stepGoal ---")
-                onStep("Step $stepNum: $stepGoal")
                 Log.d("LLDroid", "STEP: $stepGoal ($currentApp)")
+                onEvent(AgentEvent.StepStart(stepNum, stepGoal))
 
-                val stepResult = runExecutorStep(stepGoal, task, historyBlock(history), sb)
-                if (stepResult == "retry") {
-                    sb.appendLine("  FAILED: $stepGoal — replanning with different approach")
+                val summary = runExecutorStep(stepGoal, task, historyBlock(history), onEvent)
+                if (summary == null) {
+                    onEvent(AgentEvent.StepFailed(stepGoal))
                     allDone = false
                     break
                 }
+                outcomes.add("$stepGoal — $summary")
             }
 
             if (allDone) {
-                sb.appendLine("\nCOMPLETED")
-                return
+                return buildString {
+                    appendLine("✅ Готово: $task")
+                    outcomes.forEach { appendLine("• $it") }
+                }.trimEnd()
             }
 
             val newUiXml = LldroidAccessibilityService.getUiTree()
@@ -99,8 +106,7 @@ object AgentCore {
                 stuckCount++
                 if (stuckCount >= 3) {
                     Log.d("LLDroid", "ERROR: Hard stuck after 3 attempts — forcing HOME")
-                    sb.appendLine("\nHard stuck — forcing recovery")
-                    onStep("Forcing recovery...")
+                    onEvent(AgentEvent.Recovering)
                     ActionExecutor.pressHome { }
                     delay(1000L)
                     stuckCount = 0
@@ -110,7 +116,7 @@ object AgentCore {
             }
             prevScreen = newUiXml
         }
-        sb.appendLine("\nGave up after 5 plan attempts")
+        return "⚠️ Не справился за 8 попыток. Попробуйте разбить задачу на части."
     }
 
     private suspend fun callPlanner(
@@ -143,8 +149,8 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
     }
 
     private suspend fun runExecutorStep(
-        stepGoal: String, task: String, history: String, sb: StringBuilder,
-    ): String {
+        stepGoal: String, task: String, history: String, onEvent: (AgentEvent) -> Unit,
+    ): String? {
         var lastAction = ""
         var lastParams = ""
         var repeatCount = 0
@@ -174,7 +180,7 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
             val action = parseAction(actionJson)
 
             if (action == null) {
-                sb.appendLine("  Attempt $attempt: parse error")
+                Log.d("LLDroid", "ERROR: parse error on attempt $attempt")
                 continue
             }
 
@@ -182,8 +188,8 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
             val params = action.optJSONObject("params") ?: JSONObject()
             val thinking = action.optString("thinking", "")
             if (thinking.isNotEmpty()) {
-                sb.appendLine("  Agent: $thinking")
                 Log.d("LLDroid", "THINK: $thinking")
+                onEvent(AgentEvent.Thinking(thinking))
             }
             val paramsStr = params.toString()
 
@@ -196,20 +202,22 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
             lastParams = paramsStr
 
             if (actionName == "done_step") {
-                sb.appendLine("  -> ${params.optString("summary", "OK")}")
-                return "ok"
+                val summary = params.optString("summary", "OK").ifBlank { "OK" }
+                onEvent(AgentEvent.StepDone(summary))
+                return summary
             }
             if (actionName == "fail_step") {
-                sb.appendLine("  -> FAIL: ${params.optString("reason")}")
-                return "ok"
+                Log.d("LLDroid", "STEPFAIL: ${params.optString("reason")}")
+                return null
             }
             if (actionName == "wait") {
-                sb.appendLine("  wait(${params.optLong("ms")}ms)")
-                delay(params.optLong("ms", 1000))
+                val ms = params.optLong("ms", 1000)
+                onEvent(AgentEvent.Action("Пауза ${ms} мс", true, false))
+                delay(ms)
                 continue
             }
             if (actionName == "stuck_retry") {
-                return "retry"
+                return null
             }
 
             val ok = executeAction(actionName, params)
@@ -235,15 +243,10 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
 
             val status = if (ok) "OK" else "FAIL"
             Log.d("LLDroid", "ACTION: $actionName -> $ok; RESULT: $status changed=$changed")
-
-            sb.appendLine(
-                "  Attempt $attempt: ${formatAction(actionName, params)} -> $status" +
-                        if (changed) " (screen changed)" else ""
-            )
+            onEvent(AgentEvent.Action(formatAction(actionName, params), ok, changed))
 
             if (!ok && !changed && attempt >= 2) {
                 Log.d("LLDroid", "STUCK: auto-correcting — press BACK")
-                sb.appendLine("  Auto-correcting: pressing BACK...")
                 ActionExecutor.pressBack { }
                 delay(500L)
             }
@@ -254,9 +257,9 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
                 degraded -> ok
                 else -> ok && changed
             }
-            if (stepDone) return "ok"
+            if (stepDone) return "OK"
         }
-        return "retry"
+        return null
     }
 
     private suspend fun callExecutor(
