@@ -88,11 +88,18 @@ object TesseractVisionProvider {
     }
 
     private fun download(url: String, dest: File) {
-        val req = Request.Builder().url(url).build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} for $url")
-            val body = resp.body ?: throw IOException("empty body: $url")
-            dest.outputStream().use { out -> body.byteStream().copyTo(out) }
+        val tmp = File(dest.parent, dest.name + ".tmp")
+        try {
+            val req = Request.Builder().url(url).build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} for $url")
+                val body = resp.body ?: throw IOException("empty body: $url")
+                tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
+            }
+            if (tmp.length() == 0L) throw IOException("empty download: $url")
+            if (!tmp.renameTo(dest)) throw IOException("rename failed: ${dest.name}")
+        } finally {
+            tmp.delete()
         }
         Log.d("LLDroid", "Tesseract: downloaded ${dest.name} (${dest.length()} bytes)")
     }
