@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.lldroid.agent.ui.theme.LldroidTheme
@@ -120,15 +121,34 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         )
     }
 
+    fun appendThinking(agentId: Long, line: String) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        val cur = messages[idx]
+        messages[idx] = cur.copy(
+            thinking = (cur.thinking + "\n" + line).take(4000),
+            streaming = true,
+        )
+    }
+
+    fun setReply(agentId: Long, reply: String) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        val cur = messages[idx]
+        messages[idx] = cur.copy(text = reply, streaming = true)
+    }
+
     fun finishAgent(agentId: Long, result: String) {
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx < 0) return
         val cur = messages[idx]
         val base = cur.text.removePrefix("…").trimStart('\n')
-        messages[idx] = cur.copy(
-            text = if (base.isBlank()) result else "$base\n\n$result",
-            streaming = false,
-        )
+        val finalText = when {
+            result.isBlank() || base.trim() == result.trim() -> base.ifBlank { result }
+            base.isBlank() -> result
+            else -> "$base\n\n$result"
+        }
+        messages[idx] = cur.copy(text = finalText, streaming = false)
     }
 
     fun send() {
@@ -138,13 +158,16 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             .filter { it.role != ChatRole.SYSTEM && !it.streaming }
             .takeLast(10)
             .map { msg ->
-                val cardLines = msg.cards.joinToString("\n") { card ->
-                    "[${card.title}] ${card.detail} (${if (card.ok) "OK" else "FAIL"})"
-                }
-                val full = if (cardLines.isEmpty()) msg.text else "${msg.text}\n$cardLines"
+                val parts = listOf(
+                    msg.text,
+                    msg.thinking.take(200).ifBlank { null },
+                    msg.cards.joinToString("\n") { card ->
+                        "[${card.title}] ${card.detail} (${if (card.ok) "OK" else "FAIL"})"
+                    }.ifBlank { null },
+                ).filterNotNull()
                 AgentCore.ChatTurn(
                     if (msg.role == ChatRole.USER) "user" else "assistant",
-                    full.take(800),
+                    parts.joinToString("\n").take(800),
                 )
             }
         messages.add(ChatMessage(id = nextId++, role = ChatRole.USER, text = text))
@@ -158,11 +181,13 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             onEvent = { event ->
                 when (event) {
                     is AgentCore.AgentEvent.Thinking ->
-                        appendAgent(agentId, "💭 ${event.text.take(300)}")
+                        appendThinking(agentId, event.text.take(300))
                     is AgentCore.AgentEvent.ToolCall ->
                         appendCard(agentId, ToolCard(event.title, event.detail, event.ok))
                     is AgentCore.AgentEvent.Note ->
                         appendAgent(agentId, event.text)
+                    is AgentCore.AgentEvent.Reply ->
+                        setReply(agentId, event.text)
                     AgentCore.AgentEvent.Verifying ->
                         appendAgent(agentId, "🔍 Проверяю результат…")
                 }
@@ -338,6 +363,37 @@ fun ToolCardView(card: ToolCard) {
 }
 
 @Composable
+fun ThinkingView(thinking: String, streaming: Boolean) {
+    var expanded by remember { mutableStateOf(true) }
+    LaunchedEffect(streaming) {
+        expanded = streaming
+    }
+    Column {
+        TextButton(
+            onClick = { expanded = !expanded },
+            contentPadding = PaddingValues(0.dp),
+        ) {
+            Text(
+                text = if (expanded) "💭 Ход мыслей ▴" else "💭 Ход мыслей ▾",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (expanded) {
+            SelectionContainer {
+                Text(
+                    text = thinking.trimStart('\n'),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontStyle = FontStyle.Italic,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ChatBubble(msg: ChatMessage) {
     when (msg.role) {
         ChatRole.USER -> {
@@ -369,15 +425,21 @@ fun ChatBubble(msg: ChatMessage) {
                     modifier = Modifier.fillMaxWidth(0.95f),
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        SelectionContainer {
-                            Text(
-                                text = if (msg.streaming) msg.text + " ▌" else msg.text,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        if (msg.text.isNotBlank()) {
+                            SelectionContainer {
+                                Text(
+                                    text = if (msg.streaming) msg.text + " ▌" else msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
                         }
                         msg.cards.forEach { card ->
                             Spacer(modifier = Modifier.height(6.dp))
                             ToolCardView(card)
+                        }
+                        if (msg.thinking.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ThinkingView(thinking = msg.thinking, streaming = msg.streaming)
                         }
                     }
                 }

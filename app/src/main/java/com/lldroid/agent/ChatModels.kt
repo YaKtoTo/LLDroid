@@ -18,4 +18,5 @@ data class ChatMessage(
     val text: String,
     val streaming: Boolean = false,
     val cards: List<ToolCard> = emptyList(),
+    val thinking: String = "",
 )

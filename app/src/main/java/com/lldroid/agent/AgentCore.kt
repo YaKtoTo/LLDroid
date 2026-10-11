@@ -37,6 +37,7 @@ object AgentCore {
         data class Thinking(val text: String) : AgentEvent
         data class ToolCall(val title: String, val detail: String, val ok: Boolean) : AgentEvent
         data class Note(val text: String) : AgentEvent
+        data class Reply(val text: String) : AgentEvent
         data object Verifying : AgentEvent
     }
 
@@ -51,12 +52,17 @@ You have these tools — reply with ONE tool call per message:
 - launch_app {"package":str} — open an app by package name
 - wait {"ms":int} — pause
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
+- reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
+
+Rules:
+- If the goal is a question, explanation or chit-chat, use reply (in Russian). NEVER operate the phone for conversation.
+- You live inside the LLDroid app (package com.lldroid.agent). If the current app IS com.lldroid.agent, you are looking at your own chat window: NEVER tap or type into it (no tap/input_text on your own UI). Your answers reach the user ONLY through reply/done, never through input_text. To work on a device task, first leave with press_key HOME or BACK.
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" @ (x,y). Use exact coordinates from the snapshot. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|done","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|done|reply","params":{...}}
 """.trimIndent()
 
     suspend fun execute(
@@ -98,6 +104,13 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                 if (thinking.isNotEmpty()) {
                     Log.d("LLDroid", "THINK: $thinking")
                     onEvent(AgentEvent.Thinking(thinking))
+                }
+
+                if (actionName == "reply") {
+                    val text = params.optString("text", "").ifBlank { "…" }
+                    Log.d("LLDroid", "REPLY: ${text.take(200)}")
+                    onEvent(AgentEvent.Reply(text))
+                    return@withContext text
                 }
 
                 if (actionName == "done") {
@@ -222,9 +235,12 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
         return try { JSONObject(text.substring(start, end + 1)) } catch (_: Exception) { null }
     }
 
+    private fun short(s: String, n: Int = 60): String =
+        if (s.length <= n) s else s.take(n - 1) + "…"
+
     private fun formatAction(name: String, params: JSONObject): String = when (name) {
         "launch_app" -> "launch_app(${params.optString("package")})"
-        "input_text" -> "input_text(\"${params.optString("text")}\")"
+        "input_text" -> "input_text(\"${short(params.optString("text"))}\")"
         "press_key" -> "press_key(${params.optString("key")})"
         "tap" -> "tap(${params.optInt("x")}, ${params.optInt("y")})"
         "swipe" -> "swipe(${params.optInt("x1")},${params.optInt("y1")}->" +
