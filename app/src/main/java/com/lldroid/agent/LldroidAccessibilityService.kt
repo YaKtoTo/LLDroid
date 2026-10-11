@@ -227,15 +227,19 @@ class LldroidAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        SettingsManager.init(applicationContext)
         createNotificationChannel()
     }
 
-    fun runAgent(task: String, onStep: (String) -> Unit, onResult: (String) -> Unit) {
+    fun runAgent(
+        task: String, history: List<AgentCore.ChatTurn> = emptyList(),
+        onStep: (String) -> Unit, onResult: (String) -> Unit,
+    ) {
         agentJob?.cancel()
         agentJob = serviceScope.launch {
             startForegroundNotification("Running: $task")
             try {
-                val result = AgentCore.execute(task) { step ->
+                val result = AgentCore.execute(task, history) { step ->
                     launch(Dispatchers.Main) { onStep(step) }
                 }
                 launch(Dispatchers.Main) { onResult(result) }

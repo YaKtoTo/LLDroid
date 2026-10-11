@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -74,11 +77,76 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
 
 @Composable
 fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
-    var task by remember { mutableStateOf("") }
-    var output by remember { mutableStateOf("LLDroid ready.\nEnable Accessibility Service for full functionality.") }
+    val messages = remember {
+        mutableStateListOf(
+            ChatMessage(
+                id = 0L,
+                role = ChatRole.AGENT,
+                text = "LLDroid готов. Опишите задачу — покажу план и шаги по мере выполнения.",
+            ),
+        )
+    }
+    var input by remember { mutableStateOf("") }
     var isRunning by remember { mutableStateOf(false) }
+    var nextId by remember { mutableStateOf(1L) }
     val agentManager = remember { AgentManager() }
     val mode = SettingsManager.visionMode
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
+    fun appendAgent(agentId: Long, step: String) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        val cur = messages[idx]
+        messages[idx] = cur.copy(
+            text = (cur.text + "\n" + step).take(6000),
+            streaming = true,
+        )
+    }
+
+    fun finishAgent(agentId: Long, result: String) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        val cur = messages[idx]
+        val base = cur.text.removePrefix("…").trimStart('\n')
+        messages[idx] = cur.copy(
+            text = if (base.isBlank()) result else "$base\n\n$result",
+            streaming = false,
+        )
+    }
+
+    fun send() {
+        val text = input.trim()
+        if (text.isEmpty() || isRunning) return
+        val history = messages
+            .filter { it.role != ChatRole.SYSTEM && !it.streaming }
+            .takeLast(10)
+            .map { msg ->
+                AgentCore.ChatTurn(
+                    if (msg.role == ChatRole.USER) "user" else "assistant",
+                    msg.text.take(500),
+                )
+            }
+        messages.add(ChatMessage(id = nextId++, role = ChatRole.USER, text = text))
+        val agentId = nextId++
+        messages.add(ChatMessage(id = agentId, role = ChatRole.AGENT, text = "…", streaming = true))
+        input = ""
+        isRunning = true
+        agentManager.runTask(
+            task = text,
+            history = history,
+            onStep = { step -> appendAgent(agentId, step) },
+            onResult = { result ->
+                finishAgent(agentId, result)
+                isRunning = false
+            },
+        )
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -96,15 +164,34 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("LLDroid Agent", style = MaterialTheme.typography.headlineMedium)
-                IconButton(
-                    onClick = onSettings,
-                    modifier = Modifier.size(56.dp),
-                ) {
-                    Icon(
-                        Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        modifier = Modifier.size(36.dp),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            if (!isRunning) {
+                                messages.clear()
+                                messages.add(
+                                    ChatMessage(
+                                        id = nextId++,
+                                        role = ChatRole.AGENT,
+                                        text = "Новый чат. Опишите задачу.",
+                                    ),
+                                )
+                            }
+                        },
+                        enabled = !isRunning,
+                    ) {
+                        Text("New chat")
+                    }
+                    IconButton(
+                        onClick = onSettings,
+                        modifier = Modifier.size(56.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
                 }
             }
 
@@ -125,41 +212,44 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                 }
             }
 
-            OutlinedTextField(
-                value = task,
-                onValueChange = { task = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("What should I do?") },
-                enabled = !isRunning,
-            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(messages, key = { it.id }) { msg ->
+                    ChatBubble(msg)
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
-                    onClick = {
-                        isRunning = true
-                        output = "Running: $task"
-                        agentManager.runTask(
-                            task = task,
-                            onStep = { step -> output += "\n$step" },
-                            onResult = { result ->
-                                output = result
-                                isRunning = false
-                            },
-                        )
-                    },
-                    enabled = !isRunning && task.isNotBlank(),
-                ) {
-                    Text(if (isRunning) "Running..." else "Run")
-                }
-
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Сообщение…") },
+                    enabled = !isRunning,
+                    singleLine = true,
+                )
                 if (isRunning) {
                     Button(
                         onClick = {
                             agentManager.stop()
-                            output += "\n\nSTOPPED by user"
+                            val idx = messages.indexOfLast { it.streaming }
+                            if (idx >= 0) {
+                                val cur = messages[idx]
+                                messages[idx] = cur.copy(
+                                    text = cur.text + "\n\nSTOPPED by user",
+                                    streaming = false,
+                                )
+                            }
                             isRunning = false
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -168,36 +258,70 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                     ) {
                         Text("Stop")
                     }
-                }
-
-                OutlinedButton(
-                    onClick = { task = ""; output = "Cleared." },
-                    enabled = !isRunning,
-                ) {
-                    Text("Clear")
+                } else {
+                    Button(
+                        onClick = { send() },
+                        enabled = input.isNotBlank(),
+                    ) {
+                        Text("Send")
+                    }
                 }
             }
+        }
+    }
+}
 
-            HorizontalDivider()
-
-            Text("Output", style = MaterialTheme.typography.titleSmall)
-
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = MaterialTheme.shapes.medium,
+@Composable
+fun ChatBubble(msg: ChatMessage) {
+    when (msg.role) {
+        ChatRole.USER -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
             ) {
-                SelectionContainer {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth(0.85f),
+                ) {
                     Text(
-                        text = output,
-                        modifier = Modifier
-                            .padding(12.dp)
-                            .verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = msg.text,
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+            }
+        }
+        ChatRole.AGENT -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start,
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(0.95f),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = if (msg.streaming) msg.text + " ▌" else msg.text,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+        ChatRole.SYSTEM -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = msg.text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

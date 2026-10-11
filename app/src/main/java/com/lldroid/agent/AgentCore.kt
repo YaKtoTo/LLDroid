@@ -23,18 +23,30 @@ object AgentCore {
         .build()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun execute(task: String, onStep: (String) -> Unit): String {
+    data class ChatTurn(val role: String, val text: String)
+
+    suspend fun execute(
+        task: String, history: List<ChatTurn> = emptyList(), onStep: (String) -> Unit,
+    ): String {
         Log.d("LLDroid", "TASK: $task")
         return withContext(Dispatchers.IO) {
             val sb = StringBuilder()
             sb.appendLine("Task: $task")
-            runPlannerLoop(task, sb, onStep)
+            runPlannerLoop(task, history, sb, onStep)
             sb.toString()
         }
     }
 
+    private fun historyBlock(history: List<ChatTurn>): String {
+        if (history.isEmpty()) return ""
+        return history.takeLast(6).joinToString("\n") { turn ->
+            val label = if (turn.role == "user") "User" else "Assistant"
+            "$label: ${turn.text.take(500)}"
+        }.take(1500)
+    }
+
     private suspend fun runPlannerLoop(
-        task: String, sb: StringBuilder, onStep: (String) -> Unit,
+        task: String, history: List<ChatTurn>, sb: StringBuilder, onStep: (String) -> Unit,
     ) {
         var prevScreen = ""
         var stuckCount = 0
@@ -46,7 +58,7 @@ object AgentCore {
             val uiXml = LldroidAccessibilityService.getUiTree()
             val currentApp = extractPackage(uiXml)
             val failedStep = if (planAttempt > 1) "PREVIOUS ATTEMPT FAILED. Try a COMPLETELY DIFFERENT approach." else ""
-            val plan = callPlanner(task, currentApp, failedStep)
+            val plan = callPlanner(task, currentApp, failedStep, historyBlock(history))
             val steps = parsePlan(plan)
 
             if (steps.isEmpty()) {
@@ -67,7 +79,7 @@ object AgentCore {
                 onStep("Step $stepNum: $stepGoal")
                 Log.d("LLDroid", "STEP: $stepGoal ($currentApp)")
 
-                val stepResult = runExecutorStep(stepGoal, task, sb)
+                val stepResult = runExecutorStep(stepGoal, task, historyBlock(history), sb)
                 if (stepResult == "retry") {
                     sb.appendLine("  FAILED: $stepGoal — replanning with different approach")
                     allDone = false
@@ -101,13 +113,17 @@ object AgentCore {
         sb.appendLine("\nGave up after 5 plan attempts")
     }
 
-    private suspend fun callPlanner(task: String, currentApp: String, hint: String): String {
+    private suspend fun callPlanner(
+        task: String, currentApp: String, hint: String, history: String,
+    ): String {
         val hintLine = if (hint.isNotEmpty()) "$hint\n" else ""
+        val historyLine = if (history.isNotEmpty()) "Conversation so far:\n$history\n" else ""
         val prompt = """
 You are an Android automation agent. Your goal: $task
 You are currently in: ${currentApp.ifBlank { "unknown" }}
-$hintLine
+$hintLine$historyLine
 Analyze what needs to happen. Break it into high-level steps.
+Use conversation history for context (follow-ups refer to previous results).
 If a previous plan failed, try a different strategy (e.g. search instead of launch, scroll instead of tap).
 
 Respond with JSON: {"plan": ["step1", "step2", ...]}
@@ -127,7 +143,7 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
     }
 
     private suspend fun runExecutorStep(
-        stepGoal: String, task: String, sb: StringBuilder,
+        stepGoal: String, task: String, history: String, sb: StringBuilder,
     ): String {
         var lastAction = ""
         var lastParams = ""
@@ -153,7 +169,7 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
 
             Log.d("LLDroid", "UI: ${uiSummary.take(300)}")
 
-            val actionJson = callExecutor(stepGoal, task, currentApp, uiSummary, stuckNote, actionResultCtx)
+            val actionJson = callExecutor(stepGoal, task, currentApp, uiSummary, stuckNote, actionResultCtx, history)
             Log.d("LLDroid", "LLM: ${actionJson.take(200)}")
             val action = parseAction(actionJson)
 
@@ -245,14 +261,15 @@ Respond with JSON: {"plan": ["step1", "step2", ...]}
 
     private suspend fun callExecutor(
         stepGoal: String, task: String, currentApp: String,
-        uiSummary: String, stuckNote: String, actionResultCtx: String,
+        uiSummary: String, stuckNote: String, actionResultCtx: String, history: String,
     ): String {
         val ctxLine = if (actionResultCtx.isNotEmpty()) "\n$actionResultCtx" else ""
+        val historyLine = if (history.isNotEmpty()) "\nConversation so far:\n$history" else ""
         val prompt = """
-You are controlling an Android phone. 
+You are controlling an Android phone.
 Overall task: "$task"
 What you need to accomplish now: $stepGoal
-Current app: ${currentApp.ifBlank { "unknown"}} 
+Current app: ${currentApp.ifBlank { "unknown"}}$historyLine
 
 The UI elements visible on screen are listed below. Use THEIR exact coordinates.
 If there's a search bar, tap it before typing. If there's a button, tap its coordinates.

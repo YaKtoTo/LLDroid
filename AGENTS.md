@@ -38,7 +38,7 @@ python -m src.main --server --port 8765
 
 **Critical:** Open `C:\WorkData\LLDroid` (root, not `app/`) in Android Studio. The `settings.gradle.kts` in root includes the `:app` module.
 
-**Build:** `./gradlew assembleDebug` from root. Or use Android Studio GUI.
+**Build:** `./gradlew assembleDebug` from root. Or use Android Studio GUI. Build strictly with **JDK 17** (`JAVA_HOME=C:\Program Files\Microsoft\jdk-17.0.17.10-hotspot`) — Gradle 8.10 + Kotlin 1.9 crash on newer JDKs (`IllegalArgumentException` in `JavaVersion.parse`).
 
 **Before running on device:** Enable Accessibility Service for LLDroid (Settings → Accessibility → LLDroid → ON).
 
