@@ -10,6 +10,7 @@ Usage:
 """
 
 import argparse
+import io
 import subprocess
 import sys
 from datetime import datetime
@@ -44,6 +45,9 @@ def format_line(line: str) -> str:
     if "ACTION:" in line:
         content = line.split("ACTION:", 1)[-1].strip()
         return f"{ts} [ACTION]   {content}"
+    if "VERIFY:" in line:
+        content = line.split("VERIFY:", 1)[-1].strip()
+        return f"{ts} [VERIFY]   {content}"
     if "STUCK:" in line:
         content = line.split("STUCK:", 1)[-1].strip()
         return f"{ts} [STUCK]    {content}"
@@ -86,6 +90,11 @@ def run(device: str, logfile: str) -> None:
             bufsize=1,
         )
 
+        if proc.stdout is None:
+            print("ERROR: failed to open logcat stream")
+            proc.terminate()
+            return
+
         try:
             for line in proc.stdout:
                 line = line.strip()
@@ -113,7 +122,9 @@ def run(device: str, logfile: str) -> None:
 
 
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    out = sys.stdout
+    if isinstance(out, io.TextIOWrapper):
+        out.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="LLDroid debug monitor")
     parser.add_argument("--device", "-d", help="Device serial (default: auto)")
     parser.add_argument("--emulator", "-e", action="store_true", help="Prefer emulator")

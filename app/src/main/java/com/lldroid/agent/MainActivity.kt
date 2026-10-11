@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.lldroid.agent.ui.theme.LldroidTheme
@@ -82,7 +83,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             ChatMessage(
                 id = 0L,
                 role = ChatRole.AGENT,
-                text = "LLDroid готов. Опишите задачу — покажу план и шаги по мере выполнения.",
+                text = "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
             ),
         )
     }
@@ -99,27 +100,22 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         }
     }
 
-    fun renderEvent(event: AgentCore.AgentEvent): String = when (event) {
-        is AgentCore.AgentEvent.Plan ->
-            "План:\n" + event.steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
-        is AgentCore.AgentEvent.StepStart -> "\n▸ Шаг ${event.number}: ${event.goal}"
-        is AgentCore.AgentEvent.Thinking -> "💭 ${event.text.take(300)}"
-        is AgentCore.AgentEvent.Action -> {
-            val mark = if (event.ok) "✓" else "✗"
-            val change = if (event.changed) ", экран изменился" else ""
-            "  $mark ${event.label}$change"
-        }
-        is AgentCore.AgentEvent.StepDone -> "  → ${event.summary}"
-        is AgentCore.AgentEvent.StepFailed -> "  ✗ Не вышло: ${event.reason} — пробую иначе…"
-        AgentCore.AgentEvent.Recovering -> "  ↺ Залип — возвращаюсь на главный экран…"
-    }
-
     fun appendAgent(agentId: Long, step: String) {
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx < 0) return
         val cur = messages[idx]
         messages[idx] = cur.copy(
             text = (cur.text + "\n" + step).take(6000),
+            streaming = true,
+        )
+    }
+
+    fun appendCard(agentId: Long, card: ToolCard) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        val cur = messages[idx]
+        messages[idx] = cur.copy(
+            cards = (cur.cards + card).takeLast(60),
             streaming = true,
         )
     }
@@ -142,9 +138,13 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             .filter { it.role != ChatRole.SYSTEM && !it.streaming }
             .takeLast(10)
             .map { msg ->
+                val cardLines = msg.cards.joinToString("\n") { card ->
+                    "[${card.title}] ${card.detail} (${if (card.ok) "OK" else "FAIL"})"
+                }
+                val full = if (cardLines.isEmpty()) msg.text else "${msg.text}\n$cardLines"
                 AgentCore.ChatTurn(
                     if (msg.role == ChatRole.USER) "user" else "assistant",
-                    msg.text.take(500),
+                    full.take(800),
                 )
             }
         messages.add(ChatMessage(id = nextId++, role = ChatRole.USER, text = text))
@@ -155,7 +155,18 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         agentManager.runTask(
             task = text,
             history = history,
-            onEvent = { event -> appendAgent(agentId, renderEvent(event)) },
+            onEvent = { event ->
+                when (event) {
+                    is AgentCore.AgentEvent.Thinking ->
+                        appendAgent(agentId, "💭 ${event.text.take(300)}")
+                    is AgentCore.AgentEvent.ToolCall ->
+                        appendCard(agentId, ToolCard(event.title, event.detail, event.ok))
+                    is AgentCore.AgentEvent.Note ->
+                        appendAgent(agentId, event.text)
+                    AgentCore.AgentEvent.Verifying ->
+                        appendAgent(agentId, "🔍 Проверяю результат…")
+                }
+            },
             onResult = { result ->
                 finishAgent(agentId, result)
                 isRunning = false
@@ -287,6 +298,46 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
 }
 
 @Composable
+fun ToolCardView(card: ToolCard) {
+    val mark = if (card.ok) "✓" else "✗"
+    val markColor = if (card.ok) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.error
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = mark,
+                color = markColor,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Column {
+                Text(
+                    text = card.title,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                )
+                Text(
+                    text = card.detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ChatBubble(msg: ChatMessage) {
     when (msg.role) {
         ChatRole.USER -> {
@@ -317,12 +368,17 @@ fun ChatBubble(msg: ChatMessage) {
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(0.95f),
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = if (msg.streaming) msg.text + " ▌" else msg.text,
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        SelectionContainer {
+                            Text(
+                                text = if (msg.streaming) msg.text + " ▌" else msg.text,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        msg.cards.forEach { card ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ToolCardView(card)
+                        }
                     }
                 }
             }
