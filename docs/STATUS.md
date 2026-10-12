@@ -32,6 +32,7 @@
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Зрение: Tesseract OCR (rus+eng) вместо ML Kit; кадры через системный `takeScreenshot()`; честный статус; фолбек A11Y; починка обхода дерева; `screenChanged` по хэшу | `TesseractVisionProvider.kt`, `LldroidAccessibilityService.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Разделение thinking/ответа (схлопывающийся «Ход мыслей»); действие `reply` для диалога; запрет трогать свой UI; короткие заголовки tool-карточек | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Фирменный логотип: adaptive-иконка лаунчера (mipmap + anydpi-v26) и лого в шапке чата | `res/mipmap-*/`, `drawable/`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
 | **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |
 
 ## Конфигурация окружения
