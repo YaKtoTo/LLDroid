@@ -23,7 +23,6 @@ object AgentCore {
     private const val API_KEY = "sk-a2c96bdc22f2459aa953232a0439b628"
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
-    private const val MAX_ITERS = 40
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -82,8 +81,9 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
             var lastParams = ""
             var repeatCount = 0
             var actionsDone = 0
+            val maxIters = SettingsManager.actionLimit
 
-            for (iter in 1..MAX_ITERS) {
+            for (iter in 1..maxIters) {
                 val uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
                 val currentApp = extractPackage(LldroidAccessibilityService.getUiTree())
                 messages.put(msg("user", "Current app: ${currentApp.ifBlank { "unknown" }}\nUI:\n$uiSummary"))
@@ -170,7 +170,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                 } else ""
                 messages.put(msg("user", "Tool $label: ${if (ok) "OK" else "FAIL"} ($note).$repeatHint"))
             }
-            return@withContext "⚠️ Остановился после $MAX_ITERS шагов без подтверждения результата. Проверьте экран вручную."
+            return@withContext "⚠️ Остановился после $maxIters шагов без подтверждения результата. Проверьте экран вручную."
         }
     }
 

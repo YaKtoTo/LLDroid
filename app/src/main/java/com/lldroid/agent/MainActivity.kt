@@ -30,6 +30,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.lldroid.agent.ui.theme.LldroidTheme
@@ -379,6 +380,40 @@ fun ToolCardView(card: ToolCard) {
 }
 
 @Composable
+fun PrivilegedAccessCard(title: String, description: String) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                AssistChip(
+                    onClick = {},
+                    label = { Text("Не реализовано", style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 fun ThinkingView(thinking: String, streaming: Boolean) {
     var expanded by remember { mutableStateOf(true) }
     LaunchedEffect(streaming) {
@@ -585,6 +620,55 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                "Лимит действий",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                "Максимум шагов агента на одну задачу.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            var limit by remember { mutableStateOf(SettingsManager.actionLimit) }
+            Text(
+                "Текущий лимит: $limit",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Slider(
+                value = limit.toFloat(),
+                onValueChange = {
+                    limit = it.roundToInt()
+                        .coerceIn(SettingsManager.MIN_ACTION_LIMIT, SettingsManager.MAX_ACTION_LIMIT)
+                    SettingsManager.actionLimit = limit
+                },
+                valueRange = SettingsManager.MIN_ACTION_LIMIT.toFloat()..
+                        SettingsManager.MAX_ACTION_LIMIT.toFloat(),
+                steps = (SettingsManager.MAX_ACTION_LIMIT - SettingsManager.MIN_ACTION_LIMIT) / 10 - 1,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                "Расширенный доступ",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                "Привилегированные мосты для файлов и системы. Пока не реализованы.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PrivilegedAccessCard(
+                title = "Root-доступ",
+                description = "Полный доступ (UID 0): система, чужие данные. Требует рутованного устройства.",
+            )
+            PrivilegedAccessCard(
+                title = "Shizuku",
+                description = "Shell-привилегии: файлы, uiautomator, настройки. Требует приложение Shizuku и спаривание.",
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 

@@ -6,6 +6,11 @@ import android.content.SharedPreferences
 object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
     private const val KEY_VISION_MODE = "vision_mode"
+    private const val KEY_ACTION_LIMIT = "action_limit"
+
+    const val MIN_ACTION_LIMIT = 10
+    const val MAX_ACTION_LIMIT = 500
+    const val DEFAULT_ACTION_LIMIT = 100
 
     private lateinit var prefs: SharedPreferences
 
@@ -28,5 +33,21 @@ object SettingsManager {
         }
         set(value) {
             prefs.edit().putString(KEY_VISION_MODE, value.name).apply()
+        }
+
+    var actionLimit: Int
+        get() {
+            try {
+                if (!isInitialized) return DEFAULT_ACTION_LIMIT
+                return prefs.getInt(KEY_ACTION_LIMIT, DEFAULT_ACTION_LIMIT)
+                    .coerceIn(MIN_ACTION_LIMIT, MAX_ACTION_LIMIT)
+            } catch (_: Exception) {
+                return DEFAULT_ACTION_LIMIT
+            }
+        }
+        set(value) {
+            prefs.edit()
+                .putInt(KEY_ACTION_LIMIT, value.coerceIn(MIN_ACTION_LIMIT, MAX_ACTION_LIMIT))
+                .apply()
         }
 }
