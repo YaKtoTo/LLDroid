@@ -50,18 +50,20 @@ You have these tools — reply with ONE tool call per message:
 - press_key {"key":"HOME"|"BACK"|"RECENTS"} — system button
 - launch_app {"package":str} — open an app by package name
 - wait {"ms":int} — pause
+- shell {"cmd":str} — run a shell command on the phone (working dir: app files). Stdout/stderr truncated. Use for files and system queries.
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
 Rules:
 - If the goal is a question, explanation or chit-chat, use reply (in Russian). NEVER operate the phone for conversation.
 - You live inside the LLDroid app (package com.lldroid.agent). If the current app IS com.lldroid.agent, you are looking at your own chat window: NEVER tap or type into it (no tap/input_text on your own UI). Your answers reach the user ONLY through reply/done, never through input_text. To work on a device task, first leave with press_key HOME or BACK.
+- Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user (in Russian, via reply) to grant it instead of retrying blindly. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" @ (x,y). Use exact coordinates from the snapshot. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|done|reply","params":{...}}
 """.trimIndent()
 
     suspend fun execute(
@@ -144,6 +146,18 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     onEvent(AgentEvent.ToolCall("Пауза", "$ms мс", true))
                     delay(ms)
                     messages.put(msg("user", "Waited $ms ms."))
+                    continue
+                }
+
+                if (actionName == "shell") {
+                    val cmd = params.optString("cmd")
+                    val res = ActionExecutor.shell(cmd)
+                    val ok = res.exitCode == 0
+                    val out = (if (res.stdout.isNotBlank()) res.stdout else res.stderr)
+                        .take(800).ifBlank { "(no output)" }
+                    Log.d("LLDroid", "SHELL: $cmd -> ${res.exitCode}")
+                    onEvent(AgentEvent.ToolCall("shell(\"${short(cmd)}\")", out.take(200), ok))
+                    messages.put(msg("user", "Tool shell exit=${res.exitCode}, output:\n$out"))
                     continue
                 }
 
@@ -246,6 +260,7 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
         "swipe" -> "swipe(${params.optInt("x1")},${params.optInt("y1")}->" +
                 "${params.optInt("x2")},${params.optInt("y2")})"
         "wait" -> "wait(${params.optLong("ms")}ms)"
+        "shell" -> "shell(\"${short(params.optString("cmd"))}\")"
         "press_recents" -> "press_recents"
         "done" -> "done"
         else -> "$name()"

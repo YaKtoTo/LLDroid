@@ -34,6 +34,7 @@
 | **Android App** | Разделение thinking/ответа (схлопывающийся «Ход мыслей»); действие `reply` для диалога; запрет трогать свой UI; короткие заголовки tool-карточек | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Фирменный логотип: adaptive-иконка лаунчера (mipmap + anydpi-v26) и лого в шапке чата | `res/mipmap-*/`, `drawable/`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
 | **Android App** | Настройки: лимит действий 10–500 (по умолчанию 100); секция Root/Shizuku (заглушки) | `SettingsManager.kt`, `AgentCore.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Инструмент `shell` (джейл, таймаут 15с, кап вывода) + `MANAGE_EXTERNAL_STORAGE` с баннером; поле ввода поднимается с клавиатурой (`imePadding`) | `ActionExecutor.kt`, `AgentCore.kt`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
 | **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |
 
 ## Конфигурация окружения

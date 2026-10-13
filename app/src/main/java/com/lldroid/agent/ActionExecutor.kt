@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.TimeUnit
 
 object ActionExecutor {
     private val a11y: LldroidAccessibilityService?
@@ -170,4 +171,52 @@ object ActionExecutor {
         callback(false)
     }
 
+    data class ShellResult(val stdout: String, val stderr: String, val exitCode: Int)
+
+    private val SHELL_DENY = listOf(
+        "rm -rf /", "rm -rf /*", "mkfs", " dd ", "dd if=", ":(){",
+        "reboot", "shutdown", "> /dev/", "chmod -R /", "chown /", " su ",
+        "mount ", "umount",
+    )
+
+    fun shell(command: String, timeoutMs: Long = 15000L, maxChars: Int = 4000): ShellResult {
+        val srv = a11y ?: return ShellResult("", "service unavailable", 1)
+        if (command.isBlank()) return ShellResult("", "empty command", 1)
+        if (SHELL_DENY.any { command.contains(it) }) {
+            return ShellResult("", "blocked by policy", 1)
+        }
+        return try {
+            val proc = ProcessBuilder("sh", "-c", command)
+                .directory(srv.filesDir)
+                .redirectErrorStream(false)
+                .start()
+            val out = StringBuilder()
+            val err = StringBuilder()
+            val t1 = Thread {
+                try {
+                    proc.inputStream.bufferedReader().forEachLine {
+                        if (out.length < maxChars) out.appendLine(it)
+                    }
+                } catch (_: Exception) {}
+            }
+            val t2 = Thread {
+                try {
+                    proc.errorStream.bufferedReader().forEachLine {
+                        if (err.length < maxChars) err.appendLine(it)
+                    }
+                } catch (_: Exception) {}
+            }
+            t1.start()
+            t2.start()
+            if (!proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                proc.destroyForcibly()
+                return ShellResult(out.toString(), "timed out after ${timeoutMs}ms", 124)
+            }
+            t1.join(1000)
+            t2.join(1000)
+            ShellResult(out.toString().take(maxChars), err.toString().take(maxChars), proc.exitValue())
+        } catch (e: Exception) {
+            ShellResult("", e.message ?: "exec error", 1)
+        }
+    }
 }

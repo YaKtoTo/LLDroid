@@ -1,8 +1,15 @@
 package com.lldroid.agent
 
+import android.content.Context
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import android.content.Intent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -79,6 +86,25 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                 onEnableAccessibility = onEnableAccessibility,
             )
         }
+    }
+}
+
+fun hasAllFilesAccess(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+
+fun openAllFilesSettings(ctx: Context) {
+    try {
+        ctx.startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${ctx.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (_: Exception) {
+        ctx.startActivity(
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 }
 
@@ -211,6 +237,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -277,6 +304,22 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             if (!LldroidAccessibilityService.isReady()) {
                 Button(onClick = onEnableAccessibility) {
                     Text("Enable Accessibility Service")
+                }
+            }
+
+            val ctx = LocalContext.current
+            val lifecycleOwner = LocalLifecycleOwner.current
+            var hasFiles by remember { mutableStateOf(hasAllFilesAccess()) }
+            DisposableEffect(lifecycleOwner) {
+                val obs = LifecycleEventObserver { _, e ->
+                    if (e == Lifecycle.Event.ON_RESUME) hasFiles = hasAllFilesAccess()
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+            if (!hasFiles) {
+                OutlinedButton(onClick = { openAllFilesSettings(ctx) }) {
+                    Text("Разрешить доступ к файлам")
                 }
             }
 
