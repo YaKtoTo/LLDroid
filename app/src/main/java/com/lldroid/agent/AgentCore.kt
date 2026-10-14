@@ -50,7 +50,8 @@ You have these tools — reply with ONE tool call per message:
 - press_key {"key":"HOME"|"BACK"|"RECENTS"} — system button
 - launch_app {"package":str} — open an app by package name
 - wait {"ms":int} — pause
-- shell {"cmd":str} — run a shell command on the phone (working dir: app files). Stdout/stderr truncated. Use for files and system queries.
+- shell {"cmd":str} — /bin/sh -c, cwd is the app files dir, timeout 15s (exit 124), stdout+stderr (stderr is never hidden). Non-interactive: no su/sudo/mount/reboot, no writing outside cwd except reading /sdcard (EACCES there means missing permission — reply, don't retry).
+- launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
@@ -151,13 +152,21 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
 
                 if (actionName == "shell") {
                     val cmd = params.optString("cmd")
+                    val cwd = try {
+                        LldroidAccessibilityService.instance?.filesDir?.absolutePath
+                    } catch (_: Exception) {
+                        null
+                    } ?: "?"
                     val res = ActionExecutor.shell(cmd)
                     val ok = res.exitCode == 0
-                    val out = (if (res.stdout.isNotBlank()) res.stdout else res.stderr)
-                        .take(800).ifBlank { "(no output)" }
+                    fun cap(s: String, n: Int): String =
+                        if (s.length <= n) s else s.take(n) + "\n...[truncated ${s.length - n} chars]"
+                    val body = "shell cmd: $cmd\ncwd: $cwd\nexit: ${res.exitCode}\n" +
+                            "stdout:\n${cap(res.stdout, 800).ifBlank { "(empty)" }}\n" +
+                            "stderr:\n${cap(res.stderr, 800).ifBlank { "(empty)" }}"
                     Log.d("LLDroid", "SHELL: $cmd -> ${res.exitCode}")
-                    onEvent(AgentEvent.ToolCall("shell(\"${short(cmd)}\")", out.take(200), ok))
-                    messages.put(msg("user", "Tool shell exit=${res.exitCode}, output:\n$out"))
+                    onEvent(AgentEvent.ToolCall("shell(\"${short(cmd)}\")", body.take(200), ok))
+                    messages.put(msg("user", "Tool result shell:\n$body"))
                     continue
                 }
 

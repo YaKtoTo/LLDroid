@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
+import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.TimeUnit
 
@@ -126,64 +127,61 @@ object ActionExecutor {
 
     fun launchApp(context: Context, packageName: String, callback: (Boolean) -> Unit) {
         try {
-            val intent = context.packageManager.getLaunchIntentForPackage(packageName)
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+            context.packageManager.getLaunchIntentForPackage(packageName)?.let {
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(it)
                 callback(true)
                 return
             }
-        } catch (_: Exception) {}
-        try {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf("monkey", "-p", packageName, "-c",
-                        "android.intent.category.LAUNCHER", "1")
-            )
-            proc.waitFor()
-            if (proc.exitValue() == 0) { callback(true); return }
-        } catch (_: Exception) {}
-        try {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf("am", "start", "-a", "android.intent.action.MAIN",
-                        "-c", "android.intent.category.LAUNCHER",
-                        "-n", "$packageName/.MainActivity")
-            )
-            proc.waitFor()
-            if (proc.exitValue() == 0) { callback(true); return }
-        } catch (_: Exception) {}
-        try {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf("am", "start", "-a", "android.intent.action.MAIN",
-                        "-c", "android.intent.category.LAUNCHER",
-                        "-p", packageName)
-            )
-            proc.waitFor()
-            if (proc.exitValue() == 0) { callback(true); return }
-        } catch (_: Exception) {}
-        try {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf("am", "start", "-a", "android.intent.action.MAIN",
-                        packageName)
-            )
-            proc.waitFor()
-            if (proc.exitValue() == 0) { callback(true); return }
-        } catch (_: Exception) {}
-        callback(false)
+            val main = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(packageName)
+            val ri = context.packageManager.queryIntentActivities(main, 0).firstOrNull()
+            if (ri == null) {
+                Log.w("LLDroid", "launchApp: no launcher activity for $packageName")
+                callback(false)
+                return
+            }
+            val launch = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(packageName, ri.activityInfo.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            callback(true)
+        } catch (e: Exception) {
+            Log.e("LLDroid", "launchApp $packageName failed", e)
+            callback(false)
+        }
     }
 
     data class ShellResult(val stdout: String, val stderr: String, val exitCode: Int)
 
-    private val SHELL_DENY = listOf(
-        "rm -rf /", "rm -rf /*", "mkfs", " dd ", "dd if=", ":(){",
-        "reboot", "shutdown", "> /dev/", "chmod -R /", "chown /", " su ",
-        "mount ", "umount",
+    private val SHELL_DENY_RE = listOf(
+        Regex("""\brm\s+(?:-[^\s]*\s+)*/(?:\s|$|;)"""),
+        Regex("""\bdd\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bsu\b"""),
+        Regex("""\b(sudo|run-as)\b"""),
+        Regex("""\b(reboot|shutdown|halt|poweroff|mkfs|mke2fs|mount|umount|setprop|stop|start)\b""", RegexOption.IGNORE_CASE),
+        Regex(""">\s*/dev/"""),
+        Regex("""\|.*\btee\b\s+/dev/"""),
+        Regex(""":\s*\(\s*\)\s*\{"""),
+        Regex("""\b(chmod|chown)\s+.*\s+/(?:\s|$|;)"""),
     )
+
+    private fun normCmd(s: String): String =
+        s.lowercase().replace(Regex("""['"`\\]+"""), "").replace(Regex("""\s+"""), " ")
+
+    private fun isBlocked(command: String): Boolean {
+        val n = " ${normCmd(command)} "
+        return SHELL_DENY_RE.any { it.containsMatchIn(n) }
+    }
 
     fun shell(command: String, timeoutMs: Long = 15000L, maxChars: Int = 4000): ShellResult {
         val srv = a11y ?: return ShellResult("", "service unavailable", 1)
         if (command.isBlank()) return ShellResult("", "empty command", 1)
-        if (SHELL_DENY.any { command.contains(it) }) {
-            return ShellResult("", "blocked by policy", 1)
+        if (isBlocked(command)) {
+            Log.w("LLDroid", "shell blocked by policy: ${command.take(120)}")
+            return ShellResult("", "blocked by policy: ${command.take(120)}", 126)
         }
         return try {
             val proc = ProcessBuilder("sh", "-c", command)
@@ -192,31 +190,51 @@ object ActionExecutor {
                 .start()
             val out = StringBuilder()
             val err = StringBuilder()
-            val t1 = Thread {
+            var outTruncated = false
+            var errTruncated = false
+            fun drain(
+                stream: java.io.InputStream, sb: StringBuilder,
+                markTruncated: (Boolean) -> Unit,
+            ): Thread = Thread {
                 try {
-                    proc.inputStream.bufferedReader().forEachLine {
-                        if (out.length < maxChars) out.appendLine(it)
+                    stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
+                        synchronized(sb) {
+                            if (sb.length < maxChars) {
+                                sb.appendLine(line)
+                                if (sb.length >= maxChars) markTruncated(true)
+                            } else {
+                                markTruncated(true)
+                            }
+                        }
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                } finally {
+                    try { stream.close() } catch (_: Exception) {}
+                }
             }
-            val t2 = Thread {
-                try {
-                    proc.errorStream.bufferedReader().forEachLine {
-                        if (err.length < maxChars) err.appendLine(it)
-                    }
-                } catch (_: Exception) {}
-            }
+            val t1 = drain(proc.inputStream, out) { outTruncated = it }
+            val t2 = drain(proc.errorStream, err) { errTruncated = it }
             t1.start()
             t2.start()
             if (!proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
                 proc.destroyForcibly()
-                return ShellResult(out.toString(), "timed out after ${timeoutMs}ms", 124)
+                try { proc.inputStream.close() } catch (_: Exception) {}
+                try { proc.errorStream.close() } catch (_: Exception) {}
+                t1.join(2000)
+                t2.join(2000)
+                val timeoutNote = "timed out after ${timeoutMs}ms"
+                val errText = (err.toString().trim() + "\n" + timeoutNote).trim()
+                return ShellResult(out.toString(), errText, 124)
             }
-            t1.join(1000)
-            t2.join(1000)
-            ShellResult(out.toString().take(maxChars), err.toString().take(maxChars), proc.exitValue())
+            t1.join()
+            t2.join()
+            var o = out.toString().take(maxChars)
+            var e = err.toString().take(maxChars)
+            if (outTruncated) o += "\n...[stdout truncated at $maxChars chars]"
+            if (errTruncated) e += "\n...[stderr truncated at $maxChars chars]"
+            ShellResult(o, e, proc.exitValue())
         } catch (e: Exception) {
-            ShellResult("", e.message ?: "exec error", 1)
+            ShellResult("", "exec error: ${e.message}", 1)
         }
     }
 }
