@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -63,7 +64,11 @@ class LldroidAccessibilityService : AccessibilityService() {
             val latch = CountDownLatch(1)
             srv.takeScreenshotBitmap { b -> bmp = b; latch.countDown() }
             latch.await(4, TimeUnit.SECONDS)
-            val bitmap = bmp ?: return null
+            val bitmap = bmp
+            if (bitmap == null) {
+                Log.w("LLDroid", "ocrSummary: no bitmap from system screenshot")
+                return null
+            }
             return try {
                 TesseractVisionProvider.getUiSummary(bitmap, srv.cacheDir)
             } finally {
@@ -205,6 +210,7 @@ class LldroidAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
+                        Log.w("LLDroid", "sysScreenshot failed: errorCode=$errorCode")
                         callback(null)
                     }
                 },
