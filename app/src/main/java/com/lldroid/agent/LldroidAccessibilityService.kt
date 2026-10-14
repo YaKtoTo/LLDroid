@@ -6,13 +6,25 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
 import android.view.Display
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.ProgressBar
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
 import java.util.concurrent.CountDownLatch
@@ -21,8 +33,16 @@ import java.util.concurrent.TimeUnit
 class LldroidAccessibilityService : AccessibilityService() {
 
     companion object {
+        const val ACTION_STOP = "com.lldroid.agent.STOP"
         var instance: LldroidAccessibilityService? = null
             private set
+        var overlayRect: Rect? = null
+            private set
+
+        private fun inOverlay(rect: Rect): Boolean {
+            val o = overlayRect ?: return false
+            return o.contains(rect)
+        }
 
         fun getUiTree(): String {
             val srv = instance ?: return ""
@@ -122,6 +142,7 @@ class LldroidAccessibilityService : AccessibilityService() {
             if (idx[0] >= 35 || depth > 50) return
             val rect = Rect()
             node.getBoundsInScreen(rect)
+            if (inOverlay(rect)) return
             val w = rect.right - rect.left
             val h = rect.bottom - rect.top
             val dm = instance?.resources?.displayMetrics
@@ -145,14 +166,15 @@ class LldroidAccessibilityService : AccessibilityService() {
             node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray, depth: Int, lenient: Boolean,
         ) {
             if (idx[0] >= 35 || depth > 50) return
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (inOverlay(rect)) return
             val text = node.text?.toString() ?: ""
             val desc = node.contentDescription?.toString() ?: ""
             val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
             val strict = node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()
             val extra = lenient && (node.isScrollable || rid.isNotEmpty())
             if (strict || extra) {
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
                 val cx = (rect.left + rect.right) / 2
                 val cy = (rect.top + rect.bottom) / 2
                 val type = when {
@@ -222,55 +244,208 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var agentJob: Job? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var bubbleView: View? = null
+    private var bubbleSpinner: ProgressBar? = null
+    private var bubbleHideTask: Runnable? = null
+    private var bubbleHintShown = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         SettingsManager.init(applicationContext)
+        AgentSession.init(this)
         createNotificationChannel()
     }
 
-    fun runAgent(
-        task: String, history: List<AgentCore.ChatTurn> = emptyList(),
-        onEvent: (AgentCore.AgentEvent) -> Unit, onResult: (String) -> Unit,
-    ) {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) stopAgent()
+        return START_NOT_STICKY
+    }
+
+    fun runAgent(task: String, history: List<AgentCore.ChatTurn> = emptyList()) {
         agentJob?.cancel()
-        agentJob = serviceScope.launch {
-            startForegroundNotification("Running: $task")
-            try {
-                val result = AgentCore.execute(task, history) { event ->
-                    launch(Dispatchers.Main) { onEvent(event) }
+        AgentSession.init(this)
+        mainHandler.post {
+            AgentSession.addUserMessage(task)
+            val agentId = AgentSession.startRun(task)
+            showBubble()
+            agentJob = serviceScope.launch {
+                startForegroundNotification("Выполняется: ${task.take(60)}")
+                try {
+                    val result = AgentCore.execute(task, history) { event ->
+                        launch(Dispatchers.Main) { applyEvent(agentId, event) }
+                    }
+                    launch(Dispatchers.Main) { finishOk(agentId, result) }
+                } catch (e: Exception) {
+                    launch(Dispatchers.Main) {
+                        finishOk(agentId, "Error: ${e.message}")
+                    }
+                } finally {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                 }
-                launch(Dispatchers.Main) { onResult(result) }
-            } catch (e: Exception) {
-                launch(Dispatchers.Main) {
-                    onResult("Error: ${e.message}")
-                }
-            } finally {
-                stopForeground(STOP_FOREGROUND_REMOVE)
             }
         }
     }
 
+    private fun applyEvent(agentId: Long, event: AgentCore.AgentEvent) {
+        when (event) {
+            is AgentCore.AgentEvent.Thinking ->
+                AgentSession.appendThinking(agentId, event.text.take(300))
+            is AgentCore.AgentEvent.ToolCall ->
+                AgentSession.appendCard(agentId, ToolCard(event.title, event.detail, event.ok))
+            is AgentCore.AgentEvent.Note ->
+                AgentSession.appendAgent(agentId, event.text)
+            is AgentCore.AgentEvent.Reply ->
+                AgentSession.setReply(agentId, event.text)
+            AgentCore.AgentEvent.Verifying ->
+                AgentSession.appendAgent(agentId, "🔍 Проверяю результат…")
+        }
+    }
+
+    private fun finishOk(agentId: Long, result: String) {
+        AgentSession.finishRun(agentId, result)
+        setBubbleRunning(false)
+        Toast.makeText(this, "Готово", Toast.LENGTH_SHORT).show()
+        vibrateShort()
+        scheduleBubbleHide(8000L)
+    }
+
     fun stopAgent() {
+        val wasRunning = AgentSession.isRunning
         agentJob?.cancel()
+        AgentSession.markStopped("Остановлено пользователем")
+        if (wasRunning) {
+            Toast.makeText(this, "Агент остановлен", Toast.LENGTH_SHORT).show()
+        }
+        setBubbleRunning(false)
+        scheduleBubbleHide(4000L)
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     private fun startForegroundNotification(text: String) {
-        val pi = PendingIntent.getActivity(
+        val openPi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stopPi = PendingIntent.getService(
+            this, 1,
+            Intent(this, LldroidAccessibilityService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(this, "lldroid_agent")
             .setContentTitle("LLDroid Agent")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentIntent(pi)
+            .setContentIntent(openPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Стоп", stopPi)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
         startForeground(1, n)
+    }
+
+    private fun vibrateShort() {
+        try {
+            val vib = getSystemService(Vibrator::class.java) ?: return
+            vib.vibrate(VibrationEffect.createOneShot(150, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {}
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun showBubble() {
+        bubbleHideTask?.let { mainHandler.removeCallbacks(it); bubbleHideTask = null }
+        if (bubbleView != null) {
+            setBubbleRunning(true)
+            return
+        }
+        val wm = getSystemService(WindowManager::class.java) ?: return
+        val size = dp(56)
+        val frame = FrameLayout(this)
+        val bg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(0xCC111418.toInt())
+            setStroke(dp(2), 0xFF5B8CFF.toInt())
+        }
+        frame.background = bg
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        val logoSize = dp(40)
+        frame.addView(logo, FrameLayout.LayoutParams(logoSize, logoSize, Gravity.CENTER))
+        val spinner = ProgressBar(this).apply { isIndeterminate = true }
+        frame.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
+        bubbleSpinner = spinner
+        val margin = dp(16)
+        val bottom = dp(96)
+        val params = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            x = margin
+            y = bottom
+        }
+        try {
+            wm.addView(frame, params)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "bubble add failed: ${e.message}")
+            return
+        }
+        bubbleView = frame
+        val dm = resources.displayMetrics
+        val pad = dp(12)
+        overlayRect = Rect(
+            dm.widthPixels - margin - size - pad,
+            dm.heightPixels - bottom - size - pad,
+            dm.widthPixels - margin + pad,
+            dm.heightPixels - bottom + pad,
+        )
+        frame.setOnClickListener {
+            try {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            } catch (_: Exception) {}
+            hideBubble()
+        }
+        frame.setOnLongClickListener {
+            stopAgent()
+            true
+        }
+        if (!bubbleHintShown) {
+            bubbleHintShown = true
+            Toast.makeText(this, "Тап — чат, долгое нажатие — стоп", Toast.LENGTH_LONG).show()
+        }
+        setBubbleRunning(true)
+    }
+
+    private fun setBubbleRunning(running: Boolean) {
+        bubbleSpinner?.visibility = if (running) View.VISIBLE else View.GONE
+    }
+
+    private fun scheduleBubbleHide(delayMs: Long) {
+        bubbleHideTask?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable { hideBubble() }
+        bubbleHideTask = task
+        mainHandler.postDelayed(task, delayMs)
+    }
+
+    private fun hideBubble() {
+        bubbleHideTask?.let { mainHandler.removeCallbacks(it); bubbleHideTask = null }
+        val view = bubbleView ?: return
+        bubbleView = null
+        bubbleSpinner = null
+        overlayRect = null
+        try {
+            getSystemService(WindowManager::class.java)?.removeView(view)
+        } catch (_: Exception) {}
     }
 
     private fun createNotificationChannel() {
@@ -290,6 +465,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         agentJob?.cancel()
         serviceScope.cancel()
         TesseractVisionProvider.close()
+        hideBubble()
         instance = null
         super.onDestroy()
     }
@@ -307,6 +483,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         val indent = "  ".repeat(depth)
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
+        if (depth > 0 && inOverlay(bounds)) return
 
         sb.append("${indent}<node")
         sb.append(" index=\"0\"")

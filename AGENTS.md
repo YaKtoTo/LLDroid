@@ -82,4 +82,5 @@ PCADB mode requires `adb devices` showing a connected phone.
 - **Motion:** flexible paths — screen transitions use `AnimatedContent` with slide+fade; avoid abrupt state switches.
 - **Icons:** only `material-icons-core` (small). Do NOT add `material-icons-extended` — it is ~5000 icons and causes Gradle `OutOfMemoryError` with default heap.
 - **Navigation:** simple in-memory state toggle between `MainScreen` and `SettingsScreen` in `MainActivity.kt` (no Navigation Compose dependency).
+- **Overlay:** status bubble via `TYPE_ACCESSIBILITY_OVERLAY` from the service (no `SYSTEM_ALERT_WINDOW` needed). No big panels — bubble only; its rect is cut from trees fed to the model (`overlayRect`), screenshots keep a 56dp icon. Chat state lives in `AgentSession` singleton (service writes, UI reads).
 - **Settings persistence:** `SettingsManager` (SharedPreferences). Vision mode stored as `VisionMode` enum name.

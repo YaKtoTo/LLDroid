@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SettingsManager.init(applicationContext)
+        AgentSession.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             LldroidTheme {
@@ -113,28 +114,13 @@ fun openAllFilesSettings(ctx: Context) {
 @Composable
 fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
     val ctx = LocalContext.current
-    val messages = remember {
-        val loaded = ChatStore.load(ctx)
-        if (loaded.isEmpty()) {
-            mutableStateListOf(
-                ChatMessage(
-                    id = 0L,
-                    role = ChatRole.AGENT,
-                    text = "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
-                ),
-            )
-        } else {
-            loaded.toMutableStateList()
-        }
-    }
+    LaunchedEffect(Unit) { AgentSession.init(ctx) }
+    val messages = AgentSession.messages
+    val isRunning = AgentSession.isRunning
     var input by remember { mutableStateOf("") }
-    var isRunning by remember { mutableStateOf(false) }
-    var nextId by remember { mutableStateOf((messages.maxOfOrNull { it.id } ?: 0L) + 1) }
-    val agentManager = remember { AgentManager() }
+    val agentManager = remember(ctx) { AgentManager(ctx) }
     val mode = SettingsManager.visionMode
     val listState = rememberLazyListState()
-
-    fun persist() = ChatStore.save(ctx, messages)
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -142,108 +128,11 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         }
     }
 
-    fun appendAgent(agentId: Long, step: String) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(
-            text = (cur.text + "\n" + step).take(6000),
-            streaming = true,
-        )
-        persist()
-    }
-
-    fun appendCard(agentId: Long, card: ToolCard) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(
-            cards = (cur.cards + card).takeLast(60),
-            streaming = true,
-        )
-        persist()
-    }
-
-    fun appendThinking(agentId: Long, line: String) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(
-            thinking = (cur.thinking + "\n" + line).take(4000),
-            streaming = true,
-        )
-        persist()
-    }
-
-    fun setReply(agentId: Long, reply: String) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(text = reply, streaming = true)
-        persist()
-    }
-
-    fun finishAgent(agentId: Long, result: String) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        val base = cur.text.removePrefix("…").trimStart('\n')
-        val finalText = when {
-            result.isBlank() || base.trim() == result.trim() -> base.ifBlank { result }
-            base.isBlank() -> result
-            else -> "$base\n\n$result"
-        }
-        messages[idx] = cur.copy(text = finalText, streaming = false)
-        persist()
-    }
-
     fun send() {
         val text = input.trim()
-        if (text.isEmpty() || isRunning) return
-        val history = messages
-            .filter { it.role != ChatRole.SYSTEM && !it.streaming }
-            .takeLast(10)
-            .map { msg ->
-                val parts = listOf(
-                    msg.text,
-                    msg.thinking.take(200).ifBlank { null },
-                    msg.cards.joinToString("\n") { card ->
-                        "[${card.title}] ${card.detail} (${if (card.ok) "OK" else "FAIL"})"
-                    }.ifBlank { null },
-                ).filterNotNull()
-                AgentCore.ChatTurn(
-                    if (msg.role == ChatRole.USER) "user" else "assistant",
-                    parts.joinToString("\n").take(800),
-                )
-            }
-        messages.add(ChatMessage(id = nextId++, role = ChatRole.USER, text = text))
-        val agentId = nextId++
-        messages.add(ChatMessage(id = agentId, role = ChatRole.AGENT, text = "…", streaming = true))
+        if (text.isEmpty() || AgentSession.isRunning) return
         input = ""
-        isRunning = true
-        persist()
-        agentManager.runTask(
-            task = text,
-            history = history,
-            onEvent = { event ->
-                when (event) {
-                    is AgentCore.AgentEvent.Thinking ->
-                        appendThinking(agentId, event.text.take(300))
-                    is AgentCore.AgentEvent.ToolCall ->
-                        appendCard(agentId, ToolCard(event.title, event.detail, event.ok))
-                    is AgentCore.AgentEvent.Note ->
-                        appendAgent(agentId, event.text)
-                    is AgentCore.AgentEvent.Reply ->
-                        setReply(agentId, event.text)
-                    AgentCore.AgentEvent.Verifying ->
-                        appendAgent(agentId, "🔍 Проверяю результат…")
-                }
-            },
-            onResult = { result ->
-                finishAgent(agentId, result)
-                isRunning = false
-            },
-        )
+        agentManager.runTask(text, AgentSession.historyForLlm())
     }
 
     Scaffold(
@@ -277,19 +166,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
-                        onClick = {
-                            if (!isRunning) {
-                                messages.clear()
-                                messages.add(
-                                    ChatMessage(
-                                        id = nextId++,
-                                        role = ChatRole.AGENT,
-                                        text = "Новый чат. Опишите задачу.",
-                                    ),
-                                )
-                                persist()
-                            }
-                        },
+                        onClick = { AgentSession.clear() },
                         enabled = !isRunning,
                     ) {
                         Text("New chat")
@@ -367,19 +244,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                 )
                 if (isRunning) {
                     Button(
-                        onClick = {
-                            agentManager.stop()
-                            val idx = messages.indexOfLast { it.streaming }
-                            if (idx >= 0) {
-                                val cur = messages[idx]
-                                messages[idx] = cur.copy(
-                                    text = cur.text + "\n\nSTOPPED by user",
-                                    streaming = false,
-                                )
-                                persist()
-                            }
-                            isRunning = false
-                        },
+                        onClick = { agentManager.stop() },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
                         ),
