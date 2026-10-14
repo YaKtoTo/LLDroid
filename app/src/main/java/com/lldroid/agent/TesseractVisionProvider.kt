@@ -80,6 +80,7 @@ object TesseractVisionProvider {
                 if (!tess.init(appContext.filesDir.absolutePath, LANG)) {
                     throw IOException("TessBaseAPI.init failed")
                 }
+                tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
                 api = tess
                 statusState.value = Status.Ready
                 Log.d("LLDroid", "Tesseract: ready (rus+eng)")
@@ -122,10 +123,11 @@ object TesseractVisionProvider {
     }
 
     @Synchronized
-    fun getUiSummary(bitmap: Bitmap): String {
+    fun getUiSummary(bitmap: Bitmap, debugDir: File? = null): String {
         val now = System.currentTimeMillis()
         cacheText?.let { if (now - cacheAt < CACHE_TTL_MS) return it }
         val tess = api ?: return "(OCR не готов: ${statusText()})"
+        debugDir?.let { saveDebugShot(bitmap, it) }
         return try {
             tess.setImage(bitmap)
             val it = tess.resultIterator
@@ -154,11 +156,35 @@ object TesseractVisionProvider {
                 it.delete()
             }
             if (idx == 0) sb.appendLine("(OCR не нашёл текст)")
-            Log.d("LLDroid", "Tesseract: $idx слов")
+            val conf = try { tess.meanConfidence() } catch (_: Exception) { -1 }
+            Log.d("LLDroid", "Tesseract: $idx слов, confidence=$conf")
             sb.toString().also { cacheText = it; cacheAt = now }
         } catch (e: Exception) {
             Log.e("LLDroid", "Tesseract OCR error: ${e.message}")
             "(OCR ошибка: ${e.message})"
+        }
+    }
+
+    private fun saveDebugShot(bitmap: Bitmap, dir: File) {
+        try {
+            dir.mkdirs()
+            File(dir, "ocr_debug.png").outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            var dark = 0
+            val total = 200
+            for (i in 0 until total) {
+                val x = (i * bitmap.width / total) % bitmap.width
+                val y = (i * 7919 % bitmap.height + bitmap.height) % bitmap.height
+                val p = bitmap.getPixel(x, y)
+                val lum = (0.299 * ((p shr 16) and 0xFF) +
+                        0.587 * ((p shr 8) and 0xFF) +
+                        0.114 * (p and 0xFF)) / 255.0
+                if (lum < 0.05) dark++
+            }
+            Log.d("LLDroid", "Tesseract: кадр ${bitmap.width}x${bitmap.height}, тёмных проб=$dark/$total")
+        } catch (e: Exception) {
+            Log.w("LLDroid", "Tesseract: debug shot failed: ${e.message}")
         }
     }
 

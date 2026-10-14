@@ -65,7 +65,7 @@ class LldroidAccessibilityService : AccessibilityService() {
             latch.await(4, TimeUnit.SECONDS)
             val bitmap = bmp ?: return null
             return try {
-                TesseractVisionProvider.getUiSummary(bitmap)
+                TesseractVisionProvider.getUiSummary(bitmap, srv.cacheDir)
             } finally {
                 bitmap.recycle()
             }
