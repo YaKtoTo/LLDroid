@@ -3,7 +3,7 @@ package com.lldroid.agent
 enum class VisionMode(val label: String, val description: String) {
     A11Y(
         "Accessibility Service",
-        "Standard UI tree via AccessibilityService (current). Width/shape info, but text/clickable are empty on Xiaomi HyperOS."
+        "Standard UI tree via AccessibilityService: text, buttons, coordinates. May be partial on some firmware — outlines and OCR compensate."
     ),
     SHIZUKU(
         "Shizuku + uiautomator",

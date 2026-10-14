@@ -35,7 +35,7 @@ adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh
 
 `VisionMode` (enum в `app/src/main/java/com/lldroid/agent/VisionMode.kt`):
 
-- `A11Y` — текущий режим (деградирует на Xiaomi)
+- `A11Y` — дерево AccessibilityService (на части прошивок урезано, компенсируется outlines + OCR-фолбеком)
 - `SHIZUKU` — заглушка → реализовать через uiautomator dump
 - `TESSERACT` — **реализовано** через Tesseract tess-two (`TesseractVisionProvider.kt`, rus+eng, кадры через системный `AccessibilityService.takeScreenshot`)
 - `VISION_LLM` — заглушка → реализовать через vision-модель DeepSeek/Gemini/GPT-4V
