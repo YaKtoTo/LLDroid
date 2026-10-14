@@ -47,11 +47,11 @@ You have these tools — reply with ONE tool call per message:
 - tap {"x":int,"y":int} — tap at screen coordinates
 - swipe {"x1":int,"y1":int,"x2":int,"y2":int} — swipe gesture
 - input_text {"text":str} — type into the focused field (tap the field first)
-- press_key {"key":"HOME"|"BACK"|"RECENTS"} — system button
-- launch_app {"package":str} — open an app by package name
+- press_key {"key":"HOME"|"BACK"} — system button
+- press_recents {} — open recent apps
+- launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - wait {"ms":int} — pause
 - shell {"cmd":str} — /bin/sh -c, cwd is the app files dir, timeout 15s (exit 124), stdout+stderr (stderr is never hidden). Non-interactive: no su/sudo/mount/reboot, no writing outside cwd except reading /sdcard (EACCES there means missing permission — reply, don't retry).
-- launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
@@ -119,6 +119,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                 if (actionName == "done") {
                     val summary = params.optString("summary", "").ifBlank { "OK" }
                     onEvent(AgentEvent.Verifying)
+                    TesseractVisionProvider.invalidateCache()
                     val verdict = verify(task, LldroidAccessibilityService.getUiSummary().take(2500))
                     if (verdict == null) {
                         messages.put(msg("user", "Verification was inconclusive. Look at the fresh screen and continue, or call done again with evidence."))
@@ -165,7 +166,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                             "stdout:\n${cap(res.stdout, 800).ifBlank { "(empty)" }}\n" +
                             "stderr:\n${cap(res.stderr, 800).ifBlank { "(empty)" }}"
                     Log.d("LLDroid", "SHELL: $cmd -> ${res.exitCode}")
-                    onEvent(AgentEvent.ToolCall("shell(\"${short(cmd)}\")", body.take(200), ok))
+                    onEvent(AgentEvent.ToolCall("shell(\"${short(cmd)}\")", body.take(500), ok))
                     messages.put(msg("user", "Tool result shell:\n$body"))
                     continue
                 }
@@ -197,14 +198,14 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
         }
     }
 
-    private var lastTreeHash = 0
-    private var lastTreePkg = ""
+    private var lastTreeHash: Int? = null
+    private var lastTreePkg: String? = null
 
     private fun screenChanged(): Boolean {
         val cur = LldroidAccessibilityService.getUiTree()
         val hash = cur.hashCode()
         val pkg = extractPackage(cur)
-        val changed = hash != lastTreeHash || pkg != lastTreePkg
+        val changed = lastTreeHash == null || hash != lastTreeHash || pkg != lastTreePkg
         lastTreeHash = hash
         lastTreePkg = pkg
         return changed
@@ -290,6 +291,7 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
                 when (params.optString("key").uppercase()) {
                     "HOME" -> ActionExecutor.pressHome(it)
                     "BACK" -> ActionExecutor.pressBack(it)
+                    "RECENTS" -> ActionExecutor.pressRecents(it)
                     else -> it(false)
                 }
             }

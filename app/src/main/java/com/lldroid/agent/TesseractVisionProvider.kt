@@ -25,6 +25,8 @@ object TesseractVisionProvider {
     private const val LANG = "rus+eng"
     private const val MAX_WORDS = 40
     private const val CACHE_TTL_MS = 1500L
+    private const val DEBUG_SHOT = true
+    private const val MIN_TRAINEDDATA_BYTES = 1_000_000L
 
     private val DATA_URLS = mapOf(
         "rus" to "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata",
@@ -92,16 +94,22 @@ object TesseractVisionProvider {
     }
 
     private fun copyFromAssets(context: Context, lang: String, dest: File): Boolean {
-        return try {
+        val tmp = File(dest.parent, dest.name + ".tmp")
+        try {
             context.assets.open("tessdata/$lang.traineddata").use { inp ->
-                dest.outputStream().use { out -> inp.copyTo(out) }
+                tmp.outputStream().use { out -> inp.copyTo(out) }
             }
-            val ok = dest.exists() && dest.length() > 0L
-            if (ok) Log.d("LLDroid", "Tesseract: copied $lang.traineddata from assets (${dest.length()} bytes)")
-            ok
+            if (tmp.length() < MIN_TRAINEDDATA_BYTES) {
+                throw IOException("bundled $lang.traineddata too small (${tmp.length()} bytes)")
+            }
+            if (!tmp.renameTo(dest)) throw IOException("rename failed: ${dest.name}")
+            Log.d("LLDroid", "Tesseract: copied $lang.traineddata from assets (${dest.length()} bytes)")
+            return true
         } catch (e: Exception) {
             Log.w("LLDroid", "Tesseract: no bundled $lang.traineddata (${e.message}), downloading")
-            false
+            return false
+        } finally {
+            tmp.delete()
         }
     }
 
@@ -123,11 +131,17 @@ object TesseractVisionProvider {
     }
 
     @Synchronized
+    fun invalidateCache() {
+        cacheText = null
+        cacheAt = 0L
+    }
+
+    @Synchronized
     fun getUiSummary(bitmap: Bitmap, debugDir: File? = null): String {
         val now = System.currentTimeMillis()
         cacheText?.let { if (now - cacheAt < CACHE_TTL_MS) return it }
         val tess = api ?: return "(OCR не готов: ${statusText()})"
-        debugDir?.let { saveDebugShot(bitmap, it) }
+        if (DEBUG_SHOT) debugDir?.let { saveDebugShot(bitmap, it) }
         return try {
             tess.setImage(bitmap)
             val it = tess.resultIterator

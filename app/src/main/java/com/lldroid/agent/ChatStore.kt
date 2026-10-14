@@ -2,6 +2,10 @@ package com.lldroid.agent
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -54,6 +58,14 @@ object ChatStore {
                     ),
                 )
             }
+            if (out.lastOrNull()?.role == ChatRole.AGENT &&
+                out.last().text.trim() in setOf("…", "...")
+            ) {
+                out.removeLast()
+            }
+            val seen = mutableSetOf<Long>()
+            var max = out.maxOfOrNull { it.id } ?: 0L
+            out.forEachIndexed { i, m -> if (!seen.add(m.id)) out[i] = m.copy(id = ++max) }
             if (out.isEmpty()) return mutableListOf()
             return out.takeLast(MAX_MESSAGES).toMutableList()
         } catch (e: Exception) {
@@ -62,31 +74,39 @@ object ChatStore {
         }
     }
 
-    fun save(context: Context, messages: List<ChatMessage>) {
-        try {
-            val arr = JSONArray()
-            for (m in messages.takeLast(MAX_MESSAGES)) {
-                val cardsArr = JSONArray()
-                for (c in m.cards.takeLast(MAX_CARDS)) {
-                    cardsArr.put(
+    private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    fun save(context: Context, snapshot: List<ChatMessage>) {
+        val copy = snapshot.map { it.copy(cards = it.cards.toList()) }
+        val appDir = context.applicationContext.filesDir
+        ioScope.launch {
+            try {
+                val arr = JSONArray()
+                for (m in copy.takeLast(MAX_MESSAGES)) {
+                    val cardsArr = JSONArray()
+                    for (c in m.cards.takeLast(MAX_CARDS)) {
+                        cardsArr.put(
+                            JSONObject()
+                                .put("t", c.title.take(200))
+                                .put("d", c.detail.take(500))
+                                .put("ok", c.ok),
+                        )
+                    }
+                    arr.put(
                         JSONObject()
-                            .put("t", c.title.take(200))
-                            .put("d", c.detail.take(500))
-                            .put("ok", c.ok),
+                            .put("id", m.id)
+                            .put("role", m.role.name)
+                            .put("text", m.text.take(MAX_TEXT))
+                            .put("thinking", m.thinking.take(MAX_THINKING))
+                            .put("cards", cardsArr),
                     )
                 }
-                arr.put(
-                    JSONObject()
-                        .put("id", m.id)
-                        .put("role", m.role.name)
-                        .put("text", m.text.take(MAX_TEXT))
-                        .put("thinking", m.thinking.take(MAX_THINKING))
-                        .put("cards", cardsArr),
-                )
+                val tmp = File(appDir, "$FILE_NAME.tmp")
+                tmp.writeText(arr.toString())
+                tmp.renameTo(File(appDir, FILE_NAME))
+            } catch (e: Exception) {
+                Log.w("LLDroid", "ChatStore save failed: ${e.message}")
             }
-            File(context.filesDir, FILE_NAME).writeText(arr.toString())
-        } catch (e: Exception) {
-            Log.w("LLDroid", "ChatStore save failed: ${e.message}")
         }
     }
 }

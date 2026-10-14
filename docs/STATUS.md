@@ -38,6 +38,7 @@
 | **Android App** | Настройки: лимит действий 10–500 (по умолчанию 100); секция Root/Shizuku (заглушки) | `SettingsManager.kt`, `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Инструмент `shell` (джейл, таймаут 15с, кап вывода) + `MANAGE_EXTERNAL_STORAGE` с баннером; поле ввода поднимается с клавиатурой (`imePadding`) | `ActionExecutor.kt`, `AgentCore.kt`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
 | **Android App** | История чата переживает сворачивание и убийство процесса (`ChatStore`, JSON в filesDir) | `ChatStore.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ChatStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |
 

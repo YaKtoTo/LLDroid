@@ -189,13 +189,18 @@ class LldroidAccessibilityService : AccessibilityService() {
                 mainExecutor,
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                        val hb = screenshot.hardwareBuffer
                         try {
-                            val hb = screenshot.hardwareBuffer
                             val raw = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
-                            hb.close()
-                            callback(raw?.copy(Bitmap.Config.ARGB_8888, false).also { raw?.recycle() })
+                            try {
+                                callback(raw?.copy(Bitmap.Config.ARGB_8888, false))
+                            } finally {
+                                raw?.recycle()
+                            }
                         } catch (_: Exception) {
                             callback(null)
+                        } finally {
+                            try { hb.close() } catch (_: Exception) {}
                         }
                     }
 

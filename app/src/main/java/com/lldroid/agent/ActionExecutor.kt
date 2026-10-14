@@ -100,14 +100,7 @@ object ActionExecutor {
             node.recycle()
         }
         root.recycle()
-        try {
-            val escaped = text.replace("\"", "\\\"")
-            val proc = Runtime.getRuntime().exec(arrayOf("sh", "-c", "input text \"$escaped\""))
-            proc.waitFor()
-            callback(proc.exitValue() == 0)
-        } catch (_: Exception) {
-            callback(false)
-        }
+        callback(false)
     }
 
     fun pressHome(callback: (Boolean) -> Unit) {

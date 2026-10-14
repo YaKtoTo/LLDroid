@@ -26,7 +26,9 @@ object SettingsManager {
         get() {
             try {
                 if (!isInitialized) return VisionMode.A11Y
-                return VisionMode.valueOf(prefs.getString(KEY_VISION_MODE, VisionMode.A11Y.name)!!)
+                val name = prefs.getString(KEY_VISION_MODE, VisionMode.A11Y.name)
+                    ?: return VisionMode.A11Y
+                return VisionMode.valueOf(name)
             } catch (_: Exception) {
                 return VisionMode.A11Y
             }
