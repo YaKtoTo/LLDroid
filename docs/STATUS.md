@@ -31,6 +31,7 @@
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Зрение: Tesseract OCR (rus+eng) вместо ML Kit; кадры через системный `takeScreenshot()`; честный статус; фолбек A11Y; починка обхода дерева; `screenChanged` по хэшу | `TesseractVisionProvider.kt`, `LldroidAccessibilityService.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | tessdata (rus+eng, 7.6 МБ) вшиты в APK (`assets/tessdata`), скачивание — только запасной путь | `assets/tessdata/`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Разделение thinking/ответа (схлопывающийся «Ход мыслей»); действие `reply` для диалога; запрет трогать свой UI (без указаний про HOME — модель решает сама); короткие заголовки tool-карточек | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Фирменный логотип: adaptive-иконка лаунчера (mipmap + anydpi-v26) и лого в шапке чата | `res/mipmap-*/`, `drawable/`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
 | **Android App** | Настройки: лимит действий 10–500 (по умолчанию 100); секция Root/Shizuku (заглушки) | `SettingsManager.kt`, `AgentCore.kt`, `MainActivity.kt` | ✅ |

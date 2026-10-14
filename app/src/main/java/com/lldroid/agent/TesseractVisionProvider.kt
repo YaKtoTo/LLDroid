@@ -71,7 +71,10 @@ object TesseractVisionProvider {
                 dir.mkdirs()
                 for ((lang, url) in DATA_URLS) {
                     val f = File(dir, "$lang.traineddata")
-                    if (!f.exists() || f.length() == 0L) download(url, f)
+                    if (f.exists() && f.length() > 0L) continue
+                    if (!copyFromAssets(appContext, lang, f)) {
+                        download(url, f)
+                    }
                 }
                 val tess = TessBaseAPI()
                 if (!tess.init(appContext.filesDir.absolutePath, LANG)) {
@@ -84,6 +87,20 @@ object TesseractVisionProvider {
                 Log.e("LLDroid", "Tesseract init failed: ${e.message}")
                 statusState.value = Status.Failed(e.message ?: "init error")
             }
+        }
+    }
+
+    private fun copyFromAssets(context: Context, lang: String, dest: File): Boolean {
+        return try {
+            context.assets.open("tessdata/$lang.traineddata").use { inp ->
+                dest.outputStream().use { out -> inp.copyTo(out) }
+            }
+            val ok = dest.exists() && dest.length() > 0L
+            if (ok) Log.d("LLDroid", "Tesseract: copied $lang.traineddata from assets (${dest.length()} bytes)")
+            ok
+        } catch (e: Exception) {
+            Log.w("LLDroid", "Tesseract: no bundled $lang.traineddata (${e.message}), downloading")
+            false
         }
     }
 
