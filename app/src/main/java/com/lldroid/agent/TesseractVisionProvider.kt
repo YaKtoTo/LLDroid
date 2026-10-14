@@ -164,7 +164,7 @@ object TesseractVisionProvider {
 
     @Synchronized
     fun close() {
-        try { api?.end() } catch (_: Exception) {}
+        try { api?.recycle() } catch (_: Exception) {}
         api = null
         initJob = null
         cacheText = null
