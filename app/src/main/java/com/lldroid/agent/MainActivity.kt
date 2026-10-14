@@ -110,21 +110,29 @@ fun openAllFilesSettings(ctx: Context) {
 
 @Composable
 fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
+    val ctx = LocalContext.current
     val messages = remember {
-        mutableStateListOf(
-            ChatMessage(
-                id = 0L,
-                role = ChatRole.AGENT,
-                text = "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
-            ),
-        )
+        val loaded = ChatStore.load(ctx)
+        if (loaded.isEmpty()) {
+            mutableStateListOf(
+                ChatMessage(
+                    id = 0L,
+                    role = ChatRole.AGENT,
+                    text = "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
+                ),
+            )
+        } else {
+            loaded.toMutableStateList()
+        }
     }
     var input by remember { mutableStateOf("") }
     var isRunning by remember { mutableStateOf(false) }
-    var nextId by remember { mutableStateOf(1L) }
+    var nextId by remember { mutableStateOf((messages.maxOfOrNull { it.id } ?: 0L) + 1) }
     val agentManager = remember { AgentManager() }
     val mode = SettingsManager.visionMode
     val listState = rememberLazyListState()
+
+    fun persist() = ChatStore.save(ctx, messages)
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -140,6 +148,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             text = (cur.text + "\n" + step).take(6000),
             streaming = true,
         )
+        persist()
     }
 
     fun appendCard(agentId: Long, card: ToolCard) {
@@ -150,6 +159,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             cards = (cur.cards + card).takeLast(60),
             streaming = true,
         )
+        persist()
     }
 
     fun appendThinking(agentId: Long, line: String) {
@@ -160,6 +170,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             thinking = (cur.thinking + "\n" + line).take(4000),
             streaming = true,
         )
+        persist()
     }
 
     fun setReply(agentId: Long, reply: String) {
@@ -167,6 +178,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         if (idx < 0) return
         val cur = messages[idx]
         messages[idx] = cur.copy(text = reply, streaming = true)
+        persist()
     }
 
     fun finishAgent(agentId: Long, result: String) {
@@ -180,6 +192,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
             else -> "$base\n\n$result"
         }
         messages[idx] = cur.copy(text = finalText, streaming = false)
+        persist()
     }
 
     fun send() {
@@ -206,6 +219,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
         messages.add(ChatMessage(id = agentId, role = ChatRole.AGENT, text = "…", streaming = true))
         input = ""
         isRunning = true
+        persist()
         agentManager.runTask(
             task = text,
             history = history,
@@ -271,6 +285,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                                         text = "Новый чат. Опишите задачу.",
                                     ),
                                 )
+                                persist()
                             }
                         },
                         enabled = !isRunning,
@@ -307,7 +322,6 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                 }
             }
 
-            val ctx = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
             var hasFiles by remember { mutableStateOf(hasAllFilesAccess()) }
             DisposableEffect(lifecycleOwner) {
@@ -360,6 +374,7 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                                     text = cur.text + "\n\nSTOPPED by user",
                                     streaming = false,
                                 )
+                                persist()
                             }
                             isRunning = false
                         },
