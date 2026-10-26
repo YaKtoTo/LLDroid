@@ -10,6 +10,8 @@ import android.content.Intent
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -305,13 +307,21 @@ fun ToolCardView(card: ToolCard) {
 }
 
 @Composable
-fun PrivilegedAccessCard(title: String, description: String) {
+fun PrivilegedToggleCard(
+    title: String,
+    description: String,
+    use: Boolean,
+    onUse: (Boolean) -> Unit,
+    status: String,
+    onRequest: (() -> Unit)? = null,
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = if (use) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant,
         ),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -324,16 +334,27 @@ fun PrivilegedAccessCard(title: String, description: String) {
                     title,
                     style = MaterialTheme.typography.titleSmall,
                 )
-                AssistChip(
-                    onClick = {},
-                    label = { Text("Не реализовано", style = MaterialTheme.typography.labelSmall) },
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(checked = use, onCheckedChange = onUse)
+                }
             }
             Text(
                 description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (onRequest != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(onClick = onRequest) {
+                    Text("Запросить разрешение")
+                }
+            }
         }
     }
 }
@@ -582,17 +603,47 @@ fun SettingsScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "Привилегированные мосты для файлов и системы. Пока не реализованы.",
+                "Привилегированные бэкенды для shell: logcat и диагностика с полными правами.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            PrivilegedAccessCard(
+            val lifecycleOwner = LocalLifecycleOwner.current
+            var accessTick by remember { mutableStateOf(0) }
+            DisposableEffect(lifecycleOwner) {
+                val obs = LifecycleEventObserver { _, e ->
+                    if (e == Lifecycle.Event.ON_RESUME) accessTick++
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+            var rootStatus by remember(accessTick) { mutableStateOf("проверка…") }
+            var shizukuStatus by remember(accessTick) { mutableStateOf("проверка…") }
+            LaunchedEffect(accessTick) {
+                withContext(Dispatchers.IO) {
+                    rootStatus = if (ActionExecutor.rootAvailable()) "root доступен" else "root не найден"
+                    shizukuStatus = when {
+                        !ShizukuBridge.available() -> "Shizuku не запущен"
+                        ShizukuBridge.granted() -> "разрешено"
+                        else -> "требуется разрешение"
+                    }
+                }
+            }
+            PrivilegedToggleCard(
                 title = "Root-доступ",
-                description = "Полный доступ (UID 0): система, чужие данные. Требует рутованного устройства.",
+                description = "Полные права (UID 0). Требует рутованного устройства.",
+                use = SettingsManager.useRoot,
+                onUse = { SettingsManager.useRoot = it },
+                status = rootStatus,
             )
-            PrivilegedAccessCard(
+            PrivilegedToggleCard(
                 title = "Shizuku",
-                description = "Shell-привилегии: файлы, uiautomator, настройки. Требует приложение Shizuku и спаривание.",
+                description = "Shell-права ADB без root. Нужно приложение Shizuku.",
+                use = SettingsManager.useShizuku,
+                onUse = { SettingsManager.useShizuku = it },
+                status = shizukuStatus,
+                onRequest = if (!ShizukuBridge.granted()) {
+                    { ShizukuBridge.request() }
+                } else null,
             )
 
             Spacer(modifier = Modifier.height(16.dp))

@@ -4,11 +4,15 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Environment
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 object ActionExecutor {
@@ -147,19 +151,25 @@ object ActionExecutor {
         }
     }
 
-    data class ShellResult(val stdout: String, val stderr: String, val exitCode: Int)
+    data class ShellResult(
+        val stdout: String,
+        val stderr: String,
+        val exitCode: Int,
+        val backend: String = "plain",
+    )
 
     private val SHELL_DENY_RE = listOf(
         Regex("""\brm\s+(?:-[^\s]*\s+)*/(?:\s|$|;)"""),
         Regex("""\bdd\b""", RegexOption.IGNORE_CASE),
         Regex("""\bsu\b"""),
         Regex("""\b(sudo|run-as)\b"""),
-        Regex("""\b(reboot|shutdown|halt|poweroff|mkfs|mke2fs|mount|umount|setprop|stop|start)\b""", RegexOption.IGNORE_CASE),
-        Regex(""">\s*/dev/"""),
-        Regex("""\|.*\btee\b\s+/dev/"""),
+        Regex("""\b(reboot|shutdown|halt|poweroff|mkfs|mke2fs|mount|umount)\b""", RegexOption.IGNORE_CASE),
         Regex(""":\s*\(\s*\)\s*\{"""),
         Regex("""\b(chmod|chown)\s+.*\s+/(?:\s|$|;)"""),
     )
+
+    /** Команды, которым нужны привилегии — авто-эскалация на root/Shizuku. */
+    private val PRIVILEGED_PREFIXES = listOf("logcat")
 
     private fun normCmd(s: String): String =
         s.lowercase().replace(Regex("""['"`\\]+"""), "").replace(Regex("""\s+"""), " ")
@@ -169,6 +179,30 @@ object ActionExecutor {
         return SHELL_DENY_RE.any { it.containsMatchIn(n) }
     }
 
+    private var rootAvailableCache: Boolean? = null
+
+    fun rootAvailable(): Boolean {
+        rootAvailableCache?.let { return it }
+        rootAvailableCache = try {
+            val p = ProcessBuilder("su", "-c", "id").start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            p.exitValue() == 0 && out.contains("uid=0")
+        } catch (_: Exception) {
+            false
+        }
+        return rootAvailableCache!!
+    }
+
+    private fun pickBackend(command: String): String {
+        val c = command.trimStart()
+        if (PRIVILEGED_PREFIXES.any { c.startsWith(it) }) {
+            if (SettingsManager.useRoot && rootAvailable()) return "root"
+            if (SettingsManager.useShizuku && ShizukuBridge.granted()) return "shizuku"
+        }
+        return "plain"
+    }
+
     fun shell(command: String, timeoutMs: Long = 15000L, maxChars: Int = 4000): ShellResult {
         val srv = a11y ?: return ShellResult("", "service unavailable", 1)
         if (command.isBlank()) return ShellResult("", "empty command", 1)
@@ -176,11 +210,23 @@ object ActionExecutor {
             Log.w("LLDroid", "shell blocked by policy: ${command.take(120)}")
             return ShellResult("", "blocked by policy: ${command.take(120)}", 126)
         }
+        val backend = pickBackend(command)
+        if (backend == "shizuku") {
+            val r = ShizukuBridge.exec(command, srv.filesDir.absolutePath)
+                ?: return ShellResult("", "shizuku exec failed (not bound)", 1, "shizuku")
+            return ShellResult(r.out.take(maxChars), r.err.take(maxChars), r.exitCode, "shizuku")
+        }
         return try {
-            val proc = ProcessBuilder("sh", "-c", command)
-                .directory(srv.filesDir)
-                .redirectErrorStream(false)
-                .start()
+            val proc = when (backend) {
+                "root" -> ProcessBuilder("su", "-c", command)
+                    .directory(srv.filesDir)
+                    .redirectErrorStream(false)
+                    .start()
+                else -> ProcessBuilder("sh", "-c", command)
+                    .directory(srv.filesDir)
+                    .redirectErrorStream(false)
+                    .start()
+            }
             val out = StringBuilder()
             val err = StringBuilder()
             var outTruncated = false
@@ -217,7 +263,7 @@ object ActionExecutor {
                 t2.join(2000)
                 val timeoutNote = "timed out after ${timeoutMs}ms"
                 val errText = (err.toString().trim() + "\n" + timeoutNote).trim()
-                return ShellResult(out.toString(), errText, 124)
+                return ShellResult(out.toString(), errText, 124, backend)
             }
             t1.join()
             t2.join()
@@ -225,9 +271,47 @@ object ActionExecutor {
             var e = err.toString().take(maxChars)
             if (outTruncated) o += "\n...[stdout truncated at $maxChars chars]"
             if (errTruncated) e += "\n...[stderr truncated at $maxChars chars]"
-            ShellResult(o, e, proc.exitValue())
+            ShellResult(o, e, proc.exitValue(), backend)
         } catch (e: Exception) {
-            ShellResult("", "exec error: ${e.message}", 1)
+            ShellResult("", "exec error: ${e.message}", 1, backend)
+        }
+    }
+
+    /**
+     * Пиксельный скриншот текущего экрана в PNG. Работает при любом режиме зрения.
+     * Возвращает абсолютный путь или "" при ошибке.
+     */
+    fun saveScreenshot(explicitPath: String): String {
+        val srv = a11y ?: return ""
+        var bmp: Bitmap? = null
+        val latch = CountDownLatch(1)
+        srv.takeScreenshotBitmap { b -> bmp = b; latch.countDown() }
+        if (!latch.await(4, TimeUnit.SECONDS)) return ""
+        val bitmap = bmp ?: return ""
+        return try {
+            val ts = System.currentTimeMillis()
+            val file = if (explicitPath.isNotBlank()) {
+                if (explicitPath.startsWith("/")) File(explicitPath)
+                else File(srv.filesDir, explicitPath)
+            } else if (Environment.isExternalStorageManager()) {
+                File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "lldroid_$ts.png",
+                )
+            } else {
+                File(srv.filesDir, "screenshots/lldroid_$ts.png")
+            }
+            file.parentFile?.mkdirs()
+            file.outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            Log.d("LLDroid", "screenshot saved: ${file.absolutePath}")
+            file.absolutePath
+        } catch (e: Exception) {
+            Log.w("LLDroid", "saveScreenshot failed: ${e.message}")
+            ""
+        } finally {
+            bitmap.recycle()
         }
     }
 }

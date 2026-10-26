@@ -7,6 +7,8 @@ object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
     private const val KEY_VISION_MODE = "vision_mode"
     private const val KEY_ACTION_LIMIT = "action_limit"
+    private const val KEY_USE_ROOT = "use_root"
+    private const val KEY_USE_SHIZUKU = "use_shizuku"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -51,5 +53,31 @@ object SettingsManager {
             prefs.edit()
                 .putInt(KEY_ACTION_LIMIT, value.coerceIn(MIN_ACTION_LIMIT, MAX_ACTION_LIMIT))
                 .apply()
+        }
+
+    var useRoot: Boolean
+        get() {
+            try {
+                if (!isInitialized) return false
+                return prefs.getBoolean(KEY_USE_ROOT, false)
+            } catch (_: Exception) {
+                return false
+            }
+        }
+        set(value) {
+            prefs.edit().putBoolean(KEY_USE_ROOT, value).apply()
+        }
+
+    var useShizuku: Boolean
+        get() {
+            try {
+                if (!isInitialized) return false
+                return prefs.getBoolean(KEY_USE_SHIZUKU, false)
+            } catch (_: Exception) {
+                return false
+            }
+        }
+        set(value) {
+            prefs.edit().putBoolean(KEY_USE_SHIZUKU, value).apply()
         }
 }

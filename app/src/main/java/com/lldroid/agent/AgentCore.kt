@@ -51,7 +51,8 @@ You have these tools — reply with ONE tool call per message:
 - press_recents {} — open recent apps
 - launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - wait {"ms":int} — pause
-- shell {"cmd":str} — /bin/sh -c, cwd is the app files dir, timeout 15s (exit 124), stdout+stderr (stderr is never hidden). Non-interactive: no su/sudo/mount/reboot, no writing outside cwd except reading /sdcard (EACCES there means missing permission — reply, don't retry).
+- shell {"cmd":str} — /bin/sh -c, cwd is the app files dir, timeout 15s (exit 124), stdout+stderr (stderr is never hidden). Non-interactive: no su/sudo/mount/reboot, no writing outside cwd except reading /sdcard (EACCES there means missing permission — reply, don't retry). `logcat` auto-escalates via root/Shizuku when enabled in Settings; plain logcat shows ONLY this app's logs (use it for self-diagnostics). Useful diagnostic commands that work: dumpsys, pm, getprop, ls/cat on /sdcard.
+- screenshot {"path":str?} — save a pixel-perfect PNG of the current screen, returns the saved path. Works in ANY vision mode. Remember this ability — use it to preserve error dialogs, images or anything OCR might miss, BEFORE it disappears. Default path goes to Download (or app files).
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
@@ -65,7 +66,7 @@ After each tool you get its result plus a fresh UI snapshot. Elements look like:
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|screenshot|done|reply","params":{...}}
 """.trimIndent()
 
     suspend fun execute(
@@ -152,6 +153,17 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     continue
                 }
 
+                if (actionName == "screenshot") {
+                    val path = params.optString("path")
+                    val saved = ActionExecutor.saveScreenshot(path)
+                    val ok = saved.isNotBlank()
+                    val note = if (ok) "сохранён: $saved" else "не удалось сохранить"
+                    Log.d("LLDroid", "SCREENSHOT: $note")
+                    onEvent(AgentEvent.ToolCall("screenshot", note.take(200), ok))
+                    messages.put(msg("user", "Tool screenshot: $note"))
+                    continue
+                }
+
                 if (actionName == "shell") {
                     val cmd = params.optString("cmd")
                     val cwd = try {
@@ -163,7 +175,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     val ok = res.exitCode == 0
                     fun cap(s: String, n: Int): String =
                         if (s.length <= n) s else s.take(n) + "\n...[truncated ${s.length - n} chars]"
-                    val body = "shell cmd: $cmd\ncwd: $cwd\nexit: ${res.exitCode}\n" +
+                    val body = "shell cmd: $cmd\nbackend: ${res.backend}\ncwd: $cwd\nexit: ${res.exitCode}\n" +
                             "stdout:\n${cap(res.stdout, 800).ifBlank { "(empty)" }}\n" +
                             "stderr:\n${cap(res.stderr, 800).ifBlank { "(empty)" }}"
                     Log.d("LLDroid", "SHELL: $cmd -> ${res.exitCode}")
@@ -272,6 +284,7 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
                 "${params.optInt("x2")},${params.optInt("y2")})"
         "wait" -> "wait(${params.optLong("ms")}ms)"
         "shell" -> "shell(\"${short(params.optString("cmd"))}\")"
+        "screenshot" -> "screenshot"
         "press_recents" -> "press_recents"
         "done" -> "done"
         else -> "$name()"
