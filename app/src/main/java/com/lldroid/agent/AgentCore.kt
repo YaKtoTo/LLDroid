@@ -176,9 +176,12 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     val ok = res.exitCode == 0
                     fun cap(s: String, n: Int): String =
                         if (s.length <= n) s else s.take(n) + "\n...[truncated ${s.length - n} chars]"
+                    val warnLine = if (cmd.trimStart().startsWith("logcat") && res.backend == "plain") {
+                        "\nWARNING: no privilege escalation (Shizuku/root disabled) — this log shows ONLY processes running under LLDroid's own UID. Other apps' logs are NOT visible."
+                    } else ""
                     val body = "shell cmd: $cmd\nbackend: ${res.backend}\ncwd: $cwd\nexit: ${res.exitCode}\n" +
                             "stdout:\n${cap(res.stdout, 800).ifBlank { "(empty)" }}\n" +
-                            "stderr:\n${cap(res.stderr, 800).ifBlank { "(empty)" }}"
+                            "stderr:\n${cap(res.stderr, 800).ifBlank { "(empty)" }}" + warnLine
                     Log.d("LLDroid", "SHELL: $cmd -> ${res.exitCode}")
                     onEvent(AgentEvent.ToolCall("shell(\"${short(cmd)}\")", body.take(500), ok))
                     messages.put(msg("user", "Tool result shell:\n$body"))
