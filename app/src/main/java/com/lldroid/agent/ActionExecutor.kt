@@ -213,11 +213,14 @@ object ActionExecutor {
         val backend = pickBackend(command)
         if (backend == "shizuku") {
             val r = ShizukuBridge.exec(command, srv.filesDir.absolutePath)
-                ?: return ShellResult("", "shizuku exec failed (not bound)", 1, "shizuku")
-            return ShellResult(r.out.take(maxChars), r.err.take(maxChars), r.exitCode, "shizuku")
+            if (r != null && !(r.exitCode != 0 && r.err.contains("not bound"))) {
+                return ShellResult(r.out.take(maxChars), r.err.take(maxChars), r.exitCode, "shizuku")
+            }
+            Log.w("LLDroid", "shizuku exec unavailable, falling back to plain")
         }
+        val effectiveBackend = if (backend == "shizuku") "plain" else backend
         return try {
-            val proc = when (backend) {
+            val proc = when (effectiveBackend) {
                 "root" -> ProcessBuilder("su", "-c", command)
                     .directory(srv.filesDir)
                     .redirectErrorStream(false)
@@ -263,7 +266,7 @@ object ActionExecutor {
                 t2.join(2000)
                 val timeoutNote = "timed out after ${timeoutMs}ms"
                 val errText = (err.toString().trim() + "\n" + timeoutNote).trim()
-                return ShellResult(out.toString(), errText, 124, backend)
+                return ShellResult(out.toString(), errText, 124, effectiveBackend)
             }
             t1.join()
             t2.join()
@@ -271,9 +274,9 @@ object ActionExecutor {
             var e = err.toString().take(maxChars)
             if (outTruncated) o += "\n...[stdout truncated at $maxChars chars]"
             if (errTruncated) e += "\n...[stderr truncated at $maxChars chars]"
-            ShellResult(o, e, proc.exitValue(), backend)
+            ShellResult(o, e, proc.exitValue(), effectiveBackend)
         } catch (e: Exception) {
-            ShellResult("", "exec error: ${e.message}", 1, backend)
+            ShellResult("", "exec error: ${e.message}", 1, effectiveBackend)
         }
     }
 
