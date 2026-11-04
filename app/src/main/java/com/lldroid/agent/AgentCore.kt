@@ -75,6 +75,8 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
     ): String {
         Log.d("LLDroid", "TASK: $task")
         return withContext(Dispatchers.IO) {
+            lastTreeHash = null
+            lastTreePkg = null
             val messages = JSONArray()
             messages.put(msg("system", systemPrompt()))
             for (turn in history.takeLast(10)) {
@@ -188,7 +190,12 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     continue
                 }
 
-                val ok = executeAction(actionName, params)
+                val ok = try {
+                    executeAction(actionName, params)
+                } catch (e: Exception) {
+                    Log.w("LLDroid", "action $actionName threw: ${e.message}")
+                    false
+                }
                 delay(when (actionName) {
                     "launch_app" -> 2500L
                     "press_key" -> 800L

@@ -44,6 +44,7 @@
 | **Android App** | Навигация: системный «назад» на настройках возвращает в чат (`BackHandler`), убрана белая вспышка перехода (тёмная тема окна + `Surface`-фон) | `MainActivity.kt`, `themes.xml` | ✅ |
 | **Android App** | Предиктивный back: настройки едут за пальцем (`PredictiveBackHandler` + `Animatable`), отмена плавно возвращает, чат остаётся смонтированным (не теряет скролл) | `MainActivity.kt`, `AndroidManifest.xml` | ✅ |
 | **Android App** | Хронология как в OpenCode: сообщение = список частей (`ChatPart.Text/Thinking/Tool`) в порядке появления; сериализация с миграцией старого формата | `ChatModels.kt`, `AgentSession.kt`, `ChatStore.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Фикс «Path bounds must not be negative»: кламп координат жестов в границы экрана, try/catch вокруг действий, сброс хэша экрана на старте задачи | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ChatStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |

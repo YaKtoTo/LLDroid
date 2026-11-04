@@ -19,20 +19,36 @@ object ActionExecutor {
     private val a11y: LldroidAccessibilityService?
         get() = LldroidAccessibilityService.instance
 
+    private fun clampX(srv: LldroidAccessibilityService, x: Int): Int {
+        val w = srv.resources.displayMetrics.widthPixels
+        return x.coerceIn(0, (w - 1).coerceAtLeast(0))
+    }
+
+    private fun clampY(srv: LldroidAccessibilityService, y: Int): Int {
+        val h = srv.resources.displayMetrics.heightPixels
+        return y.coerceIn(0, (h - 1).coerceAtLeast(0))
+    }
+
     fun tap(x: Int, y: Int, callback: (Boolean) -> Unit) {
         val srv = a11y
         if (srv == null) { callback(false); return }
-
-        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 1)
-        val gesture = GestureDescription.Builder()
-            .addStroke(stroke)
-            .build()
-        val dispatched = srv.dispatchGesture(gesture, null, null)
-        if (!dispatched) {
-            tryClickNode(srv, x, y, callback)
-        } else {
-            callback(true)
+        val cx = clampX(srv, x)
+        val cy = clampY(srv, y)
+        try {
+            val path = Path().apply { moveTo(cx.toFloat(), cy.toFloat()) }
+            val stroke = GestureDescription.StrokeDescription(path, 0, 1)
+            val gesture = GestureDescription.Builder()
+                .addStroke(stroke)
+                .build()
+            val dispatched = srv.dispatchGesture(gesture, null, null)
+            if (!dispatched) {
+                tryClickNode(srv, cx, cy, callback)
+            } else {
+                callback(true)
+            }
+        } catch (e: Exception) {
+            Log.w("LLDroid", "tap($cx,$cy) failed: ${e.message}")
+            callback(false)
         }
     }
 
@@ -60,17 +76,26 @@ object ActionExecutor {
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
-        val path = Path().apply {
-            moveTo(x1.toFloat(), y1.toFloat())
-            lineTo(x2.toFloat(), y2.toFloat())
+        val ax = clampX(srv, x1)
+        val ay = clampY(srv, y1)
+        val bx = clampX(srv, x2)
+        val by = clampY(srv, y2)
+        try {
+            val path = Path().apply {
+                moveTo(ax.toFloat(), ay.toFloat())
+                lineTo(bx.toFloat(), by.toFloat())
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+                .build()
+            srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(desc: GestureDescription?) { callback(true) }
+                override fun onCancelled(desc: GestureDescription?) { callback(false) }
+            }, null)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "swipe($ax,$ay->$bx,$by) failed: ${e.message}")
+            callback(false)
         }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
-            .build()
-        srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(desc: GestureDescription?) { callback(true) }
-            override fun onCancelled(desc: GestureDescription?) { callback(false) }
-        }, null)
     }
 
     fun inputText(text: String, callback: (Boolean) -> Unit) {
