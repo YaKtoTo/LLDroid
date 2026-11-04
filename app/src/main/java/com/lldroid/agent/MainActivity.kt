@@ -110,12 +110,14 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val width = maxWidth
             val p = progress.value.coerceIn(0f, 1f)
+            val mainShift = if (showSettings) -width * 0.22f * (1f - p) else 0.dp
+            val mainAlpha = if (showSettings) 0.65f + 0.35f * p else 1f
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .offset(x = -width * 0.22f * (1f - p))
-                    .alpha(0.65f + 0.35f * p),
+                    .offset(x = mainShift)
+                    .alpha(mainAlpha),
             ) {
                 MainScreen(
                     onSettings = { openSettings() },
