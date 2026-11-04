@@ -98,7 +98,8 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
             progress.animateTo(0f, tween(durationMillis = 160))
             showSettings = false
         } catch (e: CancellationException) {
-            progress.animateTo(1f, tween(durationMillis = 160))
+            // Жест отменён → корутина уже cancelled, поэтому возвращаем в независимом scope.
+            scope.launch { progress.animateTo(1f, tween(durationMillis = 160)) }
             throw e
         }
     }
