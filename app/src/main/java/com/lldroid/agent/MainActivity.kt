@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -66,28 +67,35 @@ class MainActivity : ComponentActivity() {
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
 
-    AnimatedContent(
-        targetState = showSettings,
-        transitionSpec = {
-            val enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn()
-            val exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut()
-            val backEnter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn()
-            val backExit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
-            if (targetState) {
-                (enter togetherWith exit).using(SizeTransform(clip = false))
+    BackHandler(enabled = showSettings) { showSettings = false }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+    ) {
+        AnimatedContent(
+            targetState = showSettings,
+            transitionSpec = {
+                val enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn()
+                val exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut()
+                val backEnter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn()
+                val backExit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                if (targetState) {
+                    enter togetherWith exit
+                } else {
+                    backEnter togetherWith backExit
+                }
+            },
+            label = "settingsNav",
+        ) { settings ->
+            if (settings) {
+                SettingsScreen(onBack = { showSettings = false })
             } else {
-                (backEnter togetherWith backExit).using(SizeTransform(clip = false))
+                MainScreen(
+                    onSettings = { showSettings = true },
+                    onEnableAccessibility = onEnableAccessibility,
+                )
             }
-        },
-        label = "settingsNav",
-    ) { settings ->
-        if (settings) {
-            SettingsScreen(onBack = { showSettings = false })
-        } else {
-            MainScreen(
-                onSettings = { showSettings = true },
-                onEnableAccessibility = onEnableAccessibility,
-            )
         }
     }
 }
