@@ -21,6 +21,7 @@
     <application
         android:name=".LldroidApp"
         android:allowBackup="true"
+        android:enableOnBackInvokedCallback="true"
         android:requestLegacyExternalStorage="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

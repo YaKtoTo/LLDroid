@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -32,9 +33,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -44,6 +48,8 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.lldroid.agent.ui.theme.LldroidTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,35 +72,66 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = showSettings) { showSettings = false }
+    fun openSettings() {
+        if (showSettings) return
+        showSettings = true
+        scope.launch { progress.animateTo(1f, tween(durationMillis = 260)) }
+    }
+
+    fun closeSettings() {
+        scope.launch {
+            progress.animateTo(0f, tween(durationMillis = 220))
+            showSettings = false
+        }
+    }
+
+    BackHandler(enabled = showSettings) { closeSettings() }
+
+    PredictiveBackHandler(enabled = showSettings) { events ->
+        try {
+            events.collect { event ->
+                progress.snapTo((1f - event.progress).coerceIn(0f, 1f))
+            }
+            progress.animateTo(0f, tween(durationMillis = 160))
+            showSettings = false
+        } catch (e: CancellationException) {
+            progress.animateTo(1f, tween(durationMillis = 160))
+            throw e
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        AnimatedContent(
-            targetState = showSettings,
-            transitionSpec = {
-                val enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn()
-                val exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut()
-                val backEnter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn()
-                val backExit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
-                if (targetState) {
-                    enter togetherWith exit
-                } else {
-                    backEnter togetherWith backExit
-                }
-            },
-            label = "settingsNav",
-        ) { settings ->
-            if (settings) {
-                SettingsScreen(onBack = { showSettings = false })
-            } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val width = maxWidth
+            val p = progress.value.coerceIn(0f, 1f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset(x = -width * 0.22f * (1f - p))
+                    .alpha(0.65f + 0.35f * p),
+            ) {
                 MainScreen(
-                    onSettings = { showSettings = true },
+                    onSettings = { openSettings() },
                     onEnableAccessibility = onEnableAccessibility,
                 )
+            }
+
+            if (showSettings) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset(x = width * p)
+                        .alpha(0.4f + 0.6f * p),
+                ) {
+                    SettingsScreen(onBack = { closeSettings() })
+                }
             }
         }
     }
