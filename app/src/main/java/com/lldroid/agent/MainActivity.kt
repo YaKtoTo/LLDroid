@@ -451,7 +451,7 @@ fun ChatBubble(msg: ChatMessage) {
                     modifier = Modifier.fillMaxWidth(0.85f),
                 ) {
                     Text(
-                        text = msg.text,
+                        text = msg.plainText(),
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -469,21 +469,37 @@ fun ChatBubble(msg: ChatMessage) {
                     modifier = Modifier.fillMaxWidth(0.95f),
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        if (msg.text.isNotBlank()) {
-                            SelectionContainer {
-                                Text(
-                                    text = if (msg.streaming) msg.text + " ▌" else msg.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
+                        if (msg.parts.isEmpty() && msg.streaming) {
+                            Text(
+                                text = "▌",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        msg.parts.forEachIndexed { index, part ->
+                            val isLast = index == msg.parts.lastIndex
+                            when (part) {
+                                is ChatPart.Text -> {
+                                    SelectionContainer {
+                                        Text(
+                                            text = if (msg.streaming && isLast) part.text + " ▌" else part.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                }
+                                is ChatPart.Tool -> {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    ToolCardView(part.card)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                }
+                                is ChatPart.Thinking -> {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    ThinkingView(
+                                        thinking = part.text,
+                                        streaming = msg.streaming && isLast,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                }
                             }
-                        }
-                        msg.cards.forEach { card ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            ToolCardView(card)
-                        }
-                        if (msg.thinking.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            ThinkingView(thinking = msg.thinking, streaming = msg.streaming)
                         }
                     }
                 }
@@ -495,7 +511,7 @@ fun ChatBubble(msg: ChatMessage) {
                 horizontalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = msg.text,
+                    text = msg.plainText(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

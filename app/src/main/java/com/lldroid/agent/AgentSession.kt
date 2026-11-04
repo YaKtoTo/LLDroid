@@ -34,7 +34,11 @@ object AgentSession {
                 ChatMessage(
                     id = 0L,
                     role = ChatRole.AGENT,
-                    text = "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
+                    parts = listOf(
+                        ChatPart.Text(
+                            "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
+                        ),
+                    ),
                 ),
             )
         } else {
@@ -50,56 +54,53 @@ object AgentSession {
 
     fun startRun(task: String): Long {
         val id = nextId++
-        messages.add(ChatMessage(id = id, role = ChatRole.AGENT, text = "…", streaming = true))
+        messages.add(ChatMessage(id = id, role = ChatRole.AGENT, parts = emptyList(), streaming = true))
         isRunning = true
         persist()
         return id
     }
 
     fun addUserMessage(text: String) {
-        messages.add(ChatMessage(id = nextId++, role = ChatRole.USER, text = text))
+        messages.add(ChatMessage(id = nextId++, role = ChatRole.USER, parts = listOf(ChatPart.Text(text))))
+        persist()
+    }
+
+    private fun update(agentId: Long, transform: (List<ChatPart>) -> List<ChatPart>) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        val cur = messages[idx]
+        messages[idx] = cur.copy(parts = transform(cur.parts), streaming = true)
         persist()
     }
 
     fun appendAgent(agentId: Long, step: String) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(
-            text = (cur.text + "\n" + step).take(6000),
-            streaming = true,
-        )
-        persist()
+        update(agentId) { parts ->
+            val last = parts.lastOrNull()
+            if (last is ChatPart.Text) {
+                parts.dropLast(1) + ChatPart.Text((last.text + "\n" + step).take(4000))
+            } else {
+                (parts + ChatPart.Text(step)).takeLast(120)
+            }
+        }
     }
 
     fun appendCard(agentId: Long, card: ToolCard) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(
-            cards = (cur.cards + card).takeLast(60),
-            streaming = true,
-        )
-        persist()
+        update(agentId) { parts -> (parts + ChatPart.Tool(card)).takeLast(120) }
     }
 
     fun appendThinking(agentId: Long, line: String) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(
-            thinking = (cur.thinking + "\n" + line).take(4000),
-            streaming = true,
-        )
-        persist()
+        update(agentId) { parts ->
+            val last = parts.lastOrNull()
+            if (last is ChatPart.Thinking) {
+                parts.dropLast(1) + ChatPart.Thinking((last.text + "\n" + line).take(3000))
+            } else {
+                (parts + ChatPart.Thinking(line)).takeLast(120)
+            }
+        }
     }
 
     fun setReply(agentId: Long, reply: String) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(text = reply, streaming = true)
-        persist()
+        update(agentId) { parts -> (parts + ChatPart.Text(reply)).takeLast(120) }
     }
 
     fun finishRun(agentId: Long, result: String) {
@@ -109,13 +110,13 @@ object AgentSession {
             return
         }
         val cur = messages[idx]
-        val base = cur.text.removePrefix("…").trimStart('\n')
-        val finalText = when {
-            result.isBlank() || base.trim() == result.trim() -> base.ifBlank { result }
-            base.isBlank() -> result
-            else -> "$base\n\n$result"
+        val lastText = cur.parts.filterIsInstance<ChatPart.Text>().lastOrNull()?.text?.trim().orEmpty()
+        val parts = if (result.isBlank() || lastText == result.trim()) {
+            cur.parts
+        } else {
+            (cur.parts + ChatPart.Text(result)).takeLast(120)
         }
-        messages[idx] = cur.copy(text = finalText, streaming = false)
+        messages[idx] = cur.copy(parts = parts, streaming = false)
         isRunning = false
         persist()
     }
@@ -125,7 +126,7 @@ object AgentSession {
         if (idx >= 0) {
             val cur = messages[idx]
             messages[idx] = cur.copy(
-                text = cur.text + "\n\n" + reason,
+                parts = (cur.parts + ChatPart.Text(reason)).takeLast(120),
                 streaming = false,
             )
         }
@@ -140,7 +141,7 @@ object AgentSession {
             ChatMessage(
                 id = nextId++,
                 role = ChatRole.AGENT,
-                text = "Новый чат. Опишите задачу.",
+                parts = listOf(ChatPart.Text("Новый чат. Опишите задачу.")),
             ),
         )
         persist()
@@ -151,16 +152,17 @@ object AgentSession {
             .filter { it.role != ChatRole.SYSTEM && !it.streaming }
             .takeLast(10)
             .map { msg ->
-                val parts = listOf(
-                    msg.text,
-                    msg.thinking.take(200).ifBlank { null },
-                    msg.cards.joinToString("\n") { card ->
-                        "[${card.title}] ${card.detail} (${if (card.ok) "OK" else "FAIL"})"
-                    }.ifBlank { null },
-                ).filterNotNull()
+                val rendered = msg.parts.mapNotNull { part ->
+                    when (part) {
+                        is ChatPart.Text -> part.text
+                        is ChatPart.Thinking -> "thinking: " + part.text.take(200)
+                        is ChatPart.Tool ->
+                            "[${part.card.title}] ${part.card.detail} (${if (part.card.ok) "OK" else "FAIL"})"
+                    }
+                }.joinToString("\n")
                 AgentCore.ChatTurn(
                     if (msg.role == ChatRole.USER) "user" else "assistant",
-                    parts.joinToString("\n").take(800),
+                    rendered.take(800),
                 )
             }
     }

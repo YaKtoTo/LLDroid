@@ -12,11 +12,21 @@ data class ToolCard(
     val ok: Boolean,
 )
 
+/** Хронологическая часть сообщения — как парты в OpenCode. */
+sealed interface ChatPart {
+    data class Text(val text: String) : ChatPart
+    data class Thinking(val text: String) : ChatPart
+    data class Tool(val card: ToolCard) : ChatPart
+}
+
 data class ChatMessage(
     val id: Long,
     val role: ChatRole,
-    val text: String,
+    val parts: List<ChatPart> = emptyList(),
     val streaming: Boolean = false,
-    val cards: List<ToolCard> = emptyList(),
-    val thinking: String = "",
-)
+) {
+    fun plainText(): String = parts
+        .filterIsInstance<ChatPart.Text>()
+        .joinToString("\n") { it.text }
+        .trim()
+}
