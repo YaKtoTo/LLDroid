@@ -40,6 +40,8 @@ python -m src.main --server --port 8765
 
 **Build:** `./gradlew assembleDebug` from root. Or use Android Studio GUI. Build strictly with **JDK 17** (`JAVA_HOME=C:\Program Files\Microsoft\jdk-17.0.17.10-hotspot`) — Gradle 8.10 + Kotlin 1.9 crash on newer JDKs (`IllegalArgumentException` in `JavaVersion.parse`).
 
+**Installing:** CLI-built `app-debug.apk` is not test-only. Android Studio's **Run** injects `android.injected.testOnly=true`, and Samsung (and some other vendors) rejects such APKs with `INSTALL_FAILED_TEST_ONLY`. Install the CLI APK via `adb install -r`, or add `-t`, or enable "Always install with package manager" in the run configuration's Installation Options.
+
 **Before running on device:** Enable Accessibility Service for LLDroid (Settings → Accessibility → LLDroid → ON).
 
 **API key:** Set in `AgentCore.kt` line `private const val API_KEY = ""`. Default: DeepSeek `sk-...`.
