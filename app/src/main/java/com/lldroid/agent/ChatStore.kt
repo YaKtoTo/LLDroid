@@ -39,6 +39,7 @@ object ChatStore {
                         },
                         parts = parseParts(o),
                         streaming = false,
+                        createdAt = o.optLong("ts", 0L),
                     ),
                 )
             }
@@ -139,6 +140,7 @@ object ChatStore {
                         JSONObject()
                             .put("id", m.id)
                             .put("role", m.role.name)
+                            .put("ts", m.createdAt)
                             .put("parts", partsArr),
                     )
                 }

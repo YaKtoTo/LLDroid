@@ -107,6 +107,11 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                 messages.put(msg("assistant", raw))
 
                 val actionName = action.optString("action")
+                if (actionName.isBlank()) {
+                    Log.d("LLDroid", "ERROR: empty action name in model reply")
+                    messages.put(msg("user", "Your JSON had no action name. Reply with one of the listed tools only."))
+                    continue
+                }
                 val params = action.optJSONObject("params") ?: JSONObject()
                 val thinking = action.optString("thinking", "")
                 if (thinking.isNotEmpty()) {

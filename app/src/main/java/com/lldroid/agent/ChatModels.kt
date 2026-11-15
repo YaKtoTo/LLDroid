@@ -24,6 +24,7 @@ data class ChatMessage(
     val role: ChatRole,
     val parts: List<ChatPart> = emptyList(),
     val streaming: Boolean = false,
+    val createdAt: Long = 0L,
 ) {
     fun plainText(): String = parts
         .filterIsInstance<ChatPart.Text>()

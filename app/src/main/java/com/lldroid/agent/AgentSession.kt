@@ -54,14 +54,29 @@ object AgentSession {
 
     fun startRun(task: String): Long {
         val id = nextId++
-        messages.add(ChatMessage(id = id, role = ChatRole.AGENT, parts = emptyList(), streaming = true))
+        messages.add(
+            ChatMessage(
+                id = id,
+                role = ChatRole.AGENT,
+                parts = emptyList(),
+                streaming = true,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
         isRunning = true
         persist()
         return id
     }
 
     fun addUserMessage(text: String) {
-        messages.add(ChatMessage(id = nextId++, role = ChatRole.USER, parts = listOf(ChatPart.Text(text))))
+        messages.add(
+            ChatMessage(
+                id = nextId++,
+                role = ChatRole.USER,
+                parts = listOf(ChatPart.Text(text)),
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
         persist()
     }
 
