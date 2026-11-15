@@ -45,6 +45,13 @@ object ConversationStore {
         d.listFiles { f -> f.extension == "json" }?.forEach { f ->
             try {
                 val o = JSONObject(f.readText())
+                // Пустые разговоры (без сообщений пользователя) в список не показываем.
+                val hasUser = o.optJSONArray("messages")?.let { arr ->
+                    (0 until arr.length()).any {
+                        arr.optJSONObject(it)?.optString("role") == "USER"
+                    }
+                } ?: false
+                if (!hasUser) return@forEach
                 metas.add(
                     ConvMeta(
                         id = o.optString("id", f.nameWithoutExtension),

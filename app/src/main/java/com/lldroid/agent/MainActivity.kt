@@ -41,12 +41,13 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -76,39 +77,49 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class OverlayScreen { NONE, SETTINGS, CHATS }
+enum class OverlayScreen { SETTINGS, CHATS }
 
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
-    var overlay by remember { mutableStateOf(OverlayScreen.NONE) }
+    val stack = remember { mutableStateListOf<OverlayScreen>() }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
 
-    fun openOverlay(s: OverlayScreen) {
-        if (overlay != OverlayScreen.NONE) return
-        overlay = s
-        scope.launch { progress.animateTo(1f, tween(durationMillis = 260)) }
-    }
-
-    fun closeOverlay() {
+    fun push(s: OverlayScreen) {
+        if (stack.isNotEmpty()) return
+        stack.add(s)
         scope.launch {
-            progress.animateTo(0f, tween(durationMillis = 220))
-            overlay = OverlayScreen.NONE
+            progress.snapTo(0f)
+            progress.animateTo(
+                1f,
+                tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            )
         }
     }
 
-    BackHandler(enabled = overlay != OverlayScreen.NONE) { closeOverlay() }
+    fun pop() {
+        scope.launch {
+            progress.animateTo(
+                0f,
+                tween(durationMillis = 250, easing = FastOutSlowInEasing),
+            )
+            stack.removeAt(stack.lastIndex)
+        }
+    }
 
-    PredictiveBackHandler(enabled = overlay != OverlayScreen.NONE) { events ->
+    BackHandler(enabled = stack.isNotEmpty()) { pop() }
+
+    PredictiveBackHandler(enabled = stack.isNotEmpty()) { events ->
         try {
             events.collect { event ->
-                progress.snapTo((1f - event.progress).coerceIn(0f, 1f))
+                progress.snapTo(event.progress.coerceIn(0f, 1f))
             }
-            progress.animateTo(0f, tween(durationMillis = 160))
-            overlay = OverlayScreen.NONE
+            progress.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+            stack.removeAt(stack.lastIndex)
         } catch (e: CancellationException) {
-            scope.launch { progress.animateTo(1f, tween(durationMillis = 160)) }
+            scope.launch {
+                progress.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+            }
             throw e
         }
     }
@@ -118,34 +129,34 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
         color = MaterialTheme.colorScheme.background,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val width = maxWidth
-            val p = progress.value.coerceIn(0f, 1f)
-            val mainShift = if (overlay != OverlayScreen.NONE) -width * 0.22f * p else 0.dp
-            val mainAlpha = if (overlay != OverlayScreen.NONE) 1f - 0.35f * p else 1f
-
+            // Смещения читаются в draw-фазе (graphicsLayer) — без recomposition на каждый кадр.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .offset(x = mainShift)
-                    .alpha(mainAlpha),
+                    .graphicsLayer {
+                        val p = progress.value
+                        translationX = if (stack.isNotEmpty()) -size.width * 0.22f * p else 0f
+                        alpha = if (stack.isNotEmpty()) 1f - 0.35f * p else 1f
+                    },
             ) {
                 MainScreen(
-                    onSettings = { openOverlay(OverlayScreen.SETTINGS) },
-                    onChats = { openOverlay(OverlayScreen.CHATS) },
+                    onChats = { push(OverlayScreen.CHATS) },
                     onEnableAccessibility = onEnableAccessibility,
                 )
             }
 
-            if (overlay != OverlayScreen.NONE) {
+            if (stack.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .offset(x = width * (1f - p)),
+                        .graphicsLayer { translationX = size.width * progress.value },
                 ) {
-                    when (overlay) {
-                        OverlayScreen.SETTINGS -> SettingsScreen(onBack = { closeOverlay() })
-                        OverlayScreen.CHATS -> ChatsScreen(onBack = { closeOverlay() })
-                        OverlayScreen.NONE -> {}
+                    when (stack.last()) {
+                        OverlayScreen.SETTINGS -> SettingsScreen(onBack = { pop() })
+                        OverlayScreen.CHATS -> ChatsScreen(
+                            onBack = { pop() },
+                            onSettings = { push(OverlayScreen.SETTINGS) },
+                        )
                     }
                 }
             }
@@ -176,7 +187,6 @@ fun openAllFilesSettings(ctx: Context) {
 
 @Composable
 fun MainScreen(
-    onSettings: () -> Unit,
     onChats: () -> Unit,
     onEnableAccessibility: () -> Unit,
 ) {
@@ -258,16 +268,6 @@ fun MainScreen(
                         Icon(
                             Icons.Default.Add,
                             contentDescription = "Новый чат",
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onSettings,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = "Settings",
                             modifier = Modifier.size(30.dp),
                         )
                     }
@@ -860,7 +860,7 @@ private fun chatTimeLabel(ts: Long): String {
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun ChatsScreen(onBack: () -> Unit) {
+fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val chats = AgentSession.chats
     val currentId = AgentSession.currentId
@@ -921,6 +921,15 @@ fun ChatsScreen(onBack: () -> Unit) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onSettings) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
                             modifier = Modifier.size(28.dp),
                         )
                     }

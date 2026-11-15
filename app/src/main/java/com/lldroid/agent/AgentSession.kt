@@ -94,6 +94,8 @@ object AgentSession {
 
     fun newChat(): Boolean {
         if (isRunning) return false
+        // Не плодим пустые чаты: текущий без сообщений пользователя остаётся текущим.
+        if (messages.none { it.role == ChatRole.USER }) return true
         persistCurrent()
         createNewInternal()
         return true
