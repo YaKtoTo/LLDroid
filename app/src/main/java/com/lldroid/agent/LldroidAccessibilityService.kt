@@ -296,11 +296,10 @@ class LldroidAccessibilityService : AccessibilityService() {
             is AgentCore.AgentEvent.ToolCall ->
                 AgentSession.appendCard(agentId, ToolCard(event.title, event.detail, event.ok))
             is AgentCore.AgentEvent.Note ->
-                AgentSession.appendAgent(agentId, event.text)
+                AgentSession.appendThinking(agentId, event.text)
             is AgentCore.AgentEvent.Reply ->
                 AgentSession.setReply(agentId, event.text)
-            AgentCore.AgentEvent.Verifying ->
-                AgentSession.appendAgent(agentId, "🔍 Проверяю результат…")
+            AgentCore.AgentEvent.Verifying -> { /* тихий шаг, без мусора в ленте */ }
         }
     }
 
