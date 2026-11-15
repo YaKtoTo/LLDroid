@@ -19,11 +19,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -32,6 +35,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.animation.*
@@ -71,36 +76,38 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+enum class OverlayScreen { NONE, SETTINGS, CHATS }
+
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
-    var showSettings by remember { mutableStateOf(false) }
+    var overlay by remember { mutableStateOf(OverlayScreen.NONE) }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
 
-    fun openSettings() {
-        if (showSettings) return
-        showSettings = true
+    fun openOverlay(s: OverlayScreen) {
+        if (overlay != OverlayScreen.NONE) return
+        overlay = s
         scope.launch { progress.animateTo(1f, tween(durationMillis = 260)) }
     }
 
-    fun closeSettings() {
+    fun closeOverlay() {
         scope.launch {
             progress.animateTo(0f, tween(durationMillis = 220))
-            showSettings = false
+            overlay = OverlayScreen.NONE
         }
     }
 
-    BackHandler(enabled = showSettings) { closeSettings() }
+    BackHandler(enabled = overlay != OverlayScreen.NONE) { closeOverlay() }
 
-    PredictiveBackHandler(enabled = showSettings) { events ->
+    PredictiveBackHandler(enabled = overlay != OverlayScreen.NONE) { events ->
         try {
             events.collect { event ->
                 progress.snapTo((1f - event.progress).coerceIn(0f, 1f))
             }
             progress.animateTo(0f, tween(durationMillis = 160))
-            showSettings = false
+            overlay = OverlayScreen.NONE
         } catch (e: CancellationException) {
-            // Жест отменён → корутина уже cancelled, поэтому возвращаем в независимом scope.
             scope.launch { progress.animateTo(1f, tween(durationMillis = 160)) }
             throw e
         }
@@ -113,8 +120,8 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val width = maxWidth
             val p = progress.value.coerceIn(0f, 1f)
-            val mainShift = if (showSettings) -width * 0.22f * p else 0.dp
-            val mainAlpha = if (showSettings) 1f - 0.35f * p else 1f
+            val mainShift = if (overlay != OverlayScreen.NONE) -width * 0.22f * p else 0.dp
+            val mainAlpha = if (overlay != OverlayScreen.NONE) 1f - 0.35f * p else 1f
 
             Box(
                 modifier = Modifier
@@ -123,18 +130,23 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                     .alpha(mainAlpha),
             ) {
                 MainScreen(
-                    onSettings = { openSettings() },
+                    onSettings = { openOverlay(OverlayScreen.SETTINGS) },
+                    onChats = { openOverlay(OverlayScreen.CHATS) },
                     onEnableAccessibility = onEnableAccessibility,
                 )
             }
 
-            if (showSettings) {
+            if (overlay != OverlayScreen.NONE) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .offset(x = width * (1f - p)),
                 ) {
-                    SettingsScreen(onBack = { closeSettings() })
+                    when (overlay) {
+                        OverlayScreen.SETTINGS -> SettingsScreen(onBack = { closeOverlay() })
+                        OverlayScreen.CHATS -> ChatsScreen(onBack = { closeOverlay() })
+                        OverlayScreen.NONE -> {}
+                    }
                 }
             }
         }
@@ -163,7 +175,11 @@ fun openAllFilesSettings(ctx: Context) {
 }
 
 @Composable
-fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
+fun MainScreen(
+    onSettings: () -> Unit,
+    onChats: () -> Unit,
+    onEnableAccessibility: () -> Unit,
+) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { AgentSession.init(ctx) }
     val messages = AgentSession.messages
@@ -216,20 +232,43 @@ fun MainScreen(onSettings: () -> Unit, onEnableAccessibility: () -> Unit) {
                     Text("LLDroid Agent", style = MaterialTheme.typography.headlineMedium)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
-                        onClick = { AgentSession.clear() },
-                        enabled = !isRunning,
+                    IconButton(
+                        onClick = onChats,
+                        modifier = Modifier.size(48.dp),
                     ) {
-                        Text("New chat")
+                        Icon(
+                            Icons.Default.Menu,
+                            contentDescription = "Чаты",
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (!AgentSession.newChat()) {
+                                android.widget.Toast.makeText(
+                                    ctx,
+                                    "Дождитесь завершения задачи",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        enabled = !isRunning,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Новый чат",
+                            modifier = Modifier.size(30.dp),
+                        )
                     }
                     IconButton(
                         onClick = onSettings,
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             Icons.Default.Settings,
                             contentDescription = "Settings",
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                 }
@@ -790,6 +829,192 @@ fun SettingsScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+private fun dayBucket(ts: Long): Int {
+    if (ts <= 0L) return 2
+    val d = java.time.Instant.ofEpochMilli(ts)
+        .atZone(java.time.ZoneId.systemDefault())
+        .toLocalDate()
+    val today = java.time.LocalDate.now()
+    return when (d) {
+        today -> 0
+        today.minusDays(1) -> 1
+        else -> 2
+    }
+}
+
+private fun chatTimeLabel(ts: Long): String {
+    if (ts <= 0L) return ""
+    val d = java.time.Instant.ofEpochMilli(ts)
+        .atZone(java.time.ZoneId.systemDefault())
+        .toLocalDate()
+    return when (dayBucket(ts)) {
+        0 -> java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(d.atStartOfDay().plusSeconds(java.time.Instant.ofEpochMilli(ts).epochSecond % 86400))
+        1 -> "Вчера"
+        else -> java.time.format.DateTimeFormatter.ofPattern("dd.MM.yy").format(d)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun ChatsScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val chats = AgentSession.chats
+    val currentId = AgentSession.currentId
+    val isRunning = AgentSession.isRunning
+    var menuFor by remember { mutableStateOf<ConvMeta?>(null) }
+
+    LaunchedEffect(Unit) { AgentSession.init(ctx) }
+
+    menuFor?.let { target ->
+        var name by remember(target.id) { mutableStateOf(target.title.ifBlank { "Новый чат" }) }
+        AlertDialog(
+            onDismissRequest = { menuFor = null },
+            title = { Text("Чат") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text("Название") },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        AgentSession.renameChat(target.id, name)
+                        menuFor = null
+                    },
+                ) { Text("Сохранить") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            if (AgentSession.deleteChat(target.id)) {
+                                menuFor = null
+                            } else {
+                                android.widget.Toast.makeText(
+                                    ctx,
+                                    "Нельзя удалить во время работы",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    ) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { menuFor = null }) { Text("Отмена") }
+                }
+            },
+        )
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = { Text("Чаты") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    if (!AgentSession.newChat()) {
+                        android.widget.Toast.makeText(
+                            ctx,
+                            "Дождитесь завершения задачи",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        onBack()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text("Новый чат")
+            }
+
+            if (chats.isEmpty()) {
+                Text(
+                    "Пока нет чатов",
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                return@Column
+            }
+
+            val sorted = chats.sortedByDescending { it.updatedAt }
+            var lastBucket = -1
+            androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(sorted, key = { _, it -> it.id }) { _, meta ->
+                    val bucket = dayBucket(meta.updatedAt)
+                    if (bucket != lastBucket) {
+                        lastBucket = bucket
+                        Text(
+                            text = when (bucket) {
+                                0 -> "Сегодня"
+                                1 -> "Вчера"
+                                else -> "Ранее"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = {
+                                    if (AgentSession.openChat(meta.id)) {
+                                        onBack()
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            ctx,
+                                            "Дождитесь завершения задачи",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                                onLongClick = { menuFor = meta },
+                            )
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = meta.title.ifBlank { "Новый чат" },
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (meta.id == currentId) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
+                            ),
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = chatTimeLabel(meta.updatedAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }

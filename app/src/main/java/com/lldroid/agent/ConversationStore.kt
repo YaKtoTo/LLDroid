@@ -1,0 +1,243 @@
+package com.lldroid.agent
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+/**
+ * Хранилище разговоров: файл на чат в filesDir/conversations.
+ * Импортирует легаси chat_history.json при первом запуске.
+ */
+object ConversationStore {
+    private const val TAG = "LLDroid"
+    private const val LEGACY_FILE = "chat_history.json"
+    private const val LEGACY_ID = "legacy"
+    private const val MAX_MESSAGES = 60
+    private const val MAX_PARTS = 120
+    private const val MAX_TEXT = 2000
+    private const val MAX_THINKING = 1200
+    private const val MAX_CONVERSATIONS = 50
+
+    private fun dir(ctx: Context) = File(ctx.filesDir, "conversations")
+
+    fun create(ctx: Context): Conversation {
+        val now = System.currentTimeMillis()
+        val conv = Conversation(
+            id = UUID.randomUUID().toString(),
+            title = "",
+            createdAt = now,
+            updatedAt = now,
+            messages = listOf(
+                ChatMessage(id = 0L, role = ChatRole.AGENT, parts = emptyList()),
+            ),
+        )
+        save(ctx, conv)
+        return conv
+    }
+
+    fun list(ctx: Context): List<ConvMeta> {
+        migrateLegacy(ctx)
+        val d = dir(ctx)
+        val metas = mutableListOf<ConvMeta>()
+        d.listFiles { f -> f.extension == "json" }?.forEach { f ->
+            try {
+                val o = JSONObject(f.readText())
+                metas.add(
+                    ConvMeta(
+                        id = o.optString("id", f.nameWithoutExtension),
+                        title = o.optString("title", ""),
+                        updatedAt = o.optLong("updatedAt", 0L),
+                    ),
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "conv parse failed: ${f.name} ${e.message}")
+            }
+        }
+        return metas.sortedByDescending { it.updatedAt }.take(MAX_CONVERSATIONS)
+    }
+
+    fun load(ctx: Context, id: String): Conversation? {
+        val f = File(dir(ctx), "$id.json")
+        if (!f.exists()) return null
+        return try {
+            val o = JSONObject(f.readText())
+            val msgs = mutableListOf<ChatMessage>()
+            val arr = o.optJSONArray("messages") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                msgs.add(
+                    ChatMessage(
+                        id = m.optLong("id", i.toLong()),
+                        role = try {
+                            ChatRole.valueOf(m.optString("role", "AGENT"))
+                        } catch (_: Exception) {
+                            ChatRole.AGENT
+                        },
+                        parts = parseParts(m),
+                        streaming = false,
+                        createdAt = m.optLong("ts", 0L),
+                    ),
+                )
+            }
+            val cleaned = msgs.toMutableList()
+            if (cleaned.lastOrNull()?.role == ChatRole.AGENT &&
+                cleaned.last().plainText() in setOf("…", "...")
+            ) {
+                cleaned.removeLast()
+            }
+            val seen = mutableSetOf<Long>()
+            var max = cleaned.maxOfOrNull { it.id } ?: 0L
+            cleaned.forEachIndexed { i, m -> if (!seen.add(m.id)) cleaned[i] = m.copy(id = ++max) }
+            Conversation(
+                id = o.optString("id", id),
+                title = o.optString("title", ""),
+                createdAt = o.optLong("createdAt", 0L),
+                updatedAt = o.optLong("updatedAt", 0L),
+                messages = cleaned.takeLast(MAX_MESSAGES),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "conv load failed: $id ${e.message}")
+            null
+        }
+    }
+
+    fun save(ctx: Context, conv: Conversation) {
+        try {
+            dir(ctx).mkdirs()
+            val arr = JSONArray()
+            for (m in conv.messages.takeLast(MAX_MESSAGES)) {
+                val partsArr = JSONArray()
+                for (part in m.parts.takeLast(MAX_PARTS)) {
+                    partsArr.put(
+                        when (part) {
+                            is ChatPart.Text -> JSONObject()
+                                .put("type", "text")
+                                .put("text", part.text.take(MAX_TEXT))
+                            is ChatPart.Thinking -> JSONObject()
+                                .put("type", "thinking")
+                                .put("text", part.text.take(MAX_THINKING))
+                            is ChatPart.Tool -> JSONObject()
+                                .put("type", "tool")
+                                .put("title", part.card.title.take(200))
+                                .put("detail", part.card.detail.take(500))
+                                .put("ok", part.card.ok)
+                        },
+                    )
+                }
+                arr.put(
+                    JSONObject()
+                        .put("id", m.id)
+                        .put("role", m.role.name)
+                        .put("ts", m.createdAt)
+                        .put("parts", partsArr),
+                )
+            }
+            val tmp = File(dir(ctx), "${conv.id}.json.tmp")
+            tmp.writeText(
+                JSONObject()
+                    .put("id", conv.id)
+                    .put("title", conv.title.take(80))
+                    .put("createdAt", conv.createdAt)
+                    .put("updatedAt", conv.updatedAt)
+                    .put("messages", arr)
+                    .toString(),
+            )
+            if (!tmp.renameTo(File(dir(ctx), "${conv.id}.json"))) {
+                Log.w(TAG, "conv rename failed: ${conv.id}")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "conv save failed: ${e.message}")
+        }
+    }
+
+    fun delete(ctx: Context, id: String): Boolean = File(dir(ctx), "$id.json").delete()
+
+    private fun migrateLegacy(ctx: Context) {
+        val legacy = File(ctx.filesDir, LEGACY_FILE)
+        val migrated = File(dir(ctx), "$LEGACY_ID.json")
+        if (!legacy.exists() || migrated.exists()) return
+        try {
+            val arr = JSONArray(legacy.readText())
+            val msgs = mutableListOf<ChatMessage>()
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                msgs.add(
+                    ChatMessage(
+                        id = m.optLong("id", i.toLong()),
+                        role = try {
+                            ChatRole.valueOf(m.optString("role", "AGENT"))
+                        } catch (_: Exception) {
+                            ChatRole.AGENT
+                        },
+                        parts = parseParts(m),
+                        createdAt = 0L,
+                    ),
+                )
+            }
+            if (msgs.isEmpty()) return
+            val firstUser = msgs.firstOrNull { it.role == ChatRole.USER }
+            val title = firstUser?.plainText()?.take(48).orEmpty().ifBlank { "Первый чат" }
+            save(
+                ctx,
+                Conversation(
+                    id = LEGACY_ID,
+                    title = title,
+                    createdAt = 0L,
+                    updatedAt = System.currentTimeMillis() - 1,
+                    messages = msgs.takeLast(MAX_MESSAGES),
+                ),
+            )
+            legacy.delete()
+            Log.d(TAG, "legacy chat imported as $LEGACY_ID")
+        } catch (e: Exception) {
+            Log.w(TAG, "legacy migrate failed: ${e.message}")
+        }
+    }
+
+    private fun parseParts(o: JSONObject): List<ChatPart> {
+        val partsArr = o.optJSONArray("parts")
+        if (partsArr != null) {
+            val parts = mutableListOf<ChatPart>()
+            for (j in 0 until partsArr.length()) {
+                val p = partsArr.optJSONObject(j) ?: continue
+                parts.add(
+                    when (p.optString("type")) {
+                        "thinking" -> ChatPart.Thinking(p.optString("text").take(MAX_THINKING))
+                        "tool" -> ChatPart.Tool(
+                            ToolCard(
+                                p.optString("title").take(200),
+                                p.optString("detail").take(500),
+                                p.optBoolean("ok", true),
+                            ),
+                        )
+                        else -> ChatPart.Text(p.optString("text").take(MAX_TEXT))
+                    },
+                )
+            }
+            return parts.takeLast(MAX_PARTS)
+        }
+        // Старейший формат: text + thinking + cards
+        val parts = mutableListOf<ChatPart>()
+        val legacyText = o.optString("text", "")
+        if (legacyText.isNotBlank()) parts.add(ChatPart.Text(legacyText.take(MAX_TEXT)))
+        val cardsArr = o.optJSONArray("cards")
+        if (cardsArr != null) {
+            for (j in 0 until cardsArr.length()) {
+                val c = cardsArr.optJSONObject(j) ?: continue
+                parts.add(
+                    ChatPart.Tool(
+                        ToolCard(c.optString("t"), c.optString("d"), c.optBoolean("ok", true)),
+                    ),
+                )
+            }
+        }
+        val legacyThinking = o.optString("thinking", "")
+        if (legacyThinking.isNotBlank()) {
+            parts.add(ChatPart.Thinking(legacyThinking.take(MAX_THINKING)))
+        }
+        return parts
+    }
+}

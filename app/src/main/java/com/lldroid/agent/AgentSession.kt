@@ -7,17 +7,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /**
- * Общее состояние чата: сервис пишет сюда шаги агента,
- * MainActivity только читает. Переживает пересоздание экрана.
+ * Состояние чата: сервис пишет сюда шаги агента, UI читает.
+ * Поддерживает историю разговоров (ChatGPT/Gemini-style).
  * Мутации — только на Main-потоке.
  */
 object AgentSession {
     val messages = mutableStateListOf<ChatMessage>()
     var isRunning by mutableStateOf(false)
+    var currentId by mutableStateOf("")
+    var chats by mutableStateOf<List<ConvMeta>>(emptyList())
 
     private var nextId = 1L
-    private var loaded = false
+    private var title = ""
     private var appCtx: Context? = null
+    private var loaded = false
 
     fun init(context: Context) {
         if (appCtx == null) appCtx = context.applicationContext
@@ -28,28 +31,111 @@ object AgentSession {
         if (loaded) return
         loaded = true
         val ctx = appCtx ?: return
-        val stored = ChatStore.load(ctx)
-        if (stored.isEmpty()) {
-            messages.add(
-                ChatMessage(
-                    id = 0L,
-                    role = ChatRole.AGENT,
-                    parts = listOf(
-                        ChatPart.Text(
-                            "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
-                        ),
-                    ),
-                ),
-            )
+        val last = ConversationStore.list(ctx).maxByOrNull { it.updatedAt }
+        if (last == null) {
+            createNewInternal()
         } else {
-            messages.addAll(stored)
+            openInternal(last.id)
         }
+        refreshChats()
+    }
+
+    private fun greeting(): ChatMessage =
+        ChatMessage(
+            id = 0L,
+            role = ChatRole.AGENT,
+            parts = listOf(
+                ChatPart.Text("LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг."),
+            ),
+        )
+
+    private fun createNewInternal() {
+        val ctx = appCtx ?: return
+        val conv = ConversationStore.create(ctx)
+        currentId = conv.id
+        title = ""
+        messages.clear()
+        messages.add(greeting())
+        nextId = 1L
+        refreshChats()
+    }
+
+    private fun openInternal(id: String) {
+        val ctx = appCtx ?: return
+        val conv = ConversationStore.load(ctx, id)
+        if (conv == null) {
+            createNewInternal()
+            return
+        }
+        currentId = conv.id
+        title = conv.title
+        messages.clear()
+        messages.addAll(conv.messages)
         nextId = (messages.maxOfOrNull { it.id } ?: 0L) + 1
     }
 
-    private fun persist() {
+    private fun refreshChats() {
         val ctx = appCtx ?: return
-        ChatStore.save(ctx, messages.toList())
+        chats = ConversationStore.list(ctx)
+    }
+
+    private fun persistCurrent() {
+        val ctx = appCtx ?: return
+        val conv = Conversation(
+            id = currentId,
+            title = title,
+            createdAt = 0L,
+            updatedAt = System.currentTimeMillis(),
+            messages = messages.toList(),
+        )
+        ConversationStore.save(ctx, conv)
+        refreshChats()
+    }
+
+    fun newChat(): Boolean {
+        if (isRunning) return false
+        persistCurrent()
+        createNewInternal()
+        return true
+    }
+
+    fun openChat(id: String): Boolean {
+        if (isRunning) return false
+        if (id == currentId) return true
+        persistCurrent()
+        openInternal(id)
+        return true
+    }
+
+    fun deleteChat(id: String): Boolean {
+        if (isRunning && id == currentId) return false
+        val ctx = appCtx ?: return false
+        ConversationStore.delete(ctx, id)
+        if (id == currentId) {
+            val rest = ConversationStore.list(ctx).maxByOrNull { it.updatedAt }
+            if (rest == null) createNewInternal() else openInternal(rest.id)
+        }
+        refreshChats()
+        return true
+    }
+
+    fun renameChat(id: String, newTitle: String) {
+        val ctx = appCtx ?: return
+        val conv = ConversationStore.load(ctx, id) ?: return
+        ConversationStore.save(
+            ctx,
+            conv.copy(title = newTitle.trim().take(80)),
+        )
+        if (id == currentId) title = newTitle.trim().take(80)
+        refreshChats()
+    }
+
+    private fun update(agentId: Long, transform: (List<ChatPart>) -> List<ChatPart>) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        val cur = messages[idx]
+        messages[idx] = cur.copy(parts = transform(cur.parts), streaming = true)
+        persistCurrent()
     }
 
     fun startRun(task: String): Long {
@@ -64,11 +150,12 @@ object AgentSession {
             ),
         )
         isRunning = true
-        persist()
+        persistCurrent()
         return id
     }
 
     fun addUserMessage(text: String) {
+        if (title.isBlank()) title = text.replace("\n", " ").trim().take(48)
         messages.add(
             ChatMessage(
                 id = nextId++,
@@ -77,15 +164,7 @@ object AgentSession {
                 createdAt = System.currentTimeMillis(),
             ),
         )
-        persist()
-    }
-
-    private fun update(agentId: Long, transform: (List<ChatPart>) -> List<ChatPart>) {
-        val idx = messages.indexOfFirst { it.id == agentId }
-        if (idx < 0) return
-        val cur = messages[idx]
-        messages[idx] = cur.copy(parts = transform(cur.parts), streaming = true)
-        persist()
+        persistCurrent()
     }
 
     fun appendAgent(agentId: Long, step: String) {
@@ -133,7 +212,7 @@ object AgentSession {
         }
         messages[idx] = cur.copy(parts = parts, streaming = false)
         isRunning = false
-        persist()
+        persistCurrent()
     }
 
     fun markStopped(reason: String) {
@@ -146,20 +225,7 @@ object AgentSession {
             )
         }
         isRunning = false
-        persist()
-    }
-
-    fun clear() {
-        if (isRunning) return
-        messages.clear()
-        messages.add(
-            ChatMessage(
-                id = nextId++,
-                role = ChatRole.AGENT,
-                parts = listOf(ChatPart.Text("Новый чат. Опишите задачу.")),
-            ),
-        )
-        persist()
+        persistCurrent()
     }
 
     fun historyForLlm(): List<AgentCore.ChatTurn> {

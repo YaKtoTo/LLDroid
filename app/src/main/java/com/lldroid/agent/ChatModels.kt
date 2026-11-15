@@ -31,3 +31,17 @@ data class ChatMessage(
         .joinToString("\n") { it.text }
         .trim()
 }
+
+data class Conversation(
+    val id: String,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val messages: List<ChatMessage>,
+)
+
+data class ConvMeta(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+)
