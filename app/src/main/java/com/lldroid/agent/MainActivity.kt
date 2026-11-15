@@ -86,12 +86,13 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     fun push(s: OverlayScreen) {
-        if (stack.isNotEmpty()) return
+        if (stack.size >= 2) return
         stack.add(s)
         scope.launch {
-            progress.snapTo(0f)
+            // Въезд справа: p 1 -> 0
+            progress.snapTo(1f)
             progress.animateTo(
-                1f,
+                0f,
                 tween(durationMillis = 300, easing = FastOutSlowInEasing),
             )
         }
@@ -99,8 +100,9 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
 
     fun pop() {
         scope.launch {
+            // Выезд вправо: p 0 -> 1
             progress.animateTo(
-                0f,
+                1f,
                 tween(durationMillis = 250, easing = FastOutSlowInEasing),
             )
             stack.removeAt(stack.lastIndex)
