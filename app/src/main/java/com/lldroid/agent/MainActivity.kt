@@ -19,6 +19,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -418,34 +419,61 @@ fun PrivilegedToggleCard(
 }
 
 @Composable
-fun ThinkingView(thinking: String, streaming: Boolean) {
-    var expanded by remember { mutableStateOf(true) }
-    LaunchedEffect(streaming) {
-        expanded = streaming
-    }
-    Column {
-        TextButton(
-            onClick = { expanded = !expanded },
-            contentPadding = PaddingValues(0.dp),
-        ) {
-            Text(
-                text = if (expanded) "💭 Ход мыслей ▴" else "💭 Ход мыслей ▾",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+fun CollapsibleGroup(
+    key: Any,
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    var expanded by remember(key) { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(vertical = 2.dp),
+        )
         if (expanded) {
-            SelectionContainer {
-                Text(
-                    text = thinking.trimStart('\n'),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontStyle = FontStyle.Italic,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Spacer(modifier = Modifier.height(4.dp))
+            content()
         }
     }
+}
+
+private fun thoughtLabel(n: Int): String = when {
+    n % 10 == 1 && n % 100 != 11 -> "мысль"
+    n % 10 in 2..4 && n % 100 !in 12..14 -> "мысли"
+    else -> "мыслей"
+}
+
+private fun toolRu(title: String): String {
+    val base = title.substringBefore("(").trim()
+    return when (base) {
+        "tap" -> "Тап"
+        "swipe" -> "Свайп"
+        "shell" -> "Оболочка"
+        "screenshot" -> "Скриншот"
+        "launch_app" -> "Запуск приложения"
+        "input_text" -> "Ввод"
+        "press_key" -> "Клавиша"
+        "press_recents" -> "Недавние"
+        "wait" -> "Пауза"
+        else -> base.ifBlank { "Действие" }
+    }
+}
+
+private fun toolGroupLabel(tools: List<ChatPart.Tool>): String {
+    val counts = LinkedHashMap<String, Int>()
+    tools.forEach { counts.merge(toolRu(it.card.title), 1, Int::plus) }
+    val items = counts.entries.map { "${it.value} ${it.key}" }
+    val joined = if (items.size > 1) {
+        items.dropLast(1).joinToString(", ") + " и " + items.last()
+    } else {
+        items.first()
+    }
+    return "Использовано $joined"
 }
 
 @Composable
@@ -470,68 +498,74 @@ fun ChatBubble(msg: ChatMessage) {
             }
         }
         ChatRole.AGENT -> {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start,
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(0.95f),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (msg.streaming) "Агент · работает…" else "Агент",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
-                            if (msg.createdAt > 0) {
-                                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                                    .format(java.util.Date(msg.createdAt))
+            Column(modifier = Modifier.fillMaxWidth()) {
+                val parts = msg.parts
+                if (parts.isEmpty() && msg.streaming) {
+                    Text(
+                        text = "▌",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                var i = 0
+                while (i < parts.size) {
+                    val part = parts[i]
+                    when (part) {
+                        is ChatPart.Text -> {
+                            SelectionContainer {
                                 Text(
-                                    text = time,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = if (msg.streaming && i == parts.lastIndex) {
+                                        part.text + " ▌"
+                                    } else {
+                                        part.text
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            i++
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        if (msg.parts.isEmpty() && msg.streaming) {
-                            Text(
-                                text = "▌",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        msg.parts.forEachIndexed { index, part ->
-                            val isLast = index == msg.parts.lastIndex
-                            when (part) {
-                                is ChatPart.Text -> {
-                                    SelectionContainer {
-                                        Text(
-                                            text = if (msg.streaming && isLast) part.text + " ▌" else part.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    }
-                                }
-                                is ChatPart.Tool -> {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    ToolCardView(part.card)
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                }
-                                is ChatPart.Thinking -> {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    ThinkingView(
-                                        thinking = part.text,
-                                        streaming = msg.streaming && isLast,
+                        is ChatPart.Thinking -> {
+                            var j = i
+                            val buf = StringBuilder()
+                            while (j < parts.size && parts[j] is ChatPart.Thinking) {
+                                buf.appendLine((parts[j] as ChatPart.Thinking).text)
+                                j++
+                            }
+                            val n = j - i
+                            CollapsibleGroup(
+                                key = "th$i",
+                                label = "Использовано $n ${thoughtLabel(n)}",
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = buf.toString().trim(),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontStyle = FontStyle.Italic,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
                                 }
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            i = j
+                        }
+                        is ChatPart.Tool -> {
+                            var j = i
+                            val run = mutableListOf<ChatPart.Tool>()
+                            while (j < parts.size && parts[j] is ChatPart.Tool) {
+                                run.add(parts[j] as ChatPart.Tool)
+                                j++
+                            }
+                            CollapsibleGroup(
+                                key = "tool$i",
+                                label = toolGroupLabel(run),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    run.forEach { ToolCardView(it.card) }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            i = j
                         }
                     }
                 }
