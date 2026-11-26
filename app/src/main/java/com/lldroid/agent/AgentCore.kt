@@ -136,7 +136,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                         continue
                     }
                     if (verdict.first) {
-                        return@withContext "✅ Готово: $task\n$summary\nДействий выполнено: $actionsDone"
+                        return@withContext "Готово: $task\n$summary\nДействий выполнено: $actionsDone"
                     }
                     Log.d("LLDroid", "VERIFY: failed — ${verdict.second}")
                     onEvent(AgentEvent.Note("Проверка не прошла: ${verdict.second} — продолжаю…"))
@@ -223,7 +223,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                 } else ""
                 messages.put(msg("user", "Tool $label: ${if (ok) "OK" else "FAIL"} ($note).$repeatHint"))
             }
-            return@withContext "⚠️ Остановился после $maxIters шагов без подтверждения результата. Проверьте экран вручную."
+            return@withContext "Не удалось подтвердить результат за $maxIters шагов. Проверьте экран вручную."
         }
     }
 

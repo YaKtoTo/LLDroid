@@ -5,6 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Состояние чата: сервис пишет сюда шаги агента, UI читает.
@@ -21,6 +28,11 @@ object AgentSession {
     private var title = ""
     private var appCtx: Context? = null
     private var loaded = false
+    private val ioScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob(),
+    )
+    private var persistJob: kotlinx.coroutines.Job? = null
+    private var chatsJob: kotlinx.coroutines.Job? = null
 
     fun init(context: Context) {
         if (appCtx == null) appCtx = context.applicationContext
@@ -76,20 +88,32 @@ object AgentSession {
 
     private fun refreshChats() {
         val ctx = appCtx ?: return
-        chats = ConversationStore.list(ctx)
+        chatsJob?.cancel()
+        chatsJob = ioScope.launch {
+            val metas = ConversationStore.list(ctx)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                chats = metas
+            }
+        }
     }
+
+    /** Неблокирующее обновление списка чатов (например, при открытии экрана «Чаты»). */
+    fun refreshChatsNow() = refreshChats()
 
     private fun persistCurrent() {
         val ctx = appCtx ?: return
-        val conv = Conversation(
-            id = currentId,
-            title = title,
-            createdAt = 0L,
-            updatedAt = System.currentTimeMillis(),
-            messages = messages.toList(),
-        )
-        ConversationStore.save(ctx, conv)
-        refreshChats()
+        persistJob?.cancel()
+        persistJob = ioScope.launch {
+            kotlinx.coroutines.delay(350)
+            val conv = Conversation(
+                id = currentId,
+                title = title,
+                createdAt = 0L,
+                updatedAt = System.currentTimeMillis(),
+                messages = messages.toList(),
+            )
+            ConversationStore.save(ctx, conv)
+        }
     }
 
     fun newChat(): Boolean {
@@ -232,7 +256,7 @@ object AgentSession {
 
     fun historyForLlm(): List<AgentCore.ChatTurn> {
         return messages
-            .filter { it.role != ChatRole.SYSTEM && !it.streaming }
+            .filter { !it.streaming }
             .takeLast(10)
             .map { msg ->
                 val rendered = msg.parts.mapNotNull { part ->

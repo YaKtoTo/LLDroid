@@ -2,19 +2,19 @@ package com.lldroid.agent
 
 enum class VisionMode(val label: String, val description: String) {
     A11Y(
-        "Accessibility Service",
-        "Standard UI tree via AccessibilityService: text, buttons, coordinates. May be partial on some firmware — outlines and OCR compensate."
+        "Сервис доступности",
+        "Стандартное дерево UI через AccessibilityService: текст, кнопки, координаты. На части прошивок может быть урезано — компенсируется контурами и OCR."
     ),
     SHIZUKU(
         "Shizuku + uiautomator",
-        "Full UI tree via uiautomator dump. Requires Shizuku app installed and ADB grant once. Best quality."
+        "Полное дерево UI через uiautomator dump. Нужен установленный Shizuku и одно ADB-разрешение. Лучшее качество. Пока не реализовано."
     ),
     TESSERACT(
         "Tesseract OCR",
-        "Screenshot + on-device OCR with Russian support (rus+eng). Downloads language data once (~6 MB)."
+        "Скриншот + локальное OCR с поддержкой русского (rus+eng). Языковые данные скачиваются один раз (~6 МБ)."
     ),
     VISION_LLM(
-        "Vision LLM (not implemented)",
-        "Screenshot -> DeepSeek/Gemini/GPT-4V. Uses API tokens (~1-3s per frame). Requires internet."
+        "Vision LLM",
+        "Скриншот → DeepSeek/Gemini/GPT-4V. Тратит токены (~1–3 с на кадр), нужен интернет. Пока не реализовано."
     ),
 }

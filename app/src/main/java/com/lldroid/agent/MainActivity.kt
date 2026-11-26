@@ -22,6 +22,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +47,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,11 +88,13 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
     val stack = remember { mutableStateListOf<OverlayScreen>() }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    var navJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun push(s: OverlayScreen) {
-        if (stack.size >= 2) return
+        if (stack.isNotEmpty() && stack.last() == s) return
+        navJob?.cancel()
         stack.add(s)
-        scope.launch {
+        navJob = scope.launch {
             // Въезд справа: p 1 -> 0
             progress.snapTo(1f)
             progress.animateTo(
@@ -99,25 +105,32 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
     }
 
     fun pop() {
-        scope.launch {
+        if (stack.isEmpty()) return
+        navJob?.cancel()
+        navJob = scope.launch {
             // Выезд вправо: p 0 -> 1
             progress.animateTo(
                 1f,
                 tween(durationMillis = 250, easing = FastOutSlowInEasing),
             )
-            stack.removeAt(stack.lastIndex)
+            if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+            if (stack.isEmpty()) progress.snapTo(0f)
         }
     }
 
-    BackHandler(enabled = stack.isNotEmpty()) { pop() }
+    val canGoBack = stack.isNotEmpty()
 
-    PredictiveBackHandler(enabled = stack.isNotEmpty()) { events ->
+    // BackHandler только для API < 33 (там нет предиктивного back).
+    BackHandler(enabled = canGoBack && Build.VERSION.SDK_INT < 33) { pop() }
+
+    PredictiveBackHandler(enabled = canGoBack && Build.VERSION.SDK_INT >= 33) { events ->
         try {
             events.collect { event ->
                 progress.snapTo(event.progress.coerceIn(0f, 1f))
             }
             progress.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
-            stack.removeAt(stack.lastIndex)
+            if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+            if (stack.isEmpty()) progress.snapTo(0f)
         } catch (e: CancellationException) {
             scope.launch {
                 progress.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
@@ -130,30 +143,51 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
             // Смещения читаются в draw-фазе (graphicsLayer) — без recomposition на каждый кадр.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = progress.value
-                        translationX = if (stack.isNotEmpty()) -size.width * 0.22f * p else 0f
-                        alpha = if (stack.isNotEmpty()) 1f - 0.35f * p else 1f
+                        translationX = if (stack.isNotEmpty()) -size.width * 0.22f * (1f - p) else 0f
+                        alpha = if (stack.isNotEmpty()) 1f - 0.35f * (1f - p) else 1f
                     },
             ) {
                 MainScreen(
                     onChats = { push(OverlayScreen.CHATS) },
                     onEnableAccessibility = onEnableAccessibility,
                 )
+                // Перехват ввода, пока открыт оверлей: главный экран не кликабелен.
+                if (stack.isNotEmpty()) {
+                    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                            ) {},
+                    )
+                }
             }
 
-            if (stack.isNotEmpty()) {
+            // Рендерим весь стек: нижний экран виден при драге верхнего.
+            stack.forEachIndexed { index, screen ->
+                val isTop = index == stack.lastIndex
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { translationX = size.width * progress.value },
+                        .graphicsLayer {
+                            translationX = if (isTop) {
+                                size.width * progress.value
+                            } else {
+                                -size.width * 0.22f * (1f - progress.value)
+                            }
+                            alpha = if (isTop) 1f else 1f - 0.35f * (1f - progress.value)
+                        },
                 ) {
-                    when (stack.last()) {
+                    when (screen) {
                         OverlayScreen.SETTINGS -> SettingsScreen(onBack = { pop() })
                         OverlayScreen.CHATS -> ChatsScreen(
                             onBack = { pop() },
@@ -201,10 +235,28 @@ fun MainScreen(
     val mode = SettingsManager.visionMode
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    // Следим и за количеством сообщений, и за ростом последнего (стриминг),
+    // доскролливаем только если пользователь и так внизу.
+    val nearBottom by remember {
+        androidx.compose.runtime.derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= messages.lastIndex
         }
+    }
+    LaunchedEffect(AgentSession.currentId) {
+        snapshotFlow {
+            val size = messages.size
+            val lastParts = messages.lastOrNull()?.parts?.size ?: 0
+            size to lastParts
+        }.collect {
+            if (messages.isNotEmpty() && nearBottom) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
+        }
+    }
+    LaunchedEffect(AgentSession.currentId) {
+        if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
     }
 
     fun send() {
@@ -221,6 +273,7 @@ fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .imePadding()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -289,7 +342,7 @@ fun MainScreen(
 
             if (!LldroidAccessibilityService.isReady()) {
                 Button(onClick = onEnableAccessibility) {
-                    Text("Enable Accessibility Service")
+                    Text("Включить сервис доступности")
                 }
             }
 
@@ -316,7 +369,7 @@ fun MainScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items(messages, key = { it.id }) { msg ->
+                items(messages, key = { "${AgentSession.currentId}_${it.id}" }) { msg ->
                     ChatBubble(msg)
                 }
             }
@@ -341,14 +394,14 @@ fun MainScreen(
                             containerColor = MaterialTheme.colorScheme.error,
                         ),
                     ) {
-                        Text("Stop")
+                        Text("Стоп")
                     }
                 } else {
                     Button(
                         onClick = { send() },
                         enabled = input.isNotBlank(),
                     ) {
-                        Text("Send")
+                        Text("Отправить")
                     }
                 }
             }
@@ -399,6 +452,8 @@ fun ToolCardView(card: ToolCard) {
                         text = card.detail,
                         style = mono,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = false,
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
                 }
             }
@@ -433,16 +488,17 @@ fun PrivilegedToggleCard(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(checked = use, onCheckedChange = onUse)
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Switch(checked = use, onCheckedChange = onUse)
             }
             Text(
                 description,
@@ -461,60 +517,110 @@ fun PrivilegedToggleCard(
 
 @Composable
 fun CollapsibleGroup(
-    key: Any,
+    key: String,
     label: String,
     content: @Composable () -> Unit,
 ) {
-    var expanded by remember(key) { mutableStateOf(false) }
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(key) {
+        mutableStateOf(false)
+    }
+    val arrow by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "cgArrow",
+    )
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 32.dp)
                 .clickable { expanded = !expanded }
-                .padding(vertical = 2.dp),
-        )
-        if (expanded) {
-            Spacer(modifier = Modifier.height(4.dp))
-            content()
+                .padding(vertical = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "▾",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.graphicsLayer { rotationZ = arrow },
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = expanded,
+            enter = androidx.compose.animation.expandVertically() +
+                    androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() +
+                    androidx.compose.animation.fadeOut(),
+        ) {
+            Column(modifier = Modifier.padding(top = 4.dp)) { content() }
         }
     }
 }
 
-private fun thoughtLabel(n: Int): String = when {
-    n % 10 == 1 && n % 100 != 11 -> "мысль"
-    n % 10 in 2..4 && n % 100 !in 12..14 -> "мысли"
-    else -> "мыслей"
-}
-
-private fun toolRu(title: String): String {
-    val base = title.substringBefore("(").trim()
-    return when (base) {
-        "tap" -> "Тап"
-        "swipe" -> "Свайп"
-        "shell" -> "Оболочка"
-        "screenshot" -> "Скриншот"
-        "launch_app" -> "Запуск приложения"
-        "input_text" -> "Ввод"
-        "press_key" -> "Клавиша"
-        "press_recents" -> "Недавние"
-        "wait" -> "Пауза"
-        else -> base.ifBlank { "Действие" }
+@Composable
+fun ThoughtView(text: String, stateKey: String) {
+    var full by androidx.compose.runtime.saveable.rememberSaveable(stateKey) {
+        mutableStateOf(false)
+    }
+    var overflow by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SelectionContainer {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontStyle = FontStyle.Italic,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (full) Int.MAX_VALUE else 8,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                onTextLayout = { overflow = it.hasVisualOverflow },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (overflow || full) {
+            TextButton(
+                onClick = { full = !full },
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(
+                    text = if (full) "Свернуть" else "Показать полностью",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
     }
 }
 
-private fun toolGroupLabel(tools: List<ChatPart.Tool>): String {
-    val counts = LinkedHashMap<String, Int>()
-    tools.forEach { counts.merge(toolRu(it.card.title), 1, Int::plus) }
-    val items = counts.entries.map { "${it.value} ${it.key}" }
-    val joined = if (items.size > 1) {
-        items.dropLast(1).joinToString(", ") + " и " + items.last()
-    } else {
-        items.first()
+@Composable
+fun ActivityBlockView(block: ActivityBlock) {
+    CollapsibleGroup(key = block.key, label = activityLabel(block)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            block.entries.forEachIndexed { idx, part ->
+                when (part) {
+                    is ChatPart.Thinking -> ThoughtView(
+                        text = part.text,
+                        stateKey = "${block.key}:p$idx",
+                    )
+                    is ChatPart.Tool -> ToolCardView(part.card)
+                    is ChatPart.Text -> Unit
+                }
+            }
+        }
     }
-    return "Использовано $joined"
 }
 
 @Composable
@@ -528,7 +634,9 @@ fun ChatBubble(msg: ChatMessage) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth(0.85f),
+                    modifier = Modifier
+                        .widthIn(max = 360.dp)
+                        .padding(start = 24.dp),
                 ) {
                     Text(
                         text = msg.plainText(),
@@ -546,82 +654,34 @@ fun ChatBubble(msg: ChatMessage) {
                         text = "▌",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    return@Column
                 }
-                var i = 0
-                while (i < parts.size) {
-                    val part = parts[i]
-                    when (part) {
-                        is ChatPart.Text -> {
+                val blocks = buildChatBlocks(msg)
+                val lastTextBlock = blocks.lastOrNull() as? TextBlock
+                blocks.forEachIndexed { idx, block ->
+                    when (block) {
+                        is TextBlock -> {
+                            val caret = msg.streaming && block === lastTextBlock
                             SelectionContainer {
                                 Text(
-                                    text = if (msg.streaming && i == parts.lastIndex) {
-                                        part.text + " ▌"
-                                    } else {
-                                        part.text
-                                    },
+                                    text = if (caret) block.text + " ▌" else block.text,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            i++
                         }
-                        is ChatPart.Thinking -> {
-                            var j = i
-                            val buf = StringBuilder()
-                            while (j < parts.size && parts[j] is ChatPart.Thinking) {
-                                buf.appendLine((parts[j] as ChatPart.Thinking).text)
-                                j++
-                            }
-                            val n = j - i
-                            CollapsibleGroup(
-                                key = "th$i",
-                                label = "Использовано $n ${thoughtLabel(n)}",
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = buf.toString().trim(),
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontStyle = FontStyle.Italic,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            i = j
-                        }
-                        is ChatPart.Tool -> {
-                            var j = i
-                            val run = mutableListOf<ChatPart.Tool>()
-                            while (j < parts.size && parts[j] is ChatPart.Tool) {
-                                run.add(parts[j] as ChatPart.Tool)
-                                j++
-                            }
-                            CollapsibleGroup(
-                                key = "tool$i",
-                                label = toolGroupLabel(run),
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    run.forEach { ToolCardView(it.card) }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            i = j
-                        }
+                        is ActivityBlock -> ActivityBlockView(block)
+                    }
+                    if (idx != blocks.lastIndex) {
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
-            }
-        }
-        ChatRole.SYSTEM -> {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = msg.plainText(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (msg.streaming && lastTextBlock == null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "▌",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
     }
@@ -636,7 +696,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { Text("Настройки") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -658,11 +718,11 @@ fun SettingsScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "Vision Mode",
+                "Режим зрения",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "How the agent sees the screen. Change if UI elements are not detected.",
+                "Как агент видит экран. Меняй, если элементы не находятся.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -672,23 +732,26 @@ fun SettingsScreen(onBack: () -> Unit) {
             val context = LocalContext.current
             Column(modifier = Modifier.selectableGroup()) {
                 VisionMode.entries.forEach { mode ->
+                    val implemented = mode == VisionMode.A11Y || mode == VisionMode.TESSERACT
                     val status = when (mode) {
-                        VisionMode.A11Y -> "Active"
-                        VisionMode.SHIZUKU -> "Not implemented"
+                        VisionMode.A11Y -> "Активен"
+                        VisionMode.SHIZUKU -> "Не реализовано"
                         VisionMode.TESSERACT -> when (val s = TesseractVisionProvider.statusState.value) {
-                            TesseractVisionProvider.Status.Idle -> "Not started"
-                            TesseractVisionProvider.Status.Downloading -> "Downloading data…"
-                            TesseractVisionProvider.Status.Ready -> "Ready"
-                            is TesseractVisionProvider.Status.Failed -> "Error: ${s.msg.take(60)}"
+                            TesseractVisionProvider.Status.Idle -> "Не запущен"
+                            TesseractVisionProvider.Status.Downloading -> "Скачивание данных…"
+                            TesseractVisionProvider.Status.Ready -> "Готов"
+                            is TesseractVisionProvider.Status.Failed -> "Ошибка: ${s.msg.take(60)}"
                         }
-                        VisionMode.VISION_LLM -> "Not implemented"
+                        VisionMode.VISION_LLM -> "Не реализовано"
                     }
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
+                            .clip(MaterialTheme.shapes.medium)
                             .selectable(
                                 selected = selected == mode,
+                                enabled = implemented,
                                 onClick = {
                                     selected = mode
                                     SettingsManager.visionMode = mode
@@ -716,6 +779,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 Text(
                                     mode.label,
                                     style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 RadioButton(
                                     selected = selected == mode,
@@ -728,10 +792,19 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            AssistChip(
-                                onClick = {},
-                                label = { Text(status, style = MaterialTheme.typography.labelSmall) },
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = MaterialTheme.shapes.small,
+                            ) {
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -788,30 +861,47 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             var rootStatus by remember(accessTick) { mutableStateOf("проверка…") }
             var shizukuStatus by remember(accessTick) { mutableStateOf("проверка…") }
+            var useRoot by remember(accessTick) { mutableStateOf(SettingsManager.useRoot) }
+            var useShizuku by remember(accessTick) { mutableStateOf(SettingsManager.useShizuku) }
             LaunchedEffect(accessTick) {
+                val r: Boolean
+                val shAvailable: Boolean
+                val shGranted: Boolean
                 withContext(Dispatchers.IO) {
-                    rootStatus = if (ActionExecutor.rootAvailable()) "root доступен" else "root не найден"
-                    shizukuStatus = when {
-                        !ShizukuBridge.available() -> "Shizuku не запущен"
-                        ShizukuBridge.granted() -> "разрешено"
-                        else -> "требуется разрешение"
-                    }
+                    r = ActionExecutor.rootAvailable()
+                    shAvailable = ShizukuBridge.available()
+                    shGranted = ShizukuBridge.granted()
                 }
+                // Присваиваем уже на main-контексте LaunchedEffect.
+                rootStatus = if (r) "root доступен" else "root не найден"
+                shizukuStatus = when {
+                    !shAvailable -> "Shizuku не запущен"
+                    shGranted -> "разрешено"
+                    else -> "требуется разрешение"
+                }
+                useRoot = SettingsManager.useRoot
+                useShizuku = SettingsManager.useShizuku
             }
             PrivilegedToggleCard(
                 title = "Root-доступ",
                 description = "Полные права (UID 0). Требует рутованного устройства.",
-                use = SettingsManager.useRoot,
-                onUse = { SettingsManager.useRoot = it },
+                use = useRoot,
+                onUse = {
+                    SettingsManager.useRoot = it
+                    useRoot = it
+                },
                 status = rootStatus,
             )
             PrivilegedToggleCard(
                 title = "Shizuku",
                 description = "Shell-права ADB без root. Нужно приложение Shizuku.",
-                use = SettingsManager.useShizuku,
-                onUse = { SettingsManager.useShizuku = it },
+                use = useShizuku,
+                onUse = {
+                    SettingsManager.useShizuku = it
+                    useShizuku = it
+                },
                 status = shizukuStatus,
-                onRequest = if (!ShizukuBridge.granted()) {
+                onRequest = if (shizukuStatus == "требуется разрешение") {
                     { ShizukuBridge.request() }
                 } else null,
             )
@@ -823,7 +913,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                "About",
+                "О программе",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -850,13 +940,12 @@ private fun dayBucket(ts: Long): Int {
 
 private fun chatTimeLabel(ts: Long): String {
     if (ts <= 0L) return ""
-    val d = java.time.Instant.ofEpochMilli(ts)
+    val zdt = java.time.Instant.ofEpochMilli(ts)
         .atZone(java.time.ZoneId.systemDefault())
-        .toLocalDate()
     return when (dayBucket(ts)) {
-        0 -> java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(d.atStartOfDay().plusSeconds(java.time.Instant.ofEpochMilli(ts).epochSecond % 86400))
+        0 -> java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(zdt)
         1 -> "Вчера"
-        else -> java.time.format.DateTimeFormatter.ofPattern("dd.MM.yy").format(d)
+        else -> java.time.format.DateTimeFormatter.ofPattern("dd.MM.yy").format(zdt)
     }
 }
 
@@ -974,55 +1063,77 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
             }
 
             val sorted = chats.sortedByDescending { it.updatedAt }
+
+            // Плоский список строк (заголовок/чат) — без мутабельного состояния в айтемах.
+            data class ChatRow(val key: String, val header: String?, val meta: ConvMeta?)
+
+            val rows = mutableListOf<ChatRow>()
             var lastBucket = -1
-            androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(sorted, key = { _, it -> it.id }) { _, meta ->
-                    val bucket = dayBucket(meta.updatedAt)
-                    if (bucket != lastBucket) {
-                        lastBucket = bucket
-                        Text(
-                            text = when (bucket) {
+            sorted.forEach { meta ->
+                val bucket = dayBucket(meta.updatedAt)
+                if (bucket != lastBucket) {
+                    lastBucket = bucket
+                    rows.add(
+                        ChatRow(
+                            key = "h_${meta.id}",
+                            header = when (bucket) {
                                 0 -> "Сегодня"
                                 1 -> "Вчера"
                                 else -> "Ранее"
                             },
+                            meta = null,
+                        ),
+                    )
+                }
+                rows.add(ChatRow(key = meta.id, header = null, meta = meta))
+            }
+
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier.weight(1f),
+            ) {
+                itemsIndexed(rows, key = { _, r -> r.key }) { _, row ->
+                    val meta = row.meta
+                    if (meta == null) {
+                        Text(
+                            text = row.header.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .combinedClickable(
-                                onClick = {
-                                    if (AgentSession.openChat(meta.id)) {
-                                        onBack()
-                                    } else {
-                                        android.widget.Toast.makeText(
-                                            ctx,
-                                            "Дождитесь завершения задачи",
-                                            android.widget.Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                },
-                                onLongClick = { menuFor = meta },
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {
+                                        if (AgentSession.openChat(meta.id)) {
+                                            onBack()
+                                        } else {
+                                            android.widget.Toast.makeText(
+                                                ctx,
+                                                "Дождитесь завершения задачи",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                    onLongClick = { menuFor = meta },
+                                )
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = meta.title.ifBlank { "Новый чат" },
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (meta.id == currentId) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
+                                ),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = meta.title.ifBlank { "Новый чат" },
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (meta.id == currentId) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
-                            ),
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = chatTimeLabel(meta.updatedAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                            Text(
+                                text = chatTimeLabel(meta.updatedAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

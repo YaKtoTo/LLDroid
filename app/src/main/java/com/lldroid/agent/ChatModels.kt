@@ -1,11 +1,13 @@
 package com.lldroid.agent
 
+import androidx.compose.runtime.Immutable
+
 enum class ChatRole {
     USER,
     AGENT,
-    SYSTEM,
 }
 
+@Immutable
 data class ToolCard(
     val title: String,
     val detail: String,
@@ -14,11 +16,17 @@ data class ToolCard(
 
 /** Хронологическая часть сообщения — как парты в OpenCode. */
 sealed interface ChatPart {
+    @Immutable
     data class Text(val text: String) : ChatPart
+
+    @Immutable
     data class Thinking(val text: String) : ChatPart
+
+    @Immutable
     data class Tool(val card: ToolCard) : ChatPart
 }
 
+@Immutable
 data class ChatMessage(
     val id: Long,
     val role: ChatRole,
@@ -32,6 +40,7 @@ data class ChatMessage(
         .trim()
 }
 
+@Immutable
 data class Conversation(
     val id: String,
     val title: String,
@@ -40,6 +49,7 @@ data class Conversation(
     val messages: List<ChatMessage>,
 )
 
+@Immutable
 data class ConvMeta(
     val id: String,
     val title: String,
