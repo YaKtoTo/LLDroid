@@ -10,10 +10,13 @@
     <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square" alt="Jetpack Compose">
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
     <img src="https://img.shields.io/badge/LLM-DeepSeek-4D6BFE?style=flat-square" alt="DeepSeek">
+    <a href="https://github.com/YaKtoTo/LLDroid/releases/latest"><img src="https://img.shields.io/github/v/release/YaKtoTo/LLDroid?style=flat-square&label=release" alt="Release"></a>
   </p>
 </div>
 
 ---
+
+**Скачать:** [APK последнего релиза](https://github.com/YaKtoTo/LLDroid/releases/latest) — debug-сборка для Android 10 и выше.
 
 **LLDroid** — экспериментальный агент, который управляет Android-устройством через Accessibility API. Модель получает дерево интерфейса и скриншоты, решает, что делать дальше, и выполняет действия: тапы, свайпы, ввод текста, запуск приложений, shell-команды. Каждый шаг виден в чате.
 
