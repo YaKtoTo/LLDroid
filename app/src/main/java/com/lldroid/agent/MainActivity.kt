@@ -1083,7 +1083,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "LLDroid Agent v0.1.0\nLLM API · Kotlin+Compose",
+                "LLDroid Agent v${BuildConfig.VERSION_NAME}\nLLM API · Kotlin+Compose",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

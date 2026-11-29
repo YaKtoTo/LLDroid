@@ -60,6 +60,19 @@ The project consists of two independent parts.
 - API keys for the supported providers (Gemini, Claude, OpenAI, DeepSeek) are entered in the app and stored only on the device. No keys in the APK or repository.
 - Chat history is kept in local JSON files in the app's private storage.
 
+### Providers
+
+The app and the Python core support the same providers. Configure a key wherever you run the agent.
+
+| Provider | In the app | In `.env` |
+|----------|------------|-----------|
+| Gemini | Settings → API → Gemini | `GEMINI_API_KEY`, `LLM_MODEL=gemini` |
+| Claude | Settings → API → Claude | `CLAUDE_API_KEY`, `LLM_MODEL=claude` |
+| OpenAI | Settings → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
+| DeepSeek | Settings → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
+
+Each provider has its own model field in the app, so changing one does not affect the others.
+
 ## How it works
 
 Android app:
