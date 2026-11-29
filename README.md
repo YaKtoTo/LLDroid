@@ -1,107 +1,110 @@
 <div align="center">
   <img src="docs/assets/logo.png" width="112" alt="LLDroid">
   <h1>LLDroid</h1>
-  <p><b>Автономный ИИ-агент для Android</b><br>
-  Видит экран, нажимает, вводит текст, выполняет команды и объясняет каждый шаг в чате.</p>
+  <p><b>Autonomous AI agent for Android</b><br>
+  Sees the screen, taps, types, runs commands, and explains every step in chat.</p>
 
   <p>
     <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square" alt="Android 10+">
     <img src="https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=flat-square" alt="Kotlin 1.9.24">
     <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square" alt="Jetpack Compose">
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
-    <img src="https://img.shields.io/badge/LLM-DeepSeek-4D6BFE?style=flat-square" alt="DeepSeek">
     <a href="https://github.com/YaKtoTo/LLDroid/releases/latest"><img src="https://img.shields.io/github/v/release/YaKtoTo/LLDroid?style=flat-square&label=release" alt="Release"></a>
+  </p>
+
+  <p>
+    <a href="README.ru.md"><img src="https://img.shields.io/badge/lang-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-555?style=flat-square" alt="Русский"></a>
   </p>
 </div>
 
 ---
 
-**Скачать:** [APK последнего релиза](https://github.com/YaKtoTo/LLDroid/releases/latest) — debug-сборка для Android 10 и выше.
+**Download:** [latest APK release](https://github.com/YaKtoTo/LLDroid/releases/latest) — debug build for Android 10 and newer.
 
-**LLDroid** — экспериментальный агент, который управляет Android-устройством через Accessibility API. Модель получает дерево интерфейса и скриншоты, решает, что делать дальше, и выполняет действия: тапы, свайпы, ввод текста, запуск приложений, shell-команды. Каждый шаг виден в чате.
+**LLDroid** is an experimental agent that controls an Android device through the Accessibility API. The model receives the UI tree and screenshots, decides what to do next, and performs actions: taps, swipes, text input, app launches, and shell commands. Every step is visible in the chat.
 
-Проект состоит из двух независимых частей.
+The project consists of two independent parts.
 
-| Часть | Где работает | Что делает |
-|-------|--------------|------------|
-| **Android-приложение** | На телефоне | Полный цикл агента без ПК: чат, зрение, действия, история разговоров |
-| **Python-ядро** | На ПК или в Termux | CLI и HTTP-сервер, управление телефоном через ADB, 4 LLM-провайдера |
+| Part | Runs on | What it does |
+|------|---------|--------------|
+| **Android app** | Phone | Full agent loop without a PC: chat, vision, actions, conversation history |
+| **Python core** | PC or Termux | CLI and HTTP server, phone control over ADB, pluggable LLM providers |
 
-## Возможности
+## Features
 
-### Агент
+### Agent
 
-- Сам ведёт диалог: план, вызов инструментов, проверка результата по свежему экрану.
-- Лимит шагов на задачу (10–500) и deny-лист опасных shell-команд.
-- Не управляет собственным интерфейсом — чат остаётся под контролем пользователя.
-- Остановка кнопкой в чате, из уведомления или долгим тапом по плавающему значку.
+- Runs the conversation itself: plan, tool calls, verification against a fresh screen.
+- Per-task step limit (10–500) and a deny-list of dangerous shell commands.
+- Does not control its own chat UI — the chat stays under user control.
+- Stop from the chat, the notification, or a long press on the floating badge.
 
-### Интерфейс
+### Interface
 
-- Чат в стиле OpenCode: мысли и вызовы инструментов идут в хронологическом порядке.
-- Шаги между двумя ответами сворачиваются в одну строку: «Использовано 12 вызовов · 3 мысли — Тап ×5, Оболочка ×2».
-- История разговоров: группы «Сегодня / Вчера / Ранее», авто-заголовки, переименование и удаление.
-- Material Expressive 3, предиктивный back, плавные переходы между экранами.
-- Плавающий статус-бабл поверх других приложений: спиннер во время работы, готово по завершении.
+- OpenCode-style chat: thoughts and tool calls in chronological order.
+- Steps between two answers collapse into one line: «12 calls · 3 thoughts — Tap ×5, Shell ×2».
+- Conversation history: Today / Yesterday / Earlier groups, auto titles, rename and delete.
+- Material Expressive 3, predictive back, smooth screen transitions.
+- Floating status bubble over other apps: spinner while running, done when finished.
 
-### Зрение и действия
+### Vision and actions
 
-- Accessibility-дерево: текст, классы, ресурсные id, координаты.
-- Скриншоты и локальный OCR (Tesseract, rus+eng).
-- Тапы, свайпы, ввод текста, системные клавиши, запуск приложений, работа с файлами.
-- Shell с тремя бэкендами: обычный, root (`su`) и Shizuku (UID shell). Для `logcat` привилегии поднимаются автоматически.
+- Accessibility tree: text, classes, resource IDs, bounds.
+- Screenshots and on-device OCR (Tesseract, rus+eng).
+- Taps, swipes, text input, system keys, app launches, file access.
+- Shell with three backends: plain, root (`su`), and Shizuku (shell UID). Privileges escalate automatically for `logcat`.
 
-### Приватность
+### Privacy
 
-- API-ключ вводится в приложении и хранится только на устройстве. В APK и репозитории ключа нет.
-- История чатов — локальные JSON-файлы в приватном каталоге приложения.
+- The API key is entered in the app and stored only on the device. No key in the APK or repository.
+- Chat history is kept in local JSON files in the app's private storage.
 
-## Как это работает
+## How it works
 
-Android-приложение:
+Android app:
 
 ```mermaid
 flowchart LR
-    U["Задача в чате"] --> S["AgentSession"]
+    U["Task in chat"] --> S["AgentSession"]
     S --> C["AgentCore"]
-    C <--> D["DeepSeek API"]
-    C --> V["Зрение"]
-    V --> T["Accessibility-дерево"]
-    V --> O["Скриншот и OCR"]
+    C <--> D["LLM API"]
+    C --> V["Vision"]
+    V --> T["Accessibility tree"]
+    V --> O["Screenshots and OCR"]
     C --> E["ActionExecutor"]
-    E --> G["Жесты и ввод"]
-    E --> P["Приложения и клавиши"]
-    E --> H["Shell: обычный, root, Shizuku"]
-    S --> R["История чатов в JSON"]
+    E --> G["Gestures and input"]
+    E --> P["Apps and keys"]
+    E --> H["Shell: plain, root, Shizuku"]
+    S --> R["Chat history in JSON"]
 ```
 
-Python-ядро:
+Python core:
 
 ```mermaid
 flowchart LR
-    CLI["CLI или HTTP-сервер"] --> L["Agent Loop"]
-    L --> M["LLM-провайдер"]
+    CLI["CLI or HTTP server"] --> L["Agent Loop"]
+    L --> M["LLM provider"]
     L --> ENV["Environment"]
     ENV --> MOCK["Mock"]
     ENV --> ADB["PCADB"]
     ENV --> TM["Termux"]
-    L --> LOG["Аудит и чекпоинты"]
+    L --> LOG["Audit and checkpoints"]
 ```
 
-## Быстрый старт: Android
+## Quick start: Android
 
-Требования:
+Requirements:
 
-| Компонент | Версия |
-|-----------|--------|
+| Component | Version |
+|-----------|---------|
 | JDK | 17 |
 | Gradle | 8.10 |
 | Android Gradle Plugin | 8.7.0 |
 | Kotlin | 1.9.24 |
 | compileSdk / targetSdk | 35 |
-| Минимальная версия Android | 10 (API 29) |
+| Minimum Android version | 10 (API 29) |
 
-Сборка:
+Build:
 
 ```powershell
 git clone https://github.com/YaKtoTo/LLDroid.git
@@ -121,16 +124,16 @@ export ANDROID_HOME=/path/to/Android/Sdk
 ./gradlew assembleDebug
 ```
 
-После установки:
+After installation:
 
-1. Включите службу доступности: Настройки Android → Специальные возможности → LLDroid → включить.
-2. Откройте приложение, зайдите в меню → Настройки → API.
-3. Вставьте ключ DeepSeek и нажмите «Сохранить».
-4. Напишите задачу в чат.
+1. Enable the accessibility service: Android Settings → Accessibility → LLDroid.
+2. Open the app and go to menu → Settings → API.
+3. Paste your API key and tap Save.
+4. Type a task in the chat.
 
-> Версии Gradle, AGP и Kotlin зафиксированы. JDK 17 обязателен: на более новых JDK сборка падает. В Android Studio открывайте корень репозитория, а не папку `app`.
+> Gradle, AGP, and Kotlin versions are pinned. JDK 17 is required: newer JDKs break the build. In Android Studio, open the repository root, not the `app` folder.
 
-## Быстрый старт: Python-ядро
+## Quick start: Python core
 
 ```powershell
 python -m venv .venv
@@ -139,29 +142,31 @@ pip install -r requirements.txt
 copy .env.example .env
 ```
 
-Заполните `.env`:
+Fill in `.env`:
 
-| Переменная | По умолчанию | Допустимые значения |
-|------------|--------------|---------------------|
-| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek` |
-| `DEEPSEEK_MODEL` | `deepseek-v4-pro` | `deepseek-v4-flash`, `deepseek-v4-pro` |
-| `ENVIRONMENT` | `pcadb` | `auto`, `mock`, `pcadb`, `termux`, `native` |
-| `SAFETY_MODE` | `permissive` | `strict`, `normal`, `permissive` |
+| Variable | Default | Values |
+|----------|---------|--------|
+| `LLM_MODEL` | `gemini` | provider name, see `.env.example` |
+| `SAFETY_MODE` | `strict` | `strict`, `normal`, `permissive` |
+| `ENVIRONMENT` | `auto` | `auto`, `mock`, `pcadb`, `termux`, `native` |
+| `MAX_STEPS_PER_TASK` | `30` | positive integer |
 
-Запуск задачи на подключённом по ADB телефоне:
+Add the API key for your provider to `.env`; the variable names are listed in `.env.example`.
+
+Run a task on a phone connected over ADB:
 
 ```powershell
 adb devices
-python -m src.main --task "Открой Chrome"
+python -m src.main --task "Open Chrome"
 ```
 
-HTTP-сервер для интеграции с приложением:
+HTTP server for app integration:
 
 ```powershell
 python -m src.main --server --port 8765
 ```
 
-Проверки перед коммитом:
+Checks before committing:
 
 ```powershell
 .venv\Scripts\ruff.exe check src/ tests/
@@ -169,47 +174,47 @@ python -m src.main --server --port 8765
 .venv\Scripts\pytest.exe tests/ -q
 ```
 
-`ruff` с `line-length=100`, `mypy` в strict-режиме, 144 теста.
+`ruff` with `line-length=100`, `mypy` in strict mode, 144 tests.
 
-## Структура репозитория
+## Repository layout
 
 ```text
 LLDroid/
-├── app/                              Android-приложение
+├── app/                              Android app
 │   └── src/main/java/com/lldroid/agent/
-│       ├── AgentCore.kt              цикл агента и вызов LLM
-│       ├── ActionExecutor.kt         жесты, shell, скриншоты
-│       ├── LldroidAccessibilityService.kt   дерево UI и плавающий бабл
-│       ├── AgentSession.kt           состояние чата и сохранение
-│       ├── ConversationStore.kt      история разговоров в JSON
-│       ├── ChatBlocks.kt             группировка шагов
-│       ├── TesseractVisionProvider.kt       локальный OCR
-│       ├── ShizukuBridge.kt          shell через Shizuku
+│       ├── AgentCore.kt              agent loop and LLM calls
+│       ├── ActionExecutor.kt         gestures, shell, screenshots
+│       ├── LldroidAccessibilityService.kt   UI tree and floating badge
+│       ├── AgentSession.kt           chat state and persistence
+│       ├── ConversationStore.kt      conversation history in JSON
+│       ├── ChatBlocks.kt             step grouping
+│       ├── TesseractVisionProvider.kt       on-device OCR
+│       ├── ShizukuBridge.kt          shell via Shizuku
 │       └── ui/theme/                 Material Expressive 3
-├── src/                              Python-ядро: planner, executor, guard, среды
-├── tests/                            тесты Python-ядра
-├── docs/                             статус, спецификация, roadmap
-└── scripts/                          отладочные и сервисные скрипты
+├── src/                              Python core: planner, executor, guard, environments
+├── tests/                            Python core tests
+├── docs/                             status, specification, roadmap
+└── scripts/                          debug and service scripts
 ```
 
-## Документация
+## Documentation
 
-| Документ | О чём |
+| Document | About |
 |----------|-------|
-| [docs/technical-specification.md](docs/technical-specification.md) | Техническое задание и архитектура |
-| [docs/STATUS.md](docs/STATUS.md) | Текущее состояние, что проверено на устройстве |
-| [docs/roadmap.md](docs/roadmap.md) | План развития |
-| [docs/vision-options.md](docs/vision-options.md) | Варианты машинного зрения |
-| [docs/ocr-handoff.md](docs/ocr-handoff.md) | Заметки по OCR |
-| [AGENTS.md](AGENTS.md) | Правила разработки для людей и ИИ-агентов |
+| [docs/technical-specification.md](docs/technical-specification.md) | Technical specification and architecture |
+| [docs/STATUS.md](docs/STATUS.md) | Current state and on-device verification |
+| [docs/roadmap.md](docs/roadmap.md) | Roadmap |
+| [docs/vision-options.md](docs/vision-options.md) | Vision options |
+| [docs/ocr-handoff.md](docs/ocr-handoff.md) | OCR notes |
+| [AGENTS.md](AGENTS.md) | Development rules for people and AI agents |
 
-## Ограничения
+## Limitations
 
-- DeepSeek API не принимает изображения, поэтому OCR выполняется локально.
-- Tesseract OCR пока экспериментален; основной режим зрения — Accessibility.
-- Режимы Shizuku и Vision LLM в настройках отключены до реализации.
-- Python-ядро и Android-приложение не связаны напрямую: это два независимых пути управления.
+- Some LLM APIs do not accept images, so OCR runs on-device.
+- Tesseract OCR is experimental; Accessibility is the primary vision mode.
+- Shizuku and Vision LLM modes are disabled in settings until implemented.
+- The Python core and the Android app are independent control paths.
 
-## Участие
+## Contributing
 
-Issues и pull request'ы приветствуются. Перед PR прогоните `ruff`, `mypy` и `pytest`; для Android-части убедитесь, что проект собирается на JDK 17. Проект ведётся на русском языке.
+Issues and pull requests are welcome. Before opening a PR, run `ruff`, `mypy`, and `pytest`; for the Android part, make sure the project builds with JDK 17. The project is maintained in Russian.
