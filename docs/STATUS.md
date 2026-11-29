@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-`cd9d5cd` — HTTP server mode in Python core + AgentCore as HTTP client
+Настройки доступа (root/Shizuku только при наличии), API-ключ через интерфейс, многострочный ввод
 
 ## Что работает сейчас
 
@@ -49,7 +49,8 @@
 | **Android App** | Группировка шагов между текстами: `ActivityBlock` со счётчиком («Использовано 36 вызовов · 5 мыслей — Тап ×12…»), rememberSaveable-раскрытие, скролл-лимит 360dp | `ChatBlocks.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Аудит-фиксы: стек оверлеев (настройки поверх чатов), направления анимаций, navJob, graphicsLayer (draw-only), автоскролл по near-bottom, consumeWindowInsets, бейджи вместо фейк-чипов, RU-унификация, эмодзи из итогов, values-night | `MainActivity.kt`, `AgentCore.kt`, `themes.xml`, `values-night/` | ✅ |
 | **Инфра** | SDK переехал на C:\Dev\android (local.properties + buildToolsVersion 35), лицензии приняты | `local.properties`, `app/build.gradle.kts` | ✅ |
-| **Android App** | Фиксы по аудиту 30.11: снимок при debounce-сохранении и flush (не теряем хвост/чужой чат), hasUser-флаг и атомарные записи с уникальным tmp, сила стека (snapTo(0) после pop, скрим между слоями), автоскролл к низу по stickToBottom, ToolCard/группы на rememberSaveable, фиксы inputText/Shizuku workDir/root-кэш, POST_NOTIFICATIONS, ключ API вынесен в local.properties | `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt`, `ActionExecutor.kt`, `ShizukuBridge.kt`, `LldroidAccessibilityService.kt`, `app/build.gradle.kts` | ✅ |
+| **Android App** | Фиксы по аудиту 30.11: снимок при debounce-сохранении и flush (не теряем хвост/чужой чат), hasUser-флаг и атомарные записи с уникальным tmp, сила стека (snapTo(0) после pop, скрим между слоями), автоскролл к низу по stickToBottom, ToolCard/группы на rememberSaveable, фиксы inputText/Shizuku workDir/root-кэш, POST_NOTIFICATIONS, ключ API вне исходников | `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt`, `ActionExecutor.kt`, `ShizukuBridge.kt`, `LldroidAccessibilityService.kt`, `app/build.gradle.kts` | ✅ |
+| **Android App** | Настройки доступа: Root/Shizuku-тоглы активны только при реально доступном бэкенде (иначе выключены и показывают статус); API-ключ вводится в приложении (Настройки → API, SharedPreferences) и не хранится в коде/APK; поле ввода многострочное — Enter переносит строку, отправка только кнопкой; баннер службы доступности реактивный | `SettingsManager.kt`, `MainActivity.kt`, `AgentCore.kt`, `LldroidAccessibilityService.kt` | ✅ |
 | **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ChatStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |

@@ -9,6 +9,7 @@ object SettingsManager {
     private const val KEY_ACTION_LIMIT = "action_limit"
     private const val KEY_USE_ROOT = "use_root"
     private const val KEY_USE_SHIZUKU = "use_shizuku"
+    private const val KEY_API_KEY = "api_key"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -71,6 +72,7 @@ object SettingsManager {
             }
         }
         set(value) {
+            if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_ROOT, value).apply()
         }
 
@@ -84,6 +86,21 @@ object SettingsManager {
             }
         }
         set(value) {
+            if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_SHIZUKU, value).apply()
+        }
+
+    var apiKey: String
+        get() {
+            try {
+                if (!isInitialized) return ""
+                return prefs.getString(KEY_API_KEY, "") ?: ""
+            } catch (_: Exception) {
+                return ""
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_API_KEY, value.trim()).apply()
         }
 }

@@ -34,8 +34,14 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     companion object {
         const val ACTION_STOP = "com.lldroid.agent.STOP"
-        var instance: LldroidAccessibilityService? = null
-            private set
+        // Состояние наблюдаемое: UI скрывает баннер, как только сервис подключился.
+        private val instanceState =
+            androidx.compose.runtime.mutableStateOf<LldroidAccessibilityService?>(null)
+        var instance: LldroidAccessibilityService?
+            get() = instanceState.value
+            private set(value) {
+                instanceState.value = value
+            }
         @Volatile var overlayRect: Rect? = null
             private set
 

@@ -386,7 +386,8 @@ fun MainScreen(
                 )
             }
 
-            if (!LldroidAccessibilityService.isReady()) {
+            val serviceReady = LldroidAccessibilityService.instance != null
+            if (!serviceReady) {
                 Button(onClick = onEnableAccessibility) {
                     Text("Включить сервис доступности")
                 }
@@ -431,7 +432,9 @@ fun MainScreen(
                     modifier = Modifier.weight(1f),
                     label = { Text("Сообщение…") },
                     enabled = !isRunning,
-                    singleLine = true,
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 6,
                 )
                 if (isRunning) {
                     Button(
@@ -516,6 +519,7 @@ fun PrivilegedToggleCard(
     use: Boolean,
     onUse: (Boolean) -> Unit,
     status: String,
+    available: Boolean,
     onRequest: (() -> Unit)? = null,
 ) {
     Card(
@@ -546,7 +550,7 @@ fun PrivilegedToggleCard(
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                Switch(checked = use, onCheckedChange = onUse)
+                Switch(checked = use && available, onCheckedChange = onUse, enabled = available)
             }
             Text(
                 description,
@@ -866,6 +870,54 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
+                "API",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                "Ключ DeepSeek хранится локально на устройстве и не попадает в APK.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            var apiInput by remember { mutableStateOf(SettingsManager.apiKey) }
+            var savedKey by remember { mutableStateOf(SettingsManager.apiKey) }
+            OutlinedTextField(
+                value = apiInput,
+                onValueChange = { apiInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("DeepSeek API key") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (savedKey.isBlank()) "Ключ не задан" else "Ключ сохранён",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        SettingsManager.apiKey = apiInput
+                        savedKey = SettingsManager.apiKey
+                        apiInput = savedKey
+                        android.widget.Toast.makeText(
+                            context,
+                            "Ключ сохранён",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    enabled = apiInput.trim() != savedKey,
+                ) {
+                    Text("Сохранить")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
                 "Лимит действий",
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -936,6 +988,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
                 useRoot = SettingsManager.useRoot
                 useShizuku = SettingsManager.useShizuku
+                if (!r && SettingsManager.useRoot) {
+                    SettingsManager.useRoot = false
+                    useRoot = false
+                }
+                if (!shGranted && SettingsManager.useShizuku) {
+                    SettingsManager.useShizuku = false
+                    useShizuku = false
+                }
             }
             PrivilegedToggleCard(
                 title = "Root-доступ",
@@ -946,6 +1006,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     useRoot = it
                 },
                 status = rootStatus,
+                available = rootStatus == "root доступен",
             )
             PrivilegedToggleCard(
                 title = "Shizuku",
@@ -956,6 +1017,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     useShizuku = it
                 },
                 status = shizukuStatus,
+                available = shizukuStatus == "разрешено",
                 onRequest = if (shizukuStatus == "требуется разрешение") {
                     { ShizukuBridge.request() }
                 } else null,

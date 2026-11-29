@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit
  * (verify) по свежему экрану. Никаких жёстких планов и шагов снаружи.
  */
 object AgentCore {
-    private const val API_KEY = BuildConfig.DEEPSEEK_API_KEY
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
 
@@ -345,6 +344,10 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
     }
 
     private suspend fun callLLM(messages: JSONArray, maxTokens: Int): String {
+        val apiKey = SettingsManager.apiKey
+        if (apiKey.isBlank()) {
+            throw IllegalStateException("API-ключ не задан. Откройте Настройки → API и сохраните ключ.")
+        }
         val body = JSONObject().apply {
             put("model", MODEL)
             put("messages", messages)
@@ -352,7 +355,7 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
         }.toString().toRequestBody(jsonMediaType)
 
         val request = Request.Builder().url(API_URL)
-            .addHeader("Authorization", "Bearer $API_KEY")
+            .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Content-Type", "application/json").post(body).build()
         val response = withContext(Dispatchers.IO) { client.newCall(request).execute() }
         val bodyStr = response.body?.string() ?: throw Exception("Empty")
