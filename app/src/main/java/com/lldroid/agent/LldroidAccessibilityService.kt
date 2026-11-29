@@ -36,7 +36,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         const val ACTION_STOP = "com.lldroid.agent.STOP"
         var instance: LldroidAccessibilityService? = null
             private set
-        var overlayRect: Rect? = null
+        @Volatile var overlayRect: Rect? = null
             private set
 
         private fun inOverlay(rect: Rect): Boolean {
@@ -65,7 +65,14 @@ class LldroidAccessibilityService : AccessibilityService() {
             return result
         }
 
-        fun isReady(): Boolean = instance?.rootInActiveWindow != null
+        fun isReady(): Boolean {
+            val root = instance?.rootInActiveWindow ?: return false
+            return try {
+                true
+            } finally {
+                root.recycle()
+            }
+        }
 
     fun getUiSummary(): String {
             return when (SettingsManager.visionMode) {
@@ -265,14 +272,20 @@ class LldroidAccessibilityService : AccessibilityService() {
     }
 
     fun runAgent(task: String, history: List<AgentCore.ChatTurn> = emptyList()) {
-        agentJob?.cancel()
         AgentSession.init(this)
         mainHandler.post {
+            // Отмена и проверка — внутри Main-поста, иначе два быстрых вызова
+            // могут запустить два агента одновременно.
+            agentJob?.cancel()
             AgentSession.addUserMessage(task)
             val agentId = AgentSession.startRun(task)
             showBubble()
             agentJob = serviceScope.launch {
-                startForegroundNotification("Выполняется: ${task.take(60)}")
+                try {
+                    startForegroundNotification("Выполняется: ${task.take(60)}")
+                } catch (e: Exception) {
+                    Log.w("LLDroid", "startForeground failed: ${e.message}")
+                }
                 try {
                     val result = AgentCore.execute(task, history) { event ->
                         launch(Dispatchers.Main) { applyEvent(agentId, event) }
@@ -464,6 +477,8 @@ class LldroidAccessibilityService : AccessibilityService() {
         agentJob?.cancel()
         serviceScope.cancel()
         TesseractVisionProvider.close()
+        AgentSession.forceIdle("Сервис остановлен")
+        AgentSession.flush()
         hideBubble()
         instance = null
         super.onDestroy()
@@ -473,12 +488,19 @@ class LldroidAccessibilityService : AccessibilityService() {
         val sb = StringBuilder()
         sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
         sb.appendLine("<hierarchy rotation=\"0\">")
-        dumpNode(root, sb, 0)
+        dumpNode(root, sb, 0, intArrayOf(0))
         sb.appendLine("</hierarchy>")
         return sb.toString()
     }
 
-    private fun dumpNode(node: AccessibilityNodeInfo, sb: StringBuilder, depth: Int) {
+    private fun dumpNode(
+        node: AccessibilityNodeInfo,
+        sb: StringBuilder,
+        depth: Int,
+        budget: IntArray,
+    ) {
+        if (depth > 50 || budget[0] >= 400) return
+        budget[0]++
         val indent = "  ".repeat(depth)
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
@@ -511,7 +533,7 @@ class LldroidAccessibilityService : AccessibilityService() {
             sb.appendLine(">")
             for (i in 0 until childCount) {
                 val child = node.getChild(i) ?: continue
-                dumpNode(child, sb, depth + 1)
+                dumpNode(child, sb, depth + 1, budget)
                 child.recycle()
             }
             sb.appendLine("${indent}</node>")

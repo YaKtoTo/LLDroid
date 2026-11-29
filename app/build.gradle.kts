@@ -1,6 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+// API-ключ не храним в исходниках: берём из local.properties (gitignored) или env.
+val deepSeekKey: String = run {
+    val props = Properties()
+    val f = rootProject.file("local.properties")
+    if (f.exists()) {
+        f.inputStream().use { props.load(it) }
+    }
+    props.getProperty("DEEPSEEK_API_KEY")
+        ?: System.getenv("DEEPSEEK_API_KEY")
+        ?: ""
 }
 
 android {
@@ -14,6 +28,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "DEEPSEEK_API_KEY", "\"$deepSeekKey\"")
     }
 
     buildTypes {

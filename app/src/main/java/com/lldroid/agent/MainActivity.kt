@@ -17,13 +17,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,15 +60,27 @@ import androidx.compose.ui.text.font.FontStyle
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import com.lldroid.agent.ui.theme.LldroidTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val notifPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SettingsManager.init(applicationContext)
         AgentSession.init(applicationContext)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
         enableEdgeToEdge()
         setContent {
             LldroidTheme {
@@ -79,6 +92,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStop() {
+        AgentSession.flush()
+        super.onStop()
+    }
 }
 
 enum class OverlayScreen { SETTINGS, CHATS }
@@ -88,10 +106,12 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
     val stack = remember { mutableStateListOf<OverlayScreen>() }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     var navJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun push(s: OverlayScreen) {
         if (stack.isNotEmpty() && stack.last() == s) return
+        focus.clearFocus()
         navJob?.cancel()
         stack.add(s)
         navJob = scope.launch {
@@ -114,7 +134,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                 tween(durationMillis = 250, easing = FastOutSlowInEasing),
             )
             if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
-            if (stack.isEmpty()) progress.snapTo(0f)
+            progress.snapTo(0f)
         }
     }
 
@@ -130,7 +150,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
             }
             progress.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
             if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
-            if (stack.isEmpty()) progress.snapTo(0f)
+            progress.snapTo(0f)
         } catch (e: CancellationException) {
             scope.launch {
                 progress.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
@@ -195,6 +215,18 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                         )
                     }
                 }
+                if (!isTop) {
+                    // Блокируем нижний экран стека и во время анимации.
+                    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                            ) {},
+                    )
+                }
             }
         }
     }
@@ -234,29 +266,43 @@ fun MainScreen(
     val agentManager = remember(ctx) { AgentManager(ctx) }
     val mode = SettingsManager.visionMode
     val listState = rememberLazyListState()
+    var stickToBottom by remember { mutableStateOf(true) }
 
-    // Следим и за количеством сообщений, и за ростом последнего (стриминг),
-    // доскролливаем только если пользователь и так внизу.
-    val nearBottom by remember {
-        androidx.compose.runtime.derivedStateOf {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= messages.lastIndex
+    suspend fun scrollToBottom(animate: Boolean) {
+        if (messages.isEmpty()) return
+        if (animate) {
+            listState.animateScrollToItem(messages.lastIndex)
+            listState.animateScrollBy(100_000f)
+        } else {
+            listState.scrollToItem(messages.lastIndex)
+            listState.scrollBy(100_000f)
         }
     }
+
     LaunchedEffect(AgentSession.currentId) {
-        snapshotFlow {
-            val size = messages.size
-            val lastParts = messages.lastOrNull()?.parts?.size ?: 0
-            size to lastParts
-        }.collect {
-            if (messages.isNotEmpty() && nearBottom) {
-                listState.animateScrollToItem(messages.lastIndex)
+        // Новый чат — сразу вниз, затем следим за стримингом.
+        stickToBottom = true
+        scrollToBottom(animate = false)
+        coroutineScope {
+            launch {
+                snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                    if (!scrolling) stickToBottom = !listState.canScrollForward
+                }
+            }
+            launch {
+                snapshotFlow {
+                    val last = messages.lastOrNull()?.parts?.lastOrNull()
+                    val tailLen = when (last) {
+                        is ChatPart.Text -> last.text.length
+                        is ChatPart.Thinking -> last.text.length
+                        else -> 0
+                    }
+                    Triple(messages.size, messages.lastOrNull()?.parts?.size ?: 0, tailLen)
+                }.collect {
+                    if (stickToBottom) scrollToBottom(animate = true)
+                }
             }
         }
-    }
-    LaunchedEffect(AgentSession.currentId) {
-        if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
     }
 
     fun send() {
@@ -410,8 +456,10 @@ fun MainScreen(
 }
 
 @Composable
-fun ToolCardView(card: ToolCard) {
-    var expanded by remember { mutableStateOf(false) }
+fun ToolCardView(card: ToolCard, stateKey: String = "") {
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(key = "tc:$stateKey") {
+        mutableStateOf(false)
+    }
     val mark = if (card.ok) "✓" else "✗"
     val markColor = if (card.ok) {
         MaterialTheme.colorScheme.primary
@@ -521,7 +569,7 @@ fun CollapsibleGroup(
     label: String,
     content: @Composable () -> Unit,
 ) {
-    var expanded by androidx.compose.runtime.saveable.rememberSaveable(key) {
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(key = "cg:$key") {
         mutableStateOf(false)
     }
     val arrow by androidx.compose.animation.core.animateFloatAsState(
@@ -566,7 +614,7 @@ fun CollapsibleGroup(
 
 @Composable
 fun ThoughtView(text: String, stateKey: String) {
-    var full by androidx.compose.runtime.saveable.rememberSaveable(stateKey) {
+    var full by androidx.compose.runtime.saveable.rememberSaveable(key = "thought:$stateKey") {
         mutableStateOf(false)
     }
     var overflow by remember { mutableStateOf(false) }
@@ -600,12 +648,11 @@ fun ThoughtView(text: String, stateKey: String) {
 
 @Composable
 fun ActivityBlockView(block: ActivityBlock) {
-    CollapsibleGroup(key = block.key, label = activityLabel(block)) {
+    val label = remember(block) { activityLabel(block) }
+    CollapsibleGroup(key = block.key, label = label) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp)
-                .verticalScroll(rememberScrollState())
                 .padding(top = 2.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -615,7 +662,10 @@ fun ActivityBlockView(block: ActivityBlock) {
                         text = part.text,
                         stateKey = "${block.key}:p$idx",
                     )
-                    is ChatPart.Tool -> ToolCardView(part.card)
+                    is ChatPart.Tool -> ToolCardView(
+                        card = part.card,
+                        stateKey = "${block.key}:p$idx",
+                    )
                     is ChatPart.Text -> Unit
                 }
             }
@@ -656,20 +706,22 @@ fun ChatBubble(msg: ChatMessage) {
                     )
                     return@Column
                 }
-                val blocks = buildChatBlocks(msg)
+                val blocks = remember(msg.parts, msg.streaming) { buildChatBlocks(msg) }
                 val lastTextBlock = blocks.lastOrNull() as? TextBlock
                 blocks.forEachIndexed { idx, block ->
-                    when (block) {
-                        is TextBlock -> {
-                            val caret = msg.streaming && block === lastTextBlock
-                            SelectionContainer {
-                                Text(
-                                    text = if (caret) block.text + " ▌" else block.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
+                    androidx.compose.runtime.key(block.key) {
+                        when (block) {
+                            is TextBlock -> {
+                                val caret = msg.streaming && block === lastTextBlock
+                                SelectionContainer {
+                                    Text(
+                                        text = if (caret) block.text + " ▌" else block.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
                             }
+                            is ActivityBlock -> ActivityBlockView(block)
                         }
-                        is ActivityBlock -> ActivityBlockView(block)
                     }
                     if (idx != blocks.lastIndex) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -784,6 +836,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 RadioButton(
                                     selected = selected == mode,
                                     onClick = null,
+                                    enabled = implemented,
                                 )
                             }
                             Text(
@@ -831,6 +884,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onValueChange = {
                     limit = it.roundToInt()
                         .coerceIn(SettingsManager.MIN_ACTION_LIMIT, SettingsManager.MAX_ACTION_LIMIT)
+                },
+                onValueChangeFinished = {
                     SettingsManager.actionLimit = limit
                 },
                 valueRange = SettingsManager.MIN_ACTION_LIMIT.toFloat()..
@@ -955,10 +1010,12 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val chats = AgentSession.chats
     val currentId = AgentSession.currentId
-    val isRunning = AgentSession.isRunning
     var menuFor by remember { mutableStateOf<ConvMeta?>(null) }
 
-    LaunchedEffect(Unit) { AgentSession.init(ctx) }
+    LaunchedEffect(Unit) {
+        AgentSession.init(ctx)
+        AgentSession.refreshChatsNow()
+    }
 
     menuFor?.let { target ->
         var name by remember(target.id) { mutableStateOf(target.title.ifBlank { "Новый чат" }) }

@@ -30,7 +30,13 @@ object SettingsManager {
                 if (!isInitialized) return VisionMode.A11Y
                 val name = prefs.getString(KEY_VISION_MODE, VisionMode.A11Y.name)
                     ?: return VisionMode.A11Y
-                return VisionMode.valueOf(name)
+                val mode = VisionMode.valueOf(name)
+                // Нереализованные режимы больше не выбираемы — откатываемся на A11Y.
+                return if (mode == VisionMode.SHIZUKU || mode == VisionMode.VISION_LLM) {
+                    VisionMode.A11Y
+                } else {
+                    mode
+                }
             } catch (_: Exception) {
                 return VisionMode.A11Y
             }

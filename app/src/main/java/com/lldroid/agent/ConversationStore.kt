@@ -17,7 +17,7 @@ object ConversationStore {
     private const val LEGACY_ID = "legacy"
     private const val MAX_MESSAGES = 60
     private const val MAX_PARTS = 120
-    private const val MAX_TEXT = 2000
+    private const val MAX_TEXT = 4000
     private const val MAX_THINKING = 1200
     private const val MAX_CONVERSATIONS = 50
 
@@ -25,7 +25,8 @@ object ConversationStore {
 
     fun create(ctx: Context): Conversation {
         val now = System.currentTimeMillis()
-        val conv = Conversation(
+        // Файл появляется при первом сохранении (первое сообщение пользователя).
+        return Conversation(
             id = UUID.randomUUID().toString(),
             title = "",
             createdAt = now,
@@ -34,8 +35,6 @@ object ConversationStore {
                 ChatMessage(id = 0L, role = ChatRole.AGENT, parts = emptyList()),
             ),
         )
-        save(ctx, conv)
-        return conv
     }
 
     fun list(ctx: Context): List<ConvMeta> {
@@ -45,12 +44,16 @@ object ConversationStore {
         d.listFiles { f -> f.extension == "json" }?.forEach { f ->
             try {
                 val o = JSONObject(f.readText())
-                // Пустые разговоры (без сообщений пользователя) в список не показываем.
-                val hasUser = o.optJSONArray("messages")?.let { arr ->
-                    (0 until arr.length()).any {
-                        arr.optJSONObject(it)?.optString("role") == "USER"
-                    }
-                } ?: false
+                // Явный флаг hasUser (пишется при save); fallback — скан сообщений.
+                val hasUser = if (o.has("hasUser")) {
+                    o.optBoolean("hasUser", false)
+                } else {
+                    o.optJSONArray("messages")?.let { arr ->
+                        (0 until arr.length()).any {
+                            arr.optJSONObject(it)?.optString("role") == "USER"
+                        }
+                    } ?: false
+                }
                 if (!hasUser) return@forEach
                 metas.add(
                     ConvMeta(
@@ -111,9 +114,11 @@ object ConversationStore {
         }
     }
 
-    fun save(ctx: Context, conv: Conversation) {
+    @Synchronized
+    fun save(ctx: Context, conv: Conversation): Boolean {
         try {
             dir(ctx).mkdirs()
+            val hasUser = conv.messages.any { it.role == ChatRole.USER }
             val arr = JSONArray()
             for (m in conv.messages.takeLast(MAX_MESSAGES)) {
                 val partsArr = JSONArray()
@@ -142,25 +147,35 @@ object ConversationStore {
                         .put("parts", partsArr),
                 )
             }
-            val tmp = File(dir(ctx), "${conv.id}.json.tmp")
+            val tmp = File(dir(ctx), "${conv.id}.${System.nanoTime()}.tmp")
             tmp.writeText(
                 JSONObject()
                     .put("id", conv.id)
                     .put("title", conv.title.take(80))
                     .put("createdAt", conv.createdAt)
                     .put("updatedAt", conv.updatedAt)
+                    .put("hasUser", hasUser)
                     .put("messages", arr)
                     .toString(),
             )
             if (!tmp.renameTo(File(dir(ctx), "${conv.id}.json"))) {
                 Log.w(TAG, "conv rename failed: ${conv.id}")
+                tmp.delete()
+                return false
             }
+            return true
         } catch (e: Exception) {
             Log.w(TAG, "conv save failed: ${e.message}")
+            return false
         }
     }
 
-    fun delete(ctx: Context, id: String): Boolean = File(dir(ctx), "$id.json").delete()
+    @Synchronized
+    fun delete(ctx: Context, id: String): Boolean {
+        val d = dir(ctx)
+        d.listFiles { f -> f.name.startsWith("$id.") && f.extension == "tmp" }?.forEach { it.delete() }
+        return File(d, "$id.json").delete()
+    }
 
     private fun migrateLegacy(ctx: Context) {
         val legacy = File(ctx.filesDir, LEGACY_FILE)
@@ -187,7 +202,7 @@ object ConversationStore {
             if (msgs.isEmpty()) return
             val firstUser = msgs.firstOrNull { it.role == ChatRole.USER }
             val title = firstUser?.plainText()?.take(48).orEmpty().ifBlank { "Первый чат" }
-            save(
+            val ok = save(
                 ctx,
                 Conversation(
                     id = LEGACY_ID,
@@ -197,8 +212,12 @@ object ConversationStore {
                     messages = msgs.takeLast(MAX_MESSAGES),
                 ),
             )
-            legacy.delete()
-            Log.d(TAG, "legacy chat imported as $LEGACY_ID")
+            if (ok) {
+                legacy.delete()
+                Log.d(TAG, "legacy chat imported as $LEGACY_ID")
+            } else {
+                Log.w(TAG, "legacy migrate: save failed, keeping original")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "legacy migrate failed: ${e.message}")
         }

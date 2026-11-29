@@ -61,23 +61,32 @@ object ShizukuBridge {
                 .version(1)
                 .processNameSuffix("shell")
                 .daemon(true)
-            Shizuku.bindUserService(args, object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                    try {
-                        service = IShellService.Stub.asInterface(binder)
-                        Log.d("LLDroid", "Shizuku shell service connected")
-                    } catch (e: Throwable) {
-                        Log.w("LLDroid", "shizuku service cast failed: ${e.message}")
+            try {
+                Shizuku.bindUserService(args, object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                        try {
+                            service = IShellService.Stub.asInterface(binder)
+                            Log.d("LLDroid", "Shizuku shell service connected")
+                        } catch (e: Throwable) {
+                            Log.w("LLDroid", "shizuku service cast failed: ${e.message}")
+                        }
+                        bindLatch.countDown()
                     }
-                    bindLatch.countDown()
-                }
 
-                override fun onServiceDisconnected(name: ComponentName?) {
-                    service = null
-                }
-            })
+                    override fun onServiceDisconnected(name: ComponentName?) {
+                        service = null
+                        binding = false
+                    }
+                })
+            } catch (e: Throwable) {
+                Log.w("LLDroid", "shizuku bind failed: ${e.message}")
+                binding = false
+                return false
+            }
         }
-        return bindLatch.await(6, TimeUnit.SECONDS) && service != null
+        val bound = bindLatch.await(6, TimeUnit.SECONDS) && service != null
+        if (!bound) binding = false
+        return bound
     }
 
     /** Синхронное выполнение через UserService. null при ошибке биндинга. */

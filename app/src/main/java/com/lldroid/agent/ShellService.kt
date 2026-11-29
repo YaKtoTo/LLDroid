@@ -22,10 +22,11 @@ class ShellService : IShellService.Stub() {
             val pb = ProcessBuilder("sh", "-c", command)
             if (!workDir.isNullOrBlank()) pb.directory(File(workDir))
             val proc = pb.redirectErrorStream(false).start()
+            val cap = 64 * 1024
             val out = StringBuilder()
             val err = StringBuilder()
-            val t1 = Thread { try { proc.inputStream.bufferedReader().forEachLine { out.appendLine(it) } } catch (_: Exception) {} }
-            val t2 = Thread { try { proc.errorStream.bufferedReader().forEachLine { err.appendLine(it) } } catch (_: Exception) {} }
+            val t1 = Thread { try { proc.inputStream.bufferedReader().forEachLine { if (out.length < cap) out.appendLine(it) } } catch (_: Exception) {} }
+            val t2 = Thread { try { proc.errorStream.bufferedReader().forEachLine { if (err.length < cap) err.appendLine(it) } } catch (_: Exception) {} }
             t1.start(); t2.start()
             val ok = proc.waitFor(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             if (!ok) {

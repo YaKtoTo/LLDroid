@@ -101,35 +101,36 @@ object ActionExecutor {
     fun inputText(text: String, callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
         val root = srv.rootInActiveWindow ?: run { callback(false); return }
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focused != null) {
+        try {
             val args = Bundle().apply {
                 putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text
                 )
             }
-            val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            focused.recycle()
-            root.recycle()
-            if (ok) { callback(true); return }
-        }
-        val nodes = root.findAccessibilityNodeInfosByText("")
-        for (node in nodes) {
-            if (node.isEditable && node.isFocused) {
-                val args = Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text
-                    )
-                }
-                val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                node.recycle()
-                root.recycle()
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null) {
+                val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                focused.recycle()
                 if (ok) { callback(true); return }
             }
-            node.recycle()
+            // root ещё жив — fallback по всем editable-узлам.
+            val nodes = root.findAccessibilityNodeInfosByText("")
+            for (node in nodes) {
+                if (node.isEditable && node.isFocused) {
+                    val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    node.recycle()
+                    if (ok) { callback(true); return }
+                } else {
+                    node.recycle()
+                }
+            }
+            callback(false)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "inputText failed: ${e.message}")
+            callback(false)
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
         }
-        root.recycle()
-        callback(false)
     }
 
     fun pressHome(callback: (Boolean) -> Unit) {
@@ -204,19 +205,35 @@ object ActionExecutor {
         return SHELL_DENY_RE.any { it.containsMatchIn(n) }
     }
 
-    private var rootAvailableCache: Boolean? = null
+    @Volatile private var rootCache: Boolean? = null
+    @Volatile private var rootCacheAt = 0L
+    private const val ROOT_CACHE_TTL_MS = 30_000L
 
     fun rootAvailable(): Boolean {
-        rootAvailableCache?.let { return it }
-        rootAvailableCache = try {
+        val now = System.currentTimeMillis()
+        rootCache?.let { if (now - rootCacheAt < ROOT_CACHE_TTL_MS) return it }
+        rootCache = try {
             val p = ProcessBuilder("su", "-c", "id").start()
-            val out = p.inputStream.bufferedReader().readText()
-            p.waitFor()
-            p.exitValue() == 0 && out.contains("uid=0")
+            val out = StringBuilder()
+            val t = Thread {
+                try { p.inputStream.bufferedReader().forEachLine { out.appendLine(it) } }
+                catch (_: Exception) {}
+            }
+            t.start()
+            val finished = p.waitFor(4, TimeUnit.SECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                t.join(500)
+                false
+            } else {
+                t.join(500)
+                p.exitValue() == 0 && out.contains("uid=0")
+            }
         } catch (_: Exception) {
             false
         }
-        return rootAvailableCache!!
+        rootCacheAt = now
+        return rootCache!!
     }
 
     private fun pickBackend(command: String): String {
@@ -237,7 +254,8 @@ object ActionExecutor {
         }
         val backend = pickBackend(command)
         if (backend == "shizuku") {
-            val r = ShizukuBridge.exec(command, srv.filesDir.absolutePath)
+            // workDir = null: приватный filesDir недоступен процессу с UID shell.
+            val r = ShizukuBridge.exec(command, null)
             if (r != null && !(r.exitCode != 0 && r.err.contains("not bound"))) {
                 return ShellResult(r.out.take(maxChars), r.err.take(maxChars), r.exitCode, "shizuku")
             }
@@ -313,15 +331,27 @@ object ActionExecutor {
         val srv = a11y ?: return ""
         var bmp: Bitmap? = null
         val latch = CountDownLatch(1)
-        srv.takeScreenshotBitmap { b -> bmp = b; latch.countDown() }
-        if (!latch.await(4, TimeUnit.SECONDS)) return ""
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        srv.takeScreenshotBitmap { b ->
+            if (timedOut.get()) {
+                b?.recycle()
+                return@takeScreenshotBitmap
+            }
+            bmp = b
+            latch.countDown()
+        }
+        val ok = latch.await(4, TimeUnit.SECONDS)
+        timedOut.set(true)
+        if (!ok) return ""
         val bitmap = bmp ?: return ""
         return try {
             val ts = System.currentTimeMillis()
+            val hasAllFiles = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                    Environment.isExternalStorageManager()
             val file = if (explicitPath.isNotBlank()) {
                 if (explicitPath.startsWith("/")) File(explicitPath)
                 else File(srv.filesDir, explicitPath)
-            } else if (Environment.isExternalStorageManager()) {
+            } else if (hasAllFiles) {
                 File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                     "lldroid_$ts.png",

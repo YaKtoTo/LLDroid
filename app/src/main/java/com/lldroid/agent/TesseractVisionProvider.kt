@@ -25,7 +25,7 @@ object TesseractVisionProvider {
     private const val LANG = "rus+eng"
     private const val MAX_WORDS = 40
     private const val CACHE_TTL_MS = 1500L
-    private const val DEBUG_SHOT = true
+    private const val DEBUG_SHOT = false
     private const val MIN_TRAINEDDATA_BYTES = 1_000_000L
 
     private val DATA_URLS = mapOf(
@@ -204,9 +204,11 @@ object TesseractVisionProvider {
 
     @Synchronized
     fun close() {
+        try { initJob?.cancel() } catch (_: Exception) {}
         try { api?.recycle() } catch (_: Exception) {}
         api = null
         initJob = null
         cacheText = null
+        statusState.value = Status.Idle
     }
 }

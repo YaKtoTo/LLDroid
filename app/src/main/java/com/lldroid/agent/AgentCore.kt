@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * (verify) по свежему экрану. Никаких жёстких планов и шагов снаружи.
  */
 object AgentCore {
-    private const val API_KEY = "sk-a2c96bdc22f2459aa953232a0439b628"
+    private const val API_KEY = BuildConfig.DEEPSEEK_API_KEY
     private const val API_URL = "https://api.deepseek.com/chat/completions"
     private const val MODEL = "deepseek-chat"
 

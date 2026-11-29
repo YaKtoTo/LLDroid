@@ -31,13 +31,18 @@ fun buildChatBlocks(msg: ChatMessage): List<ChatBlock> {
     while (i < parts.size) {
         when (val part = parts[i]) {
             is ChatPart.Text -> {
+                if (part.text.isBlank()) {
+                    i++
+                    continue
+                }
                 val start = i
                 val sb = StringBuilder()
-                while (i < parts.size && parts[i] is ChatPart.Text) {
-                    val t = (parts[i] as ChatPart.Text).text
-                    if (t.isNotBlank()) {
+                while (i < parts.size) {
+                    val p = parts[i]
+                    if (p !is ChatPart.Text) break
+                    if (p.text.isNotBlank()) {
                         if (sb.isNotEmpty()) sb.append("\n\n")
-                        sb.append(t)
+                        sb.append(p.text)
                     }
                     i++
                 }
@@ -47,8 +52,6 @@ fun buildChatBlocks(msg: ChatMessage): List<ChatBlock> {
                         startIndex = start,
                         key = "m${msg.id}:b$start",
                     )
-                } else if (i >= parts.size && msg.streaming && start == parts.lastIndex) {
-                    // Пустой текст в конце стрима — курсор рисуется снаружи.
                 }
             }
             is ChatPart.Thinking, is ChatPart.Tool -> {
@@ -56,8 +59,16 @@ fun buildChatBlocks(msg: ChatMessage): List<ChatBlock> {
                 val entries = ArrayList<ChatPart>()
                 entries.add(part)
                 i++
-                while (i < parts.size && parts[i] !is ChatPart.Text) {
-                    entries.add(parts[i])
+                while (i < parts.size) {
+                    val p = parts[i]
+                    if (p is ChatPart.Text) {
+                        if (p.text.isBlank()) {
+                            i++
+                            continue
+                        }
+                        break
+                    }
+                    entries.add(p)
                     i++
                 }
                 out += ActivityBlock(
@@ -106,7 +117,11 @@ fun toolKind(title: String): String {
 
 fun activityLabel(block: ActivityBlock): String {
     val clauses = buildList {
-        if (block.tools.isNotEmpty()) add("Использовано ${callsLabel(block.tools.size)}")
+        if (block.tools.isNotEmpty()) {
+            val n = block.tools.size
+            val verb = if (n % 10 == 1 && n % 100 != 11) "Использован" else "Использовано"
+            add("$verb ${callsLabel(n)}")
+        }
         if (block.thoughtCount > 0) add(thoughtsLabel(block.thoughtCount))
     }
     val head = clauses.joinToString(" · ")
