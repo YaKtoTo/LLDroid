@@ -1,0 +1,283 @@
+package com.lldroid.agent
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * HTTP-клиент для разных LLM-провайдеров.
+ *
+ * Наружу отдаёт обычный текст ответа; формат агентского JSON не меняется.
+ * Поддерживаются OpenAI-совместимые API (OpenAI, DeepSeek), Anthropic
+ * Messages и Google Gemini generateContent.
+ */
+object LlmApi {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun complete(
+        provider: LlmProvider,
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        maxTokens: Int,
+    ): String {
+        val request = when (provider) {
+            LlmProvider.OPENAI -> openAiCompatible(
+                "https://api.openai.com/v1/chat/completions",
+                apiKey, model, messages, maxTokens,
+            )
+            LlmProvider.DEEPSEEK -> openAiCompatible(
+                "https://api.deepseek.com/chat/completions",
+                apiKey, model, messages, maxTokens,
+            )
+            LlmProvider.CLAUDE -> claude(apiKey, model, messages, maxTokens)
+            LlmProvider.GEMINI -> gemini(apiKey, model, messages, maxTokens)
+        }
+
+        Log.d("LLDroid", "LLM request: ${provider.id}/$model")
+        val (code, body) = withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { response ->
+                response.code to (response.body?.string() ?: "")
+            }
+        }
+        if (code !in 200..299) {
+            throw Exception("${provider.label}: HTTP $code — ${errorText(body)}")
+        }
+        val text = when (provider) {
+            LlmProvider.OPENAI, LlmProvider.DEEPSEEK -> parseOpenAi(body)
+            LlmProvider.CLAUDE -> parseClaude(body)
+            LlmProvider.GEMINI -> parseGemini(body)
+        }
+        if (text.isBlank()) {
+            throw Exception("${provider.label}: пустой ответ модели")
+        }
+        return text
+    }
+
+    private fun openAiCompatible(
+        url: String,
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        maxTokens: Int,
+    ): Request {
+        val body = JSONObject().apply {
+            put("model", model)
+            put("messages", messages)
+            put("max_tokens", maxTokens)
+        }.toString().toRequestBody(jsonMediaType)
+        return Request.Builder().url(url)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Content-Type", "application/json")
+            .post(body)
+            .build()
+    }
+
+    private fun claude(
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        maxTokens: Int,
+    ): Request {
+        val system = StringBuilder()
+        val chat = JSONArray()
+        for (i in 0 until messages.length()) {
+            val m = messages.getJSONObject(i)
+            val role = m.optString("role")
+            val text = m.optString("content")
+            if (role == "system") {
+                if (system.isNotEmpty()) system.append("\n\n")
+                system.append(text)
+                continue
+            }
+            val mapped = if (role == "assistant") "assistant" else "user"
+            val last = if (chat.length() > 0) chat.getJSONObject(chat.length() - 1) else null
+            if (last != null && last.optString("role") == mapped) {
+                last.put("content", last.optString("content") + "\n\n" + text)
+            } else {
+                chat.put(JSONObject().put("role", mapped).put("content", text))
+            }
+        }
+        if (chat.length() == 0) {
+            chat.put(JSONObject().put("role", "user").put("content", "Continue."))
+        }
+        val normalized = ensureUserEdges(chat)
+        val body = JSONObject().apply {
+            put("model", model)
+            put("max_tokens", maxTokens)
+            if (system.isNotEmpty()) put("system", system.toString())
+            put("messages", normalized)
+        }.toString().toRequestBody(jsonMediaType)
+        return Request.Builder().url("https://api.anthropic.com/v1/messages")
+            .addHeader("x-api-key", apiKey)
+            .addHeader("anthropic-version", "2023-06-01")
+            .addHeader("Content-Type", "application/json")
+            .post(body)
+            .build()
+    }
+
+    private fun gemini(
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        maxTokens: Int,
+    ): Request {
+        val system = StringBuilder()
+        val contents = JSONArray()
+        for (i in 0 until messages.length()) {
+            val m = messages.getJSONObject(i)
+            val role = m.optString("role")
+            val text = m.optString("content")
+            if (role == "system") {
+                if (system.isNotEmpty()) system.append("\n\n")
+                system.append(text)
+                continue
+            }
+            val mapped = if (role == "assistant") "model" else "user"
+            val last = if (contents.length() > 0) {
+                contents.getJSONObject(contents.length() - 1)
+            } else {
+                null
+            }
+            if (last != null && last.optString("role") == mapped) {
+                val part = last.getJSONArray("parts").getJSONObject(0)
+                part.put("text", part.optString("text") + "\n\n" + text)
+            } else {
+                contents.put(
+                    JSONObject().apply {
+                        put("role", mapped)
+                        put("parts", JSONArray().put(JSONObject().put("text", text)))
+                    },
+                )
+            }
+        }
+        if (contents.length() == 0) {
+            contents.put(
+                JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", "Continue.")))
+                },
+            )
+        }
+        val normalized = ensureUserEdges(contents)
+        val body = JSONObject().apply {
+            put("contents", normalized)
+            if (system.isNotEmpty()) {
+                put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", system.toString())),
+                    ),
+                )
+            }
+            put("generationConfig", JSONObject().put("maxOutputTokens", maxTokens))
+        }.toString().toRequestBody(jsonMediaType)
+
+        val modelPath = URLEncoder.encode(model.removePrefix("models/"), "UTF-8")
+        return Request.Builder()
+            .url(
+                "https://generativelanguage.googleapis.com/v1beta/models/" +
+                    "$modelPath:generateContent",
+            )
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(body)
+            .build()
+    }
+
+    /**
+     * Anthropic и Gemini требуют, чтобы диалог начинался и заканчивался
+     * сообщением пользователя. История из чата может начинаться с ответа
+     * агента — добавляем служебную реплику.
+     */
+    private fun ensureUserEdges(messages: JSONArray): JSONArray {
+        val out = JSONArray()
+        if (messages.length() == 0 || messages.getJSONObject(0).optString("role") != "user") {
+            out.put(JSONObject().put("role", "user").put("content", "Continue."))
+        }
+        for (i in 0 until messages.length()) {
+            out.put(messages.getJSONObject(i))
+        }
+        if (out.length() == 0 || out.getJSONObject(out.length() - 1).optString("role") != "user") {
+            out.put(JSONObject().put("role", "user").put("content", "Continue."))
+        }
+        return out
+    }
+
+    private fun parseOpenAi(body: String): String {
+        val choices = JSONObject(body).optJSONArray("choices") ?: return ""
+        if (choices.length() == 0) return ""
+        val content = choices.getJSONObject(0)
+            .optJSONObject("message")
+            ?.opt("content")
+        return content as? String ?: ""
+    }
+
+    private fun parseClaude(body: String): String {
+        val blocks = JSONObject(body).optJSONArray("content") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until blocks.length()) {
+            val block = blocks.getJSONObject(i)
+            if (block.optString("type") == "text") {
+                (block.opt("text") as? String)?.let { sb.append(it) }
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun parseGemini(body: String): String {
+        val json = JSONObject(body)
+        val candidates = json.optJSONArray("candidates") ?: return ""
+        if (candidates.length() == 0) {
+            val reason = json.optJSONObject("promptFeedback")?.optString("blockReason")
+            if (!reason.isNullOrBlank()) {
+                throw Exception("Gemini: запрос заблокирован ($reason)")
+            }
+            return ""
+        }
+        val candidate = candidates.getJSONObject(0)
+        val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
+        val sb = StringBuilder()
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val part = parts.getJSONObject(i)
+                if (part.optBoolean("thought", false)) continue
+                (part.opt("text") as? String)?.let { sb.append(it) }
+            }
+        }
+        if (sb.isEmpty()) {
+            val finish = candidate.optString("finishReason")
+            if (finish.isNotBlank() && finish != "STOP") {
+                throw Exception("Gemini: finishReason=$finish")
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun errorText(body: String): String {
+        val fallback = body.trim().take(300).ifBlank { "пустой ответ" }
+        return try {
+            val error = JSONObject(body).opt("error")
+            when (error) {
+                is JSONObject -> error.optString("message").ifBlank { fallback }
+                is String -> error
+                else -> fallback
+            }
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+}

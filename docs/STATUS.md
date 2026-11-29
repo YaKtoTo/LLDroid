@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-README на английском (основной) + русская версия, двуязычные заметки к релизу 0.1.0
+Мультипровайдерный API в приложении: Gemini, Claude, OpenAI, DeepSeek
 
 ## Что работает сейчас
 
@@ -50,6 +50,7 @@ README на английском (основной) + русская верси�
 | **Android App** | Аудит-фиксы: стек оверлеев (настройки поверх чатов), направления анимаций, navJob, graphicsLayer (draw-only), автоскролл по near-bottom, consumeWindowInsets, бейджи вместо фейк-чипов, RU-унификация, эмодзи из итогов, values-night | `MainActivity.kt`, `AgentCore.kt`, `themes.xml`, `values-night/` | ✅ |
 | **Инфра** | SDK переехал на C:\Dev\android (local.properties + buildToolsVersion 35), лицензии приняты | `local.properties`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Фиксы по аудиту 30.11: снимок при debounce-сохранении и flush (не теряем хвост/чужой чат), hasUser-флаг и атомарные записи с уникальным tmp, сила стека (snapTo(0) после pop, скрим между слоями), автоскролл к низу по stickToBottom, ToolCard/группы на rememberSaveable, фиксы inputText/Shizuku workDir/root-кэш, POST_NOTIFICATIONS, ключ API вне исходников | `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt`, `ActionExecutor.kt`, `ShizukuBridge.kt`, `LldroidAccessibilityService.kt`, `app/build.gradle.kts` | ✅ |
+| **Android App** | Мультипровайдерный API: выбор Gemini/Claude/OpenAI/DeepSeek, отдельный ключ и модель для каждого, миграция старого ключа в слот DeepSeek; клиент `LlmApi` с разными форматами запросов и разбором ответов; `.env` по умолчанию `deepseek` | `LlmProvider.kt`, `LlmApi.kt`, `AgentCore.kt`, `SettingsManager.kt`, `MainActivity.kt`, `.env.example`, `src/config.py` | ✅ |
 | **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.1.0 с debug APK и двуязычными заметками, не-branded описание без конкретных моделей | `README.md`, `README.ru.md`, `docs/assets/logo.png` | ✅ |
 | **Android App** | Настройки доступа: Root/Shizuku-тоглы активны только при реально доступном бэкенде (иначе выключены и показывают статус); API-ключ вводится в приложении (Настройки → API, SharedPreferences) и не хранится в коде/APK; поле ввода многострочное — Enter переносит строку, отправка только кнопкой; баннер службы доступности реактивный | `SettingsManager.kt`, `MainActivity.kt`, `AgentCore.kt`, `LldroidAccessibilityService.kt` | ✅ |
 | **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ChatStore` на IO | все `app/` | ✅ |

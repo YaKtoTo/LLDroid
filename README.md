@@ -37,6 +37,7 @@ The project consists of two independent parts.
 - Runs the conversation itself: plan, tool calls, verification against a fresh screen.
 - Per-task step limit (10–500) and a deny-list of dangerous shell commands.
 - Does not control its own chat UI — the chat stays under user control.
+- Provider picker: Gemini, Claude, OpenAI, or DeepSeek, each with its own API key and editable model.
 - Stop from the chat, the notification, or a long press on the floating badge.
 
 ### Interface
@@ -56,7 +57,7 @@ The project consists of two independent parts.
 
 ### Privacy
 
-- The API key is entered in the app and stored only on the device. No key in the APK or repository.
+- API keys for the supported providers (Gemini, Claude, OpenAI, DeepSeek) are entered in the app and stored only on the device. No keys in the APK or repository.
 - Chat history is kept in local JSON files in the app's private storage.
 
 ## How it works
@@ -128,7 +129,7 @@ After installation:
 
 1. Enable the accessibility service: Android Settings → Accessibility → LLDroid.
 2. Open the app and go to menu → Settings → API.
-3. Paste your API key and tap Save.
+3. Choose a provider, paste its API key, and tap Save.
 4. Type a task in the chat.
 
 > Gradle, AGP, and Kotlin versions are pinned. JDK 17 is required: newer JDKs break the build. In Android Studio, open the repository root, not the `app` folder.
@@ -146,12 +147,12 @@ Fill in `.env`:
 
 | Variable | Default | Values |
 |----------|---------|--------|
-| `LLM_MODEL` | `gemini` | provider name, see `.env.example` |
+| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek` |
 | `SAFETY_MODE` | `strict` | `strict`, `normal`, `permissive` |
 | `ENVIRONMENT` | `auto` | `auto`, `mock`, `pcadb`, `termux`, `native` |
 | `MAX_STEPS_PER_TASK` | `30` | positive integer |
 
-Add the API key for your provider to `.env`; the variable names are listed in `.env.example`.
+Add the API key for the chosen provider to `.env`; the variable names are listed in `.env.example`.
 
 Run a task on a phone connected over ADB:
 

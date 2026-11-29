@@ -10,7 +10,7 @@ from .llm_client import LLMClient, LLMResponse, TokenUsage, parse_json_safe, wit
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gpt-4o"
+DEFAULT_MODEL = "gpt-4o-mini"
 
 
 class OpenAIClient(LLMClient):

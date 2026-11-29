@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -874,19 +875,64 @@ fun SettingsScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "Ключ DeepSeek хранится локально на устройстве и не попадает в APK.",
+                "Ключи хранятся локально на устройстве и не попадают в APK. " +
+                    "Выберите провайдера и сохраните его ключ.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            var apiInput by remember { mutableStateOf(SettingsManager.apiKey) }
-            var savedKey by remember { mutableStateOf(SettingsManager.apiKey) }
+
+            var provider by remember { mutableStateOf(SettingsManager.llmProvider) }
+            var providerMenu by remember { mutableStateOf(false) }
+            var keyInput by remember(provider) { mutableStateOf(SettingsManager.apiKey(provider)) }
+            var modelInput by remember(provider) { mutableStateOf(SettingsManager.model(provider)) }
+            var savedKey by remember(provider) { mutableStateOf(SettingsManager.apiKey(provider)) }
+            var savedModel by remember(provider) { mutableStateOf(SettingsManager.model(provider)) }
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { providerMenu = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(provider.label)
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Выбрать провайдера",
+                    )
+                }
+                DropdownMenu(
+                    expanded = providerMenu,
+                    onDismissRequest = { providerMenu = false },
+                ) {
+                    LlmProvider.entries.forEach { p ->
+                        DropdownMenuItem(
+                            text = { Text(p.label) },
+                            onClick = {
+                                provider = p
+                                SettingsManager.llmProvider = p
+                                providerMenu = false
+                            },
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
-                value = apiInput,
-                onValueChange = { apiInput = it },
+                value = keyInput,
+                onValueChange = { keyInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("DeepSeek API key") },
+                label = { Text("API-ключ ${provider.label}") },
                 singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                visualTransformation =
+                    androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            )
+            OutlinedTextField(
+                value = modelInput,
+                onValueChange = { modelInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Модель") },
+                placeholder = { Text(provider.defaultModel) },
+                singleLine = true,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -900,16 +946,19 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
                 Button(
                     onClick = {
-                        SettingsManager.apiKey = apiInput
-                        savedKey = SettingsManager.apiKey
-                        apiInput = savedKey
+                        SettingsManager.setApiKey(provider, keyInput)
+                        SettingsManager.setModel(provider, modelInput)
+                        savedKey = SettingsManager.apiKey(provider)
+                        savedModel = SettingsManager.model(provider)
+                        keyInput = savedKey
+                        modelInput = savedModel
                         android.widget.Toast.makeText(
                             context,
-                            "Ключ сохранён",
+                            "Сохранено: ${provider.label}",
                             android.widget.Toast.LENGTH_SHORT,
                         ).show()
                     },
-                    enabled = apiInput.trim() != savedKey,
+                    enabled = keyInput.trim() != savedKey || modelInput.trim() != savedModel,
                 ) {
                     Text("Сохранить")
                 }
@@ -1034,7 +1083,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "LLDroid Agent v0.1.0\nDeepSeek API · Kotlin+Compose",
+                "LLDroid Agent v0.1.0\nLLM API · Kotlin+Compose",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -10,7 +10,7 @@ from .llm_client import LLMClient, LLMResponse, TokenUsage, parse_json_safe, wit
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "claude-3-5-sonnet-20241022"
+DEFAULT_MODEL = "claude-sonnet-4-5"
 
 
 class ClaudeClient(LLMClient):

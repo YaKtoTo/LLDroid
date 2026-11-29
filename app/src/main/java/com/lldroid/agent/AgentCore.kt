@@ -2,10 +2,6 @@ package com.lldroid.agent
 
 import android.util.Log
 import kotlinx.coroutines.*
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -20,15 +16,6 @@ import java.util.concurrent.TimeUnit
  * (verify) по свежему экрану. Никаких жёстких планов и шагов снаружи.
  */
 object AgentCore {
-    private const val API_URL = "https://api.deepseek.com/chat/completions"
-    private const val MODEL = "deepseek-chat"
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-
     data class ChatTurn(val role: String, val text: String)
 
     sealed interface AgentEvent {
@@ -344,23 +331,15 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
     }
 
     private suspend fun callLLM(messages: JSONArray, maxTokens: Int): String {
-        val apiKey = SettingsManager.apiKey
+        val provider = SettingsManager.llmProvider
+        val apiKey = SettingsManager.apiKey(provider)
         if (apiKey.isBlank()) {
-            throw IllegalStateException("API-ключ не задан. Откройте Настройки → API и сохраните ключ.")
+            throw IllegalStateException(
+                "API-ключ ${provider.label} не задан. Откройте Настройки → API, " +
+                    "выберите провайдера и сохраните ключ.",
+            )
         }
-        val body = JSONObject().apply {
-            put("model", MODEL)
-            put("messages", messages)
-            put("max_tokens", maxTokens)
-        }.toString().toRequestBody(jsonMediaType)
-
-        val request = Request.Builder().url(API_URL)
-            .addHeader("Authorization", "Bearer $apiKey")
-            .addHeader("Content-Type", "application/json").post(body).build()
-        val response = withContext(Dispatchers.IO) { client.newCall(request).execute() }
-        val bodyStr = response.body?.string() ?: throw Exception("Empty")
-        if (!response.isSuccessful) throw Exception("API ${response.code}")
-        return JSONObject(bodyStr).getJSONArray("choices").getJSONObject(0)
-            .getJSONObject("message").getString("content")
+        val model = SettingsManager.model(provider)
+        return LlmApi.complete(provider, apiKey, model, messages, maxTokens)
     }
 }
