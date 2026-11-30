@@ -57,7 +57,7 @@
 - По умолчанию — компактное Accessibility-дерево: текст, классы, ресурсные id, координаты.
 - Агент сам выбирает дополнительные инструменты зрения на каждом шаге: локальный OCR (Tesseract, rus+eng), полное XML-дерево UI или мультимодальный `see` для провайдеров с поддержкой изображений.
 - Файловые инструменты: list/read/write/move/copy/mkdir в приватном хранилище и `/sdcard`.
-- Веб-инструменты: `web_search` (DuckDuckGo HTML, Bing HTML, fallback на DuckDuckGo Instant Answer) и `webfetch` для текста/HTML; localhost и приватные сети заблокированы.
+- Веб-инструменты: `web_search` через провайдера из настроек — локальный SearXNG или Tavily, Brave Search, Serper по API-ключу; DuckDuckGo/Bing остаются запасным вариантом без ключа. `webfetch` возвращает текст/HTML страницы и блокирует localhost и приватные сети.
 - Shell: `cwd` в каталоге приложения или `/sdcard`, таймаут до 120 с, опциональный `privileged` root/Shizuku при включении, отдельные stdout/stderr.
 - Скриншоты как артефакты, тапы, свайпы, ввод текста, системные клавиши, запуск приложений, работа с файлами.
 - Shell с тремя бэкендами: обычный, root (`su`) и Shizuku (UID shell). Для `logcat` привилегии поднимаются автоматически.
@@ -221,6 +221,8 @@ LLDroid/
 │       ├── ChatBlocks.kt             группировка шагов
 │       ├── FileTools.kt              файлы: list/read/write/move/copy
 │       ├── WebTools.kt               веб-поиск и загрузка страниц
+│       ├── SearchProvider.kt         список провайдеров поиска
+│       ├── WebSearchSettingsSection.kt   настройки провайдера поиска
 │       ├── TesseractVisionProvider.kt       локальный OCR
 │       ├── ShizukuBridge.kt          shell через Shizuku
 │       └── ui/theme/                 Material Expressive 3
@@ -251,7 +253,7 @@ LLDroid/
 
 - `see` работает только с провайдерами, поддерживающими изображения; DeepSeek откатывается на OCR или дерево UI.
 - База наблюдения — Accessibility-дерево; OCR и полное дерево — инструменты, которые агент вызывает сам.
-- Веб-поиск использует no-key HTML-эндпоинты и может упираться в rate limit; `webfetch` блокирует localhost и приватные сети.
+- Веб-поиск идёт через провайдера из настроек; локальному SearXNG нужен `search.formats: [html, json]`. `webfetch` блокирует localhost и приватные сети.
 - Привилегированный shell требует включённых root/Shizuku; деструктивные команды по-прежнему блокируются.
 - Python-ядро и Android-приложение не связаны напрямую: это два независимых пути управления.
 - Коннектор включается отдельно; ввод и shell — раздельные разрешения, shell по умолчанию выключен.

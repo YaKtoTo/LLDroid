@@ -140,6 +140,23 @@ object AppText {
         // Settings
         "Настройки" to "Settings",
         "Язык" to "Language",
+        "Веб-поиск" to "Web search",
+        "Провайдер поиска для агента. Настройте локальный SearXNG или API-ключ." to
+            "Search provider for the agent. Configure local SearXNG or an API key.",
+        "Провайдер" to "Provider",
+        "Endpoint SearXNG" to "SearXNG endpoint",
+        "API-ключ поиска" to "Search API key",
+        "Настроено" to "Configured",
+        "Не настроено" to "Not configured",
+        "Сохранено" to "Saved",
+        "Без ключа: DuckDuckGo HTML → Bing. Может упираться в лимиты." to
+            "No key: DuckDuckGo HTML → Bing. May be rate-limited.",
+        "Локальный метапоиск. Нужен включённый JSON API." to
+            "Local meta-search. JSON API must be enabled.",
+        "Поиск, оптимизированный для агентов. Нужен API-ключ." to
+            "Search built for agents. Requires an API key.",
+        "Brave Search API. Нужен API-ключ." to "Brave Search API. Requires an API key.",
+        "Google через Serper. Нужен API-ключ." to "Google via Serper. Requires an API key.",
         "Ошибка: {0}" to "Error: {0}",
         "Ключи хранятся локально на устройстве и не попадают в APK. " +
             "Выберите провайдера и сохраните его ключ." to

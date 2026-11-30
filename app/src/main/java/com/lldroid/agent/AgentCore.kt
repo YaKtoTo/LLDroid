@@ -47,7 +47,7 @@ You have these tools — reply with ONE tool call per message:
 - file_move {"from":str,"to":str,"overwrite":bool?} — move or rename a file/directory.
 - file_copy {"from":str,"to":str,"overwrite":bool?} — copy a file/directory.
 - file_mkdir {"path":str} — create a directory (parents included).
-- web_search {"query":str,"max_results":int?} — search the web (DuckDuckGo HTML, then Bing HTML, then DuckDuckGo Instant Answer). Returns titles, URLs and snippets.
+- web_search {"query":str,"max_results":int?} — search the web through the provider configured in Settings → Web search (SearXNG, Tavily, Brave or Serper; DuckDuckGo/Bing is only a fallback). Returns titles, URLs and snippets. If it reports a configuration error, tell the user which provider to configure.
 - webfetch {"url":str,"html":bool?,"max_chars":int?} — fetch an http/https page and return its text; html=true returns raw HTML. Private/local hosts are blocked.
 - screenshot {"path":str?} — save a pixel-perfect PNG of the current screen, returns the saved path. Always available. Remember this ability — use it to preserve error dialogs, images or anything OCR might miss, BEFORE it disappears. Default path goes to Download (or app files).
 - ocr {} — run on-device OCR on a fresh screenshot and return text fragments with coordinates. Use it when the accessibility tree lacks text or labels.
@@ -287,7 +287,18 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                         val results = try {
                             WebTools.search(query, params.optInt("max_results", 5))
                         } catch (e: Exception) {
-                            emptyList()
+                            val error = "ERROR: ${e.message}"
+                            onEvent(
+                                AgentEvent.ToolCall(
+                                    "web_search(\"${short(query)}\")",
+                                    error.take(120),
+                                    false,
+                                ),
+                            )
+                            messages.put(msg("user", "Web search failed:\n$error"))
+                            evidence.appendLine("web_search failed: ${error.take(300)}")
+                            actionsDone++
+                            continue
                         }
                         val text = if (results.isEmpty()) {
                             "No results for \"$query\"."

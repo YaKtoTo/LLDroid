@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Веб-поиск/webfetch и файловые инструменты; shell: cwd, timeout до 120 с, privileged, раздельные stdout/stderr; verify учитывает tool evidence
+Веб-поиск через провайдеров (SearXNG/Tavily/Brave/Serper) и webfetch; файловые инструменты; shell: cwd, timeout до 120 с, privileged, раздельные stdout/stderr; verify учитывает tool evidence
 
 ## Что работает сейчас
 
@@ -32,7 +32,7 @@
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM, если провайдер поддерживает изображения); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Файловые инструменты: `file_list` (с recursive), `file_read`, `file_write`, `file_move`, `file_copy`, `file_mkdir`; только app filesDir и `/sdcard`/`/storage/emulated/0` | `FileTools.kt`, `AgentCore.kt` | ✅ |
-| **Android App** | Веб-инструменты: `web_search` (DuckDuckGo HTML → Bing HTML → DuckDuckGo Instant Answer), `webfetch` (text/HTML, лимиты, блок localhost/private); ответ с источниками проверен на устройстве | `WebTools.kt`, `AgentCore.kt`, `app/build.gradle.kts` | ✅ |
+| **Android App** | Веб-поиск: `web_search` через провайдера из настроек — SearXNG (локальный JSON API), Tavily, Brave, Serper; DuckDuckGo/Bing — fallback без ключа. `webfetch` (text/HTML, лимиты, блок localhost/private). Выбор провайдера, endpoint и ключ — в Settings | `WebTools.kt`, `SearchProvider.kt`, `WebSearchSettingsSection.kt`, `AgentCore.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Shell: `cwd` в app dir или `/sdcard`, `timeout_ms` до 120 с, `privileged` root/Shizuku при включении, раздельные stdout/stderr и truncated-флаги; verify получает tool evidence, а не только экран | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | tessdata (rus+eng, 7.6 МБ) вшиты в APK (`assets/tessdata`), скачивание — только запасной путь | `assets/tessdata/`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Движок Tesseract4Android 4.9.0 (Tesseract 5.5.1 LSTM) через JitPack: tess-two 9.1.0 содержал Tesseract 3.05 без LSTM и молча не грузил fast-модели | `app/build.gradle.kts`, `settings.gradle.kts`, `TesseractVisionProvider.kt` | ✅ |
@@ -126,7 +126,7 @@
 - **6 integration-тестов коннектора** (`pytest connector/python/tests -q`)
 - **ruff**: ошибок нет (ядро и коннектор)
 - **mypy**: ошибок нет (ядро и коннектор)
-- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `web_search` вернул погоду с источником; `file_list` и `file_write` проверены; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
+- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `web_search` вернул погоду с источником; SearXNG-провайдер проверен на устройстве через mock JSON-сервер (`127.0.0.1:18080` + `adb reverse`), агент показал mock-заголовки; `file_list` и `file_write` проверены; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
 
 ## Ближайшие шаги по роадмапу
 

@@ -883,6 +883,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            WebSearchSettingsSection()
             ConnectorSettingsSection()
 
             Spacer(modifier = Modifier.height(16.dp))

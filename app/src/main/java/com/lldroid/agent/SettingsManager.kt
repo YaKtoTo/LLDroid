@@ -13,6 +13,9 @@ object SettingsManager {
     private const val KEY_MODEL_PREFIX = "model_"
     private const val KEY_LEGACY_API_KEY = "api_key"
     private const val KEY_LANGUAGE = "app_language"
+    private const val KEY_SEARCH_PROVIDER = "search_provider"
+    private const val KEY_SEARCH_ENDPOINT = "search_endpoint"
+    private const val KEY_SEARCH_API_KEY = "search_api_key"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -85,6 +88,56 @@ object SettingsManager {
             if (!isInitialized) return
             prefs.edit().putString(KEY_LANGUAGE, value.code).apply()
         }
+
+    var searchProvider: SearchProvider
+        get() {
+            try {
+                if (!isInitialized) return SearchProvider.DUCKDUCKGO
+                return SearchProvider.fromId(prefs.getString(KEY_SEARCH_PROVIDER, null))
+            } catch (_: Exception) {
+                return SearchProvider.DUCKDUCKGO
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_SEARCH_PROVIDER, value.id).apply()
+        }
+
+    var searchEndpoint: String
+        get() {
+            try {
+                if (!isInitialized) return "http://127.0.0.1:8080"
+                return prefs.getString(KEY_SEARCH_ENDPOINT, "http://127.0.0.1:8080")
+                    ?: "http://127.0.0.1:8080"
+            } catch (_: Exception) {
+                return "http://127.0.0.1:8080"
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_SEARCH_ENDPOINT, value.trim()).apply()
+        }
+
+    var searchApiKey: String
+        get() {
+            try {
+                if (!isInitialized) return ""
+                return prefs.getString(KEY_SEARCH_API_KEY, "") ?: ""
+            } catch (_: Exception) {
+                return ""
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_SEARCH_API_KEY, value.trim()).apply()
+        }
+
+    fun isSearchConfigured(provider: SearchProvider = searchProvider): Boolean = when {
+        provider == SearchProvider.DUCKDUCKGO -> true
+        provider.needsEndpoint && searchEndpoint.isBlank() -> false
+        provider.needsKey && searchApiKey.isBlank() -> false
+        else -> true
+    }
 
     var llmProvider: LlmProvider
         get() {

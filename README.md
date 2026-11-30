@@ -57,7 +57,7 @@ The project consists of two independent parts.
 - Default observation: a compact accessibility tree with text, classes, resource IDs and bounds.
 - The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, or a multimodal `see` call for image-capable providers.
 - File tools: list, read, write, move, copy and mkdir inside the app storage and `/sdcard`.
-- Web tools: `web_search` (DuckDuckGo HTML, Bing HTML, DuckDuckGo Instant Answer fallback) and `webfetch` for page text/HTML; local and private hosts are blocked.
+- Web tools: `web_search` through the provider configured in Settings — local SearXNG, or Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts.
 - Shell: `cwd` under the app dir or `/sdcard`, timeout up to 120 s, optional `privileged` root/Shizuku when enabled, separate stdout/stderr.
 - Screenshots as artifacts, taps, swipes, text input, system keys, app launches, file access.
 - Shell with three backends: plain, root (`su`), and Shizuku (shell UID). Privileges escalate automatically for `logcat`.
@@ -223,6 +223,8 @@ LLDroid/
 │       ├── ChatBlocks.kt             step grouping
 │       ├── FileTools.kt              file list/read/write/move/copy
 │       ├── WebTools.kt               web search and page fetch
+│       ├── SearchProvider.kt         search provider list
+│       ├── WebSearchSettingsSection.kt   search provider settings
 │       ├── TesseractVisionProvider.kt       on-device OCR
 │       ├── ShizukuBridge.kt          shell via Shizuku
 │       └── ui/theme/                 Material Expressive 3
@@ -253,7 +255,7 @@ LLDroid/
 
 - The `see` tool works only with image-capable providers; DeepSeek falls back to OCR or the UI tree.
 - The default observation is the accessibility tree; OCR and the full tree are opt-in tools chosen by the agent.
-- Web search uses no-key HTML endpoints and may be rate-limited; `webfetch` blocks local/private hosts.
+- Web search follows the provider selected in Settings; a local SearXNG needs `search.formats: [html, json]`. `webfetch` blocks local/private hosts.
 - Privileged shell needs root or Shizuku enabled in Settings; destructive commands stay blocked.
 - The Python core and the Android app are independent control paths.
 - The remote connector is opt-in; input and shell permissions are separate, shell is off by default.

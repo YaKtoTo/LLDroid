@@ -1,10 +1,13 @@
 package com.lldroid.agent
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.io.ByteArrayOutputStream
@@ -13,8 +16,9 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * Web search and page fetch for the agent. Uses several no-key search methods
- * with fallbacks, like OpenCode's websearch/webfetch pair.
+ * Web search and page fetch for the agent. Search uses a configured
+ * agent-oriented provider (SearXNG, Tavily, Brave, Serper); the no-key
+ * DuckDuckGo/Bing chain is only a fallback.
  */
 object WebTools {
     data class SearchResult(val title: String, val url: String, val snippet: String)
@@ -23,6 +27,7 @@ object WebTools {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -35,12 +40,160 @@ object WebTools {
             val q = query.trim().take(400)
             if (q.isBlank()) return@withContext emptyList()
             val limit = maxResults.coerceIn(1, 10)
-            val duck = runCatching { duckDuckGo(q) }.getOrDefault(emptyList())
-            if (duck.isNotEmpty()) return@withContext duck.take(limit)
-            val bing = runCatching { bing(q) }.getOrDefault(emptyList())
-            if (bing.isNotEmpty()) return@withContext bing.take(limit)
-            runCatching { duckDuckGoInstant(q) }.getOrDefault(emptyList()).take(limit)
+            val provider = SettingsManager.searchProvider
+            Log.d("LLDroid", "web_search provider=${provider.id}")
+            when (provider) {
+                SearchProvider.SEARXNG -> searxng(q, limit)
+                SearchProvider.TAVILY -> tavily(q, limit)
+                SearchProvider.BRAVE -> brave(q, limit)
+                SearchProvider.SERPER -> serper(q, limit)
+                SearchProvider.DUCKDUCKGO -> fallbackSearch(q, limit)
+            }
         }
+
+    private fun fallbackSearch(query: String, limit: Int): List<SearchResult> {
+        val duck = runCatching { duckDuckGo(query) }.getOrDefault(emptyList())
+        if (duck.isNotEmpty()) return duck.take(limit)
+        val bing = runCatching { bing(query) }.getOrDefault(emptyList())
+        if (bing.isNotEmpty()) return bing.take(limit)
+        return runCatching { duckDuckGoInstant(query) }.getOrDefault(emptyList()).take(limit)
+    }
+
+    private fun searxng(query: String, limit: Int): List<SearchResult> {
+        val base = SettingsManager.searchEndpoint.trim().trimEnd('/')
+        if (base.isBlank()) {
+            throw IllegalStateException(
+                "SearXNG endpoint is not set (Settings → Web search)",
+            )
+        }
+        val url = "$base/search?q=" + URLEncoder.encode(query, "UTF-8") +
+            "&format=json&language=all&safesearch=0"
+        val (code, body) = execute(
+            Request.Builder().url(url).header("User-Agent", USER_AGENT).build(),
+        )
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                "SearXNG HTTP $code: ${body.take(200)}. " +
+                    "Enable json in searxng settings.yml (search.formats).",
+            )
+        }
+        val json = JSONObject(body)
+        val results = json.optJSONArray("results") ?: return emptyList()
+        val out = mutableListOf<SearchResult>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            val link = item.optString("url").trim()
+            if (title.isBlank() || link.isBlank()) continue
+            val snippet = item.optString("content").trim()
+            out += SearchResult(title, link, snippet)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun tavily(query: String, limit: Int): List<SearchResult> {
+        val key = SettingsManager.searchApiKey
+        if (key.isBlank()) {
+            throw IllegalStateException("Tavily API key is not set (Settings → Web search)")
+        }
+        val payload = JSONObject().apply {
+            put("query", query)
+            put("max_results", limit)
+            put("search_depth", "basic")
+            put("include_answer", false)
+            put("include_raw_content", false)
+        }
+        val request = Request.Builder()
+            .url("https://api.tavily.com/search")
+            .header("Authorization", "Bearer $key")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        val (code, body) = execute(request)
+        if (code !in 200..299) {
+            throw IllegalStateException("Tavily HTTP $code: ${body.take(200)}")
+        }
+        val results = JSONObject(body).optJSONArray("results") ?: return emptyList()
+        val out = mutableListOf<SearchResult>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            val link = item.optString("url").trim()
+            if (title.isBlank() || link.isBlank()) continue
+            out += SearchResult(title, link, item.optString("content").trim())
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun brave(query: String, limit: Int): List<SearchResult> {
+        val key = SettingsManager.searchApiKey
+        if (key.isBlank()) {
+            throw IllegalStateException("Brave API key is not set (Settings → Web search)")
+        }
+        val url = "https://api.search.brave.com/res/v1/web/search?q=" +
+            URLEncoder.encode(query, "UTF-8") + "&count=$limit"
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("X-Subscription-Token", key)
+            .build()
+        val (code, body) = execute(request)
+        if (code !in 200..299) {
+            throw IllegalStateException("Brave HTTP $code: ${body.take(200)}")
+        }
+        val web = JSONObject(body).optJSONObject("web") ?: return emptyList()
+        val results = web.optJSONArray("results") ?: return emptyList()
+        val out = mutableListOf<SearchResult>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            val link = item.optString("url").trim()
+            if (title.isBlank() || link.isBlank()) continue
+            out += SearchResult(title, link, item.optString("description").trim())
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun serper(query: String, limit: Int): List<SearchResult> {
+        val key = SettingsManager.searchApiKey
+        if (key.isBlank()) {
+            throw IllegalStateException("Serper API key is not set (Settings → Web search)")
+        }
+        val payload = JSONObject().apply {
+            put("q", query)
+            put("num", limit)
+        }
+        val request = Request.Builder()
+            .url("https://google.serper.dev/search")
+            .header("X-API-KEY", key)
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        val (code, body) = execute(request)
+        if (code !in 200..299) {
+            throw IllegalStateException("Serper HTTP $code: ${body.take(200)}")
+        }
+        val results = JSONObject(body).optJSONArray("organic") ?: return emptyList()
+        val out = mutableListOf<SearchResult>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            val link = item.optString("link").trim()
+            if (title.isBlank() || link.isBlank()) continue
+            out += SearchResult(title, link, item.optString("snippet").trim())
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun execute(request: Request): Pair<Int, String> {
+        return client.newCall(request).execute().use { response ->
+            response.code to (response.body?.string() ?: "")
+        }
+    }
 
     suspend fun fetch(url: String, maxChars: Int = 8000, rawHtml: Boolean = false): String =
         withContext(Dispatchers.IO) {
