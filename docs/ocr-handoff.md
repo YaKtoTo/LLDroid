@@ -1,9 +1,10 @@
 # OCR Handoff — состояние на конец дня 14.10.2026
 
 ## Статус
-Зрение через Tesseract НЕ работает: движок инициализируется, кадры живые,
-но `getResultIterator()` всегда null → «(OCR не нашёл текст)» во всех приложениях.
-Фикс отложен на завтра («на свежую голову»).
+
+Исправлено: перед `resultIterator` вызывается `getUTF8Text()`; если итератор
+всё ещё null, возвращается plain-текст. OCR доступен агенту как инструмент
+`ocr` (не как глобальный режим зрения).
 
 ## Доказательства (сохранены)
 - Лог: `C:\WorkData\LLDroid\lldroid_debug.log` (412 КБ, gitignored).
@@ -35,8 +36,8 @@
 
 ## Прочее (не забыть)
 - `verify()` инвалидирует OCR-кэш (`invalidateCache`) — кэш TTL 1500мс только для подряд идущих чтений.
-- `saveDebugShot` за флагом `DEBUG_SHOT = true` — выключить, когда OCR заработает.
-- Статус Tesseract в настройках честный (Idle/Downloading/Ready/Failed).
+- `saveDebugShot` за флагом `DEBUG_SHOT = false`.
+- Статус Tesseract доступен внутри `TesseractVisionProvider.statusState`; в UI режимов больше нет.
 - `ChatStore` пишет историю в `filesDir/chat_history.json` (атомарно, на IO).
 - Устройство: Xiaomi Poco X6 Pro, `MJIJJBCQYTQKT45P`, ADB по USB; VPN на телефоне должен быть ВЫКЛЮЧЕН (мёртвый туннель ронял DNS).
 - Сборка только JDK 17 (`JAVA_HOME=...jdk-17.0.17.10-hotspot`), `--no-daemon`.

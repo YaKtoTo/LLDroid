@@ -52,11 +52,11 @@ The project consists of two independent parts.
 - Material Expressive 3, predictive back, smooth screen transitions.
 - Floating status bubble over other apps: spinner while running, done when finished.
 
-### Vision and actions
+### Observation and actions
 
-- Accessibility tree: text, classes, resource IDs, bounds.
-- Screenshots and on-device OCR (Tesseract, rus+eng).
-- Taps, swipes, text input, system keys, app launches, file access.
+- Default observation: a compact accessibility tree with text, classes, resource IDs and bounds.
+- The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, or a multimodal `see` call for image-capable providers.
+- Screenshots as artifacts, taps, swipes, text input, system keys, app launches, file access.
 - Shell with three backends: plain, root (`su`), and Shizuku (shell UID). Privileges escalate automatically for `logcat`.
 
 ### Privacy
@@ -235,7 +235,7 @@ LLDroid/
 | [docs/technical-specification.md](docs/technical-specification.md) | Technical specification and architecture |
 | [docs/STATUS.md](docs/STATUS.md) | Current state and on-device verification |
 | [docs/roadmap.md](docs/roadmap.md) | Roadmap |
-| [docs/vision-options.md](docs/vision-options.md) | Vision options |
+| [docs/vision-options.md](docs/vision-options.md) | Vision tools chosen by the agent |
 | [docs/ocr-handoff.md](docs/ocr-handoff.md) | OCR notes |
 | [docs/connector/README.ru.md](docs/connector/README.ru.md) | Remote connector overview |
 | [docs/connector/protocol.md](docs/connector/protocol.md) | LACP 0.1 method reference |
@@ -246,9 +246,8 @@ LLDroid/
 
 ## Limitations
 
-- Some LLM APIs do not accept images, so OCR runs on-device.
-- Tesseract OCR is experimental; Accessibility is the primary vision mode.
-- Shizuku and Vision LLM modes are disabled in settings until implemented.
+- The `see` tool works only with image-capable providers; DeepSeek falls back to OCR or the UI tree.
+- The default observation is the accessibility tree; OCR and the full tree are opt-in tools chosen by the agent.
 - The Python core and the Android app are independent control paths.
 - The remote connector is opt-in; input and shell permissions are separate, shell is off by default.
 

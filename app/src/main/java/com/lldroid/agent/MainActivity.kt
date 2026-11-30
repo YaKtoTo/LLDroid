@@ -33,8 +33,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -55,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import kotlin.math.roundToInt
@@ -266,7 +263,6 @@ fun MainScreen(
     val isRunning = AgentSession.isRunning
     var input by remember { mutableStateOf("") }
     val agentManager = remember(ctx) { AgentManager(ctx) }
-    val mode = SettingsManager.visionMode
     val listState = rememberLazyListState()
     var stickToBottom by remember { mutableStateOf(true) }
 
@@ -375,17 +371,6 @@ fun MainScreen(
                         )
                     }
                 }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    AppText.visionChip(mode.label),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                )
             }
 
             val serviceReady = LldroidAccessibilityService.instance != null
@@ -752,8 +737,6 @@ fun ChatBubble(msg: ChatMessage) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
-    var selected by remember { mutableStateOf(SettingsManager.visionMode) }
-
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -796,105 +779,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                AppText.t("Режим зрения"),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                AppText.t("Как агент видит экран. Меняй, если элементы не находятся."),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             val context = LocalContext.current
-            Column(modifier = Modifier.selectableGroup()) {
-                VisionMode.entries.forEach { mode ->
-                    val implemented = mode == VisionMode.A11Y || mode == VisionMode.TESSERACT
-                    val status = when (mode) {
-                        VisionMode.A11Y -> AppText.t("Активен")
-                        VisionMode.SHIZUKU -> AppText.t("Не реализовано")
-                        VisionMode.TESSERACT -> when (val s = TesseractVisionProvider.statusState.value) {
-                            TesseractVisionProvider.Status.Idle -> AppText.t("Не запущен")
-                            TesseractVisionProvider.Status.Downloading ->
-                                AppText.t("Скачивание данных…")
-                            TesseractVisionProvider.Status.Ready -> AppText.t("Готов")
-                            is TesseractVisionProvider.Status.Failed ->
-                                AppText.f("Ошибка: {0}", s.msg.take(60))
-                        }
-                        VisionMode.VISION_LLM -> AppText.t("Не реализовано")
-                    }
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .selectable(
-                                selected = selected == mode,
-                                enabled = implemented,
-                                onClick = {
-                                    selected = mode
-                                    SettingsManager.visionMode = mode
-                                    if (mode == VisionMode.TESSERACT) {
-                                        TesseractVisionProvider.init(context)
-                                    }
-                                },
-                                role = Role.RadioButton,
-                            ),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (selected == mode)
-                                MaterialTheme.colorScheme.primaryContainer
-                            else
-                                MaterialTheme.colorScheme.surfaceVariant,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    mode.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                RadioButton(
-                                    selected = selected == mode,
-                                    onClick = null,
-                                    enabled = implemented,
-                                )
-                            }
-                            Text(
-                                mode.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text(
-                                    text = status,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 "API",

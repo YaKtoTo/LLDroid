@@ -27,8 +27,6 @@ import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class LldroidAccessibilityService : AccessibilityService() {
 
@@ -81,36 +79,9 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
 
     fun getUiSummary(): String {
-            return when (SettingsManager.visionMode) {
-                VisionMode.TESSERACT -> ocrSummary()
-                    ?: a11ySummary(AppText.t("(OCR недоступен — A11Y фолбек)"))
-                VisionMode.SHIZUKU -> a11ySummary(AppText.t("(Shizuku не реализован — A11Y фолбек)"))
-                VisionMode.VISION_LLM -> a11ySummary(
-                    AppText.t("(VisionLLM не реализован — A11Y фолбек)"),
-                )
-                VisionMode.A11Y -> a11ySummary(null)
-            }
-        }
+        return a11ySummary(null)
+    }
 
-        private fun ocrSummary(): String? {
-            val srv = instance ?: return null
-            TesseractVisionProvider.init(srv.applicationContext)
-            if (!TesseractVisionProvider.isReady) return null
-            var bmp: Bitmap? = null
-            val latch = CountDownLatch(1)
-            srv.takeScreenshotBitmap { b -> bmp = b; latch.countDown() }
-            latch.await(4, TimeUnit.SECONDS)
-            val bitmap = bmp
-            if (bitmap == null) {
-                Log.w("LLDroid", "ocrSummary: no bitmap from system screenshot")
-                return null
-            }
-            return try {
-                TesseractVisionProvider.getUiSummary(bitmap, srv.cacheDir)
-            } finally {
-                bitmap.recycle()
-            }
-        }
 
         private fun a11ySummary(note: String?): String {
             val srv = instance ?: return "(no service)"

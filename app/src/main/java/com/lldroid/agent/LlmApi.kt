@@ -45,8 +45,37 @@ object LlmApi {
             LlmProvider.CLAUDE -> claude(apiKey, model, messages, maxTokens)
             LlmProvider.GEMINI -> gemini(apiKey, model, messages, maxTokens)
         }
+        return send(provider, request)
+    }
 
-        Log.d("LLDroid", "LLM request: ${provider.id}/$model")
+    suspend fun describeImage(
+        provider: LlmProvider,
+        apiKey: String,
+        model: String,
+        prompt: String,
+        png: ByteArray,
+        maxTokens: Int = 512,
+    ): String {
+        if (provider == LlmProvider.DEEPSEEK) {
+            throw Exception(
+                AppText.f(
+                    "Провайдер {0} не поддерживает изображения. Используйте OCR или дерево UI.",
+                    provider.label,
+                ),
+            )
+        }
+        val base64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
+        val request = when (provider) {
+            LlmProvider.OPENAI -> openAiVision(apiKey, model, prompt, base64, maxTokens)
+            LlmProvider.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
+            LlmProvider.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
+            LlmProvider.DEEPSEEK -> error("unreachable")
+        }
+        return send(provider, request)
+    }
+
+    private suspend fun send(provider: LlmProvider, request: Request): String {
+        Log.d("LLDroid", "LLM request: ${provider.id}")
         val (code, body) = withContext(Dispatchers.IO) {
             client.newCall(request).execute().use { response ->
                 response.code to (response.body?.string() ?: "")
@@ -64,6 +93,105 @@ object LlmApi {
             throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
         }
         return text
+    }
+
+    private fun openAiVision(
+        apiKey: String,
+        model: String,
+        prompt: String,
+        base64: String,
+        maxTokens: Int,
+    ): Request {
+        val content = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", prompt))
+            .put(
+                JSONObject().put("type", "image_url").put(
+                    "image_url",
+                    JSONObject().put("url", "data:image/png;base64,$base64"),
+                ),
+            )
+        val messages = JSONArray().put(
+            JSONObject().put("role", "user").put("content", content),
+        )
+        return openAiCompatible(
+            "https://api.openai.com/v1/chat/completions",
+            apiKey,
+            model,
+            messages,
+            maxTokens,
+        )
+    }
+
+    private fun claudeVision(
+        apiKey: String,
+        model: String,
+        prompt: String,
+        base64: String,
+        maxTokens: Int,
+    ): Request {
+        val content = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", prompt))
+            .put(
+                JSONObject().put("type", "image").put(
+                    "source",
+                    JSONObject().apply {
+                        put("type", "base64")
+                        put("media_type", "image/png")
+                        put("data", base64)
+                    },
+                ),
+            )
+        val messages = JSONArray().put(
+            JSONObject().put("role", "user").put("content", content),
+        )
+        val body = JSONObject().apply {
+            put("model", model)
+            put("max_tokens", maxTokens)
+            put("messages", messages)
+        }.toString().toRequestBody(jsonMediaType)
+        return Request.Builder().url("https://api.anthropic.com/v1/messages")
+            .addHeader("x-api-key", apiKey)
+            .addHeader("anthropic-version", "2023-06-01")
+            .addHeader("Content-Type", "application/json")
+            .post(body)
+            .build()
+    }
+
+    private fun geminiVision(
+        apiKey: String,
+        model: String,
+        prompt: String,
+        base64: String,
+        maxTokens: Int,
+    ): Request {
+        val parts = JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(
+                JSONObject().put(
+                    "inlineData",
+                    JSONObject().apply {
+                        put("mimeType", "image/png")
+                        put("data", base64)
+                    },
+                ),
+            )
+        val contents = JSONArray().put(
+            JSONObject().put("role", "user").put("parts", parts),
+        )
+        val body = JSONObject().apply {
+            put("contents", contents)
+            put("generationConfig", JSONObject().put("maxOutputTokens", maxTokens))
+        }.toString().toRequestBody(jsonMediaType)
+        val modelPath = URLEncoder.encode(model.removePrefix("models/"), "UTF-8")
+        return Request.Builder()
+            .url(
+                "https://generativelanguage.googleapis.com/v1beta/models/" +
+                    "$modelPath:generateContent",
+            )
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(body)
+            .build()
     }
 
     private fun openAiCompatible(

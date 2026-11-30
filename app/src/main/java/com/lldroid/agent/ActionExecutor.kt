@@ -400,12 +400,9 @@ object ActionExecutor {
         }
     }
 
-    /**
-     * Пиксельный скриншот текущего экрана в PNG. Работает при любом режиме зрения.
-     * Возвращает абсолютный путь или "" при ошибке.
-     */
-    fun saveScreenshot(explicitPath: String): String {
-        val srv = a11y ?: return ""
+    /** Снимок экрана в Bitmap. Вызывающий обязан recycle(). */
+    fun captureScreenshotBitmap(timeoutMs: Long = 4000L): Bitmap? {
+        val srv = a11y ?: return null
         var bmp: Bitmap? = null
         val latch = CountDownLatch(1)
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -417,10 +414,18 @@ object ActionExecutor {
             bmp = b
             latch.countDown()
         }
-        val ok = latch.await(4, TimeUnit.SECONDS)
+        val ok = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         timedOut.set(true)
-        if (!ok) return ""
-        val bitmap = bmp ?: return ""
+        return if (ok) bmp else null
+    }
+
+    /**
+     * Пиксельный скриншот текущего экрана в PNG.
+     * Возвращает абсолютный путь или "" при ошибке.
+     */
+    fun saveScreenshot(explicitPath: String): String {
+        val srv = a11y ?: return ""
+        val bitmap = captureScreenshotBitmap() ?: return ""
         return try {
             val ts = System.currentTimeMillis()
             val hasAllFiles = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&

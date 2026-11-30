@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -40,12 +41,18 @@ You have these tools — reply with ONE tool call per message:
 - launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - wait {"ms":int} — pause
 - shell {"cmd":str} — /bin/sh -c, cwd is the app files dir, timeout 15s (exit 124), stdout+stderr (stderr is never hidden). Non-interactive: no su/sudo/mount/reboot, no writing outside cwd except reading /sdcard (EACCES there means missing permission — reply, don't retry). `logcat` auto-escalates via root/Shizuku when enabled in Settings; without them it shows only this app's logs. Useful diagnostic commands that work: dumpsys, pm, getprop, ls/cat on /sdcard.
-- screenshot {"path":str?} — save a pixel-perfect PNG of the current screen, returns the saved path. Works in ANY vision mode. Remember this ability — use it to preserve error dialogs, images or anything OCR might miss, BEFORE it disappears. Default path goes to Download (or app files).
+- screenshot {"path":str?} — save a pixel-perfect PNG of the current screen, returns the saved path. Always available. Remember this ability — use it to preserve error dialogs, images or anything OCR might miss, BEFORE it disappears. Default path goes to Download (or app files).
+- ocr {} — run on-device OCR on a fresh screenshot and return text fragments with coordinates. Use it when the accessibility tree lacks text or labels.
+- ui_tree {} — return the full accessibility tree XML. Use it when the compact tree is not detailed enough.
+- see {"question":str?} — ask the selected multimodal LLM to look at a fresh screenshot and answer a question about the visual layout, icons or images. Works only with image-capable providers; otherwise use ocr/ui_tree.
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
+By default every step includes a compact accessibility tree. Use the extra observation tools (ocr, ui_tree, see) only when that tree is not enough.
+
 Rules:
 - If the goal is a question, explanation or chit-chat, use reply (in $language). NEVER operate the phone for conversation.
+- Observation tool results (ocr, ui_tree, see) are delivered to you, not posted as chat messages. Do not try to make them visible in your own UI; answer the user with reply/done and include the relevant text.
 - You live inside the LLDroid app (package com.lldroid.agent). NEVER tap or type into your own window (no tap/input_text on com.lldroid.agent) — your answers reach the user ONLY through reply/done, never through input_text.
 - Ignore your own status bubble: a small LLDroid indicator may float in a screen corner (package com.lldroid.agent). It is YOURS — never tap it, never mention it. It does not block touches outside its tiny area.
 - You execute tasks on the device. Do NOT diagnose, debug or "repair" the LLDroid app itself, its permissions, vision or settings — that is the developer's job. If something in the app looks broken, just tell the user via reply.
@@ -55,7 +62,7 @@ After each tool you get its result plus a fresh UI snapshot. Elements look like:
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|screenshot|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|screenshot|ocr|ui_tree|see|done|reply","params":{...}}
 """.trimIndent()
     }
 
@@ -175,6 +182,39 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     continue
                 }
 
+                if (actionName == "ocr") {
+                    val (ok, text) = runOcr()
+                    onEvent(AgentEvent.ToolCall("ocr", text.take(120), ok))
+                    messages.put(msg("user", "OCR result:\n${text.take(6000)}"))
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "ui_tree") {
+                    val xml = fullUiTree()
+                    val ok = xml.isNotBlank() &&
+                        xml != AppText.t("Дерево UI недоступно")
+                    onEvent(AgentEvent.ToolCall("ui_tree", "${xml.length} chars", ok))
+                    messages.put(msg("user", "Full UI tree XML:\n${xml.take(8000)}"))
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "see") {
+                    val question = params.optString(
+                        "question",
+                        "Describe the current Android screen: visible text, important " +
+                            "controls, icons and their approximate positions.",
+                    )
+                    val (ok, text) = runVision(question)
+                    onEvent(
+                        AgentEvent.ToolCall("see(\"${short(question)}\")", text.take(120), ok),
+                    )
+                    messages.put(msg("user", "Vision result:\n$text"))
+                    actionsDone++
+                    continue
+                }
+
                 if (actionName == "shell") {
                     val cmd = params.optString("cmd")
                     val cwd = try {
@@ -240,6 +280,65 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
 
     private var lastTreeHash: Int? = null
     private var lastTreePkg: String? = null
+
+    private suspend fun runOcr(): Pair<Boolean, String> {
+        val srv = LldroidAccessibilityService.instance
+            ?: return false to AppText.t("Служба доступности недоступна")
+        val ready = TesseractVisionProvider.awaitReady(srv.applicationContext)
+        if (!ready) {
+            return false to AppText.f(
+                "OCR не готов: {0}",
+                TesseractVisionProvider.statusText(),
+            )
+        }
+        TesseractVisionProvider.invalidateCache()
+        val bitmap = ActionExecutor.captureScreenshotBitmap()
+            ?: return false to AppText.t("Не удалось получить скриншот")
+        return try {
+            true to TesseractVisionProvider.getUiSummary(bitmap, srv.cacheDir)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun fullUiTree(): String {
+        val xml = LldroidAccessibilityService.getUiTree()
+        return if (xml.isBlank()) AppText.t("Дерево UI недоступно") else xml.take(8000)
+    }
+
+    private suspend fun runVision(question: String): Pair<Boolean, String> {
+        val srv = LldroidAccessibilityService.instance
+            ?: return false to AppText.t("Служба доступности недоступна")
+        val bitmap = ActionExecutor.captureScreenshotBitmap()
+            ?: return false to AppText.t("Не удалось получить скриншот")
+        val png = try {
+            val out = ByteArrayOutputStream()
+            if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) {
+                return false to AppText.t("Не удалось закодировать скриншот")
+            }
+            out.toByteArray()
+        } finally {
+            bitmap.recycle()
+        }
+        val provider = SettingsManager.llmProvider
+        val apiKey = SettingsManager.apiKey(provider)
+        if (apiKey.isBlank()) {
+            return false to AppText.f(
+                "API-ключ {0} не задан. Откройте Настройки → API, выберите провайдера и " +
+                    "сохраните ключ.",
+                provider.label,
+            )
+        }
+        val model = SettingsManager.model(provider)
+        return try {
+            true to LlmApi.describeImage(provider, apiKey, model, question, png, 512)
+        } catch (e: Exception) {
+            false to AppText.f(
+                "Зрение недоступно: {0}. Используйте OCR или дерево UI.",
+                e.message ?: "",
+            )
+        }
+    }
 
     private fun screenChanged(): Boolean {
         val cur = LldroidAccessibilityService.getUiTree()
@@ -312,6 +411,9 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
         "wait" -> "wait(${params.optLong("ms")}ms)"
         "shell" -> "shell(\"${short(params.optString("cmd"))}\")"
         "screenshot" -> "screenshot"
+        "ocr" -> "ocr"
+        "ui_tree" -> "ui_tree"
+        "see" -> "see(\"${short(params.optString("question"))}\")"
         "press_recents" -> "press_recents"
         "done" -> "done"
         else -> "$name()"

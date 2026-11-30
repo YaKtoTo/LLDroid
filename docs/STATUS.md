@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-CI на GitHub Actions (ядро, коннектор, Android) и английское описание репозитория
+Инструменты зрения: A11Y-дерево по умолчанию, `ocr`/`ui_tree`/`see` по выбору агента; режимы зрения удалены
 
 ## Что работает сейчас
 
@@ -30,7 +30,7 @@ CI на GitHub Actions (ядро, коннектор, Android) и английс
 | **Android App** | Чат-UI (OpenCode-стиль): история диалога, стриминг шагов агента, автопрокрутка; история диалога передаётся в промпты planner/executor | `app/.../MainActivity.kt`, `ChatModels.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
-| **Android App** | Зрение: Tesseract OCR (rus+eng) вместо ML Kit; кадры через системный `takeScreenshot()`; честный статус; фолбек A11Y; починка обхода дерева; `screenChanged` по хэшу | `TesseractVisionProvider.kt`, `LldroidAccessibilityService.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM, если провайдер поддерживает изображения); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | tessdata (rus+eng, 7.6 МБ) вшиты в APK (`assets/tessdata`), скачивание — только запасной путь | `assets/tessdata/`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Движок Tesseract4Android 4.9.0 (Tesseract 5.5.1 LSTM) через JitPack: tess-two 9.1.0 содержал Tesseract 3.05 без LSTM и молча не грузил fast-модели | `app/build.gradle.kts`, `settings.gradle.kts`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Разделение thinking/ответа (схлопывающийся «Ход мыслей»); действие `reply` для диалога; запрет трогать свой UI (без указаний про HOME — модель решает сама); короткие заголовки tool-карточек | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
@@ -52,7 +52,7 @@ CI на GitHub Actions (ядро, коннектор, Android) и английс
 | **Android App** | Фиксы по аудиту 30.11: снимок при debounce-сохранении и flush (не теряем хвост/чужой чат), hasUser-флаг и атомарные записи с уникальным tmp, сила стека (snapTo(0) после pop, скрим между слоями), автоскролл к низу по stickToBottom, ToolCard/группы на rememberSaveable, фиксы inputText/Shizuku workDir/root-кэш, POST_NOTIFICATIONS, ключ API вне исходников | `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt`, `ActionExecutor.kt`, `ShizukuBridge.kt`, `LldroidAccessibilityService.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Мультипровайдерный API: выбор Gemini/Claude/OpenAI/DeepSeek, отдельный ключ и модель для каждого, миграция старого ключа в слот DeepSeek; клиент `LlmApi` с разными форматами запросов и разбором ответов; `.env` по умолчанию `deepseek` | `LlmProvider.kt`, `LlmApi.kt`, `AgentCore.kt`, `SettingsManager.kt`, `MainActivity.kt`, `.env.example`, `src/config.py` | ✅ |
 | **Инфра** | GitHub Actions CI: Python core (ruff/mypy/pytest), connector SDK (ruff/mypy/pytest), Android `assembleDebug` на JDK 17 + artifact APK; badge в README | `.github/workflows/ci.yml` | ✅ |
-| **Android App** | Локализация RU/EN: переключатель в настройках, строковый каталог `AppText`, перевод всего UI, чат-лейблов, ошибок, тостов и уведомлений; ответы агента и финальные итоги следуют выбранному языку; выбор сохраняется в prefs | `Localization.kt`, `MainActivity.kt`, `AgentCore.kt`, `ChatBlocks.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `VisionMode.kt`, `connector/` | ✅ |
+| **Android App** | Локализация RU/EN: переключатель в настройках, строковый каталог `AppText`, перевод всего UI, чат-лейблов, ошибок, тостов и уведомлений; ответы агента и финальные итоги следуют выбранному языку; выбор сохраняется в prefs | `Localization.kt`, `MainActivity.kt`, `AgentCore.kt`, `ChatBlocks.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `connector/` | ✅ |
 | **Android App** | Коннектор LACP 0.1: foreground-сервис, исходящий WSS, JSON-RPC 2.0, pairing-код 5 мин, device token в Android Keystore, `ui.snapshot` с redaction, screenshot-артефакты с SHA-256, tap/longPress/swipe/text/key/launch, plain shell по разрешению, события, rate limit, аудит, локальный стоп | `connector/ConnectorService.kt`, `ConnectorSession.kt`, `ConnectorSnapshot.kt`, `ConnectorSettings.kt`, `ConnectorPolicy.kt`, `ConnectorArtifacts.kt`, `ConnectorAudit.kt`, `ConnectorModels.kt`, `ConnectorSettingsSection.kt`, `AndroidManifest.xml` | ✅ |
 | **Connector SDK** | Python host adapter: WebSocket-сервер, typed models, token store 0600, CLI (pair/probe/snapshot/capture/tap/shell/serve), 6 integration-тестов с mock-устройством; проверено на телефоне через adb reverse (pairing, snapshot, tap, PNG+SHA-256, shell getprop) | `connector/python/`, `connector/protocol/` | ✅ |
 | **Инфра** | Старый HTTP-сервер (`src/main.py --server`) и `scripts/start_server.sh` удалены; коннектор заменяет его как единственный удалённый интерфейс | `src/main.py`, `scripts/` | ✅ |
@@ -60,7 +60,7 @@ CI на GitHub Actions (ядро, коннектор, Android) и английс
 | **Android App** | Настройки доступа: Root/Shizuku-тоглы активны только при реально доступном бэкенде (иначе выключены и показывают статус); API-ключ вводится в приложении (Настройки → API, SharedPreferences) и не хранится в коде/APK; поле ввода многострочное — Enter переносит строку, отправка только кнопкой; баннер службы доступности реактивный | `SettingsManager.kt`, `MainActivity.kt`, `AgentCore.kt`, `LldroidAccessibilityService.kt` | ✅ |
 | **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ChatStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
-| **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |
+| **Android App** | Material Expressive 3, AnimatedContent-переходы | `ui/theme/Theme.kt`, `MainActivity.kt` | ✅ |
 
 ## Конфигурация окружения
 
@@ -123,7 +123,7 @@ CI на GitHub Actions (ядро, коннектор, Android) и английс
 - **6 integration-тестов коннектора** (`pytest connector/python/tests -q`)
 - **ruff**: ошибок нет (ядро и коннектор)
 - **mypy**: ошибок нет (ядро и коннектор)
-- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке.
+- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст.
 
 ## Ближайшие шаги по роадмапу
 

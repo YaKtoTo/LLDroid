@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 
 object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
-    private const val KEY_VISION_MODE = "vision_mode"
     private const val KEY_ACTION_LIMIT = "action_limit"
     private const val KEY_USE_ROOT = "use_root"
     private const val KEY_USE_SHIZUKU = "use_shizuku"
@@ -29,27 +28,6 @@ object SettingsManager {
     }
 
     val isInitialized: Boolean get() = ::prefs.isInitialized
-
-    var visionMode: VisionMode
-        get() {
-            try {
-                if (!isInitialized) return VisionMode.A11Y
-                val name = prefs.getString(KEY_VISION_MODE, VisionMode.A11Y.name)
-                    ?: return VisionMode.A11Y
-                val mode = VisionMode.valueOf(name)
-                // Нереализованные режимы больше не выбираемы — откатываемся на A11Y.
-                return if (mode == VisionMode.SHIZUKU || mode == VisionMode.VISION_LLM) {
-                    VisionMode.A11Y
-                } else {
-                    mode
-                }
-            } catch (_: Exception) {
-                return VisionMode.A11Y
-            }
-        }
-        set(value) {
-            prefs.edit().putString(KEY_VISION_MODE, value.name).apply()
-        }
 
     var actionLimit: Int
         get() {

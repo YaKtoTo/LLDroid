@@ -42,9 +42,6 @@ object AppText {
         return text
     }
 
-    fun visionChip(label: String): String =
-        if (isRu) "Зрение: $label" else "Vision: $label"
-
     fun pluralRu(n: Int, one: String, few: String, many: String): String {
         val d = n % 10
         val dd = n % 100
@@ -90,6 +87,9 @@ object AppText {
             "swipe" -> t("Свайп")
             "shell" -> t("Оболочка")
             "screenshot" -> t("Скриншот")
+            "ocr" -> "OCR"
+            "ui_tree" -> t("Дерево UI")
+            "see" -> t("Зрение LLM")
             "launch_app" -> t("Запуск")
             "input_text" -> t("Ввод")
             "press_key" -> t("Клавиша")
@@ -132,14 +132,6 @@ object AppText {
         // Settings
         "Настройки" to "Settings",
         "Язык" to "Language",
-        "Режим зрения" to "Vision mode",
-        "Как агент видит экран. Меняй, если элементы не находятся." to
-            "How the agent sees the screen. Change this if elements are not found.",
-        "Активен" to "Active",
-        "Не реализовано" to "Not implemented",
-        "Не запущен" to "Not running",
-        "Скачивание данных…" to "Downloading data…",
-        "Готов" to "Ready",
         "Ошибка: {0}" to "Error: {0}",
         "Ключи хранятся локально на устройстве и не попадают в APK. " +
             "Выберите провайдера и сохраните его ключ." to
@@ -170,30 +162,13 @@ object AppText {
             "ADB shell rights without root. Requires the Shizuku app.",
         "О программе" to "About",
 
-        // Vision modes
-        "Сервис доступности" to "Accessibility service",
-        "Стандартное дерево UI через AccessibilityService: текст, кнопки, координаты. " +
-            "На части прошивок может быть урезано — компенсируется контурами и OCR." to
-            "Standard UI tree via AccessibilityService: text, buttons, coordinates. " +
-            "Some ROMs expose a reduced tree; contours and OCR compensate.",
-        "Полное дерево UI через uiautomator dump. Нужен установленный Shizuku и одно " +
-            "ADB-разрешение. Лучшее качество. Пока не реализовано." to
-            "Full UI tree via uiautomator dump. Requires Shizuku and one ADB permission. " +
-            "Best quality. Not implemented yet.",
-        "Скриншот + локальное OCR с поддержкой русского (rus+eng). Языковые данные " +
-            "скачиваются один раз (~6 МБ)." to
-            "Screenshot + on-device OCR with Russian support (rus+eng). Language data " +
-            "is downloaded once (~6 MB).",
-        "Скриншот → DeepSeek/Gemini/GPT-4V. Тратит токены (~1–3 с на кадр), нужен " +
-            "интернет. Пока не реализовано." to
-            "Screenshot → DeepSeek/Gemini/GPT-4V. Uses tokens (~1–3 s per frame), " +
-            "requires internet. Not implemented yet.",
-
         // Chat activity
         "Тап" to "Tap",
         "Свайп" to "Swipe",
         "Оболочка" to "Shell",
         "Скриншот" to "Screenshot",
+        "Дерево UI" to "UI tree",
+        "Зрение LLM" to "Vision",
         "Запуск" to "Launch",
         "Ввод" to "Input",
         "Клавиша" to "Key",
@@ -216,6 +191,15 @@ object AppText {
         "Не удалось подтвердить результат за {0} шагов. Проверьте экран вручную." to
             "Could not confirm the result in {0} steps. Check the screen manually.",
         "без пояснения" to "no reason",
+        "Служба доступности недоступна" to "Accessibility service is unavailable",
+        "Не удалось получить скриншот" to "Failed to capture a screenshot",
+        "Не удалось закодировать скриншот" to "Failed to encode the screenshot",
+        "OCR не готов: {0}" to "OCR is not ready: {0}",
+        "Дерево UI недоступно" to "UI tree is unavailable",
+        "Зрение недоступно: {0}. Используйте OCR или дерево UI." to
+            "Vision is unavailable: {0}. Use OCR or the UI tree.",
+        "Провайдер {0} не поддерживает изображения. Используйте OCR или дерево UI." to
+            "{0} does not support images. Use OCR or the UI tree.",
         "API-ключ {0} не задан. Откройте Настройки → API, выберите провайдера и " +
             "сохраните ключ." to
             "{0} API key is not set. Open Settings → API, choose a provider and save the key.",
@@ -241,10 +225,6 @@ object AppText {
         "(OCR ошибка: нет результата)" to "(OCR error: no result)",
         "(OCR не нашёл текст)" to "(OCR found no text)",
         "(OCR ошибка: {0})" to "(OCR error: {0})",
-        "(OCR недоступен — A11Y фолбек)" to "(OCR unavailable — A11Y fallback)",
-        "(Shizuku не реализован — A11Y фолбек)" to "(Shizuku not implemented — A11Y fallback)",
-        "(VisionLLM не реализован — A11Y фолбек)" to
-            "(VisionLLM not implemented — A11Y fallback)",
 
         // Connector
         "Подключение…" to "Connecting…",
