@@ -1,0 +1,164 @@
+# LLDroid Connector
+
+Reference host adapter for the **LLDroid Agent Connector Protocol (LACP) 0.1**.
+
+The Android app opens an outgoing WebSocket to this host. The host authenticates the device with a one-time pairing code or a stored token, then exposes typed commands to an external agent. The device remains the executor: the host does not plan, does not call an LLM and does not need an LLM key.
+
+```text
+External agent
+     |
+     | Python SDK / CLI
+     v
+ConnectorHost (this package)  <--- outgoing WSS ---  LLDroid Android app
+     |                                                   |
+     +--- ui.snapshot / screen.capture                   +--- AccessibilityService
+     +--- input.* / app.*                                +--- ActionExecutor
+     +--- shell.exec (opt-in)                            +--- audited local policy
+```
+
+## Requirements
+
+- Python 3.11+
+- `websockets>=13`
+- LLDroid 0.2.0+ with the connector enabled
+
+## Install
+
+```bash
+cd connector/python
+python -m venv .venv
+.venv/Scripts/activate            # Windows
+# source .venv/bin/activate       # Linux / macOS
+pip install -e .
+```
+
+For tests:
+
+```bash
+pip install -e ".[dev]"
+pytest tests -q
+```
+
+## Device setup
+
+1. Open LLDroid → menu → Settings → Connector.
+2. Set the host URL:
+   - `wss://your-host.example/connector` for a TLS host;
+   - `ws://127.0.0.1:8765` for a local debug host over `adb reverse`.
+3. Enable **Allow control** for `input.*` and `app.launch`.
+4. Enable **Allow shell** only if the external agent needs it.
+5. Tap **New code** and start the connector.
+
+## Pair the device
+
+```bash
+lldroid-connector pair --port 8765 --pairing-code 123456
+```
+
+The device issues a token and the host stores it in `~/.lldroid/connector.json`
+with mode `0600`. Pass `--token-file` to use another path. The token can be
+revoked at any time in LLDroid settings.
+
+## CLI
+
+```bash
+# Print hello, device.info and accessibility status
+lldroid-connector probe --port 8765
+
+# Print a structured UI snapshot
+lldroid-connector snapshot --max-nodes 80
+
+# PNG screenshot (artifact is downloaded in chunks and checked by SHA-256)
+lldroid-connector capture --out screen.png
+
+# Tap after taking a fresh snapshot
+lldroid-connector tap --x 540 --y 1200
+
+# Plain shell, only if enabled on the device
+lldroid-connector shell --command "getprop ro.build.version.release"
+
+# Interactive session
+lldroid-connector serve --port 8765
+```
+
+Every command starts a short-lived host and waits for the device to reconnect.
+Use `serve` for a persistent session.
+
+### Local development over USB
+
+```bash
+adb reverse tcp:8765 tcp:8765
+lldroid-connector serve --bind 127.0.0.1 --port 8765
+```
+
+Set the device host URL to `ws://127.0.0.1:8765`. Cleartext is allowed only
+for `localhost`/`127.0.0.1`; everything else must use `wss://`.
+
+## Python API
+
+```python
+import asyncio
+
+from lldroid_connector import ConnectorHost
+
+
+async def main() -> None:
+    async with ConnectorHost(port=8765) as host:
+        session = await host.wait_for_device(timeout=120)
+        snapshot = await session.ui_snapshot(max_nodes=100)
+        print(snapshot.foreground_package, len(snapshot.nodes))
+
+        node = next((n for n in snapshot.nodes if n.clickable), None)
+        if node is not None:
+            x, y = node.bounds.center
+            await session.tap(snapshot.snapshot_id, x, y)
+
+        await session.screen_capture()  # PNG bytes + SHA-256
+        await session.stop()            # stops the connector on the device
+
+
+asyncio.run(main())
+```
+
+`ConnectorHost` accepts `token_file`, `pairing_code`, `ssl_context`,
+`event_handler` and `client_name`. `DeviceSession` exposes typed methods for
+`ui.snapshot`, `screen.capture`, `input.*`, `app.*`, `shell.exec`,
+`artifact.read` and `connector.stop`.
+
+## TLS
+
+The host is the TLS server. Pass a certificate and key:
+
+```bash
+lldroid-connector serve --port 8765 --certfile cert.pem --keyfile key.pem
+```
+
+The Android device verifies the certificate with the system trust store. For a
+private CA, install the CA on the device. `ws://` is accepted only for
+localhost or debug builds.
+
+## Security model
+
+- Pairing codes are six digits, one-time, and expire after five minutes.
+- Device tokens are stored in Android Keystore (AES/GCM), not plain preferences.
+- The host stores the token with `0600` permissions; there is no default token.
+- `input.*` and `shell.exec` are separate device-side permissions, off by default.
+- `shell.exec` is plain app UID only: no root, no Shizuku, dangerous commands blocked.
+- `ui.snapshot` redacts `isPassword` fields and includes a `protected` flag.
+- Requests are rate-limited; responses are not replayed; a new session gets a fresh cache.
+- Every action is written to a local JSON-lines audit log with sensitive parameters redacted.
+- Local stop in the notification closes the session immediately.
+
+## Tests
+
+The host adapter is covered by unit and integration tests with a mock device:
+
+```bash
+pytest connector/python/tests -q
+ruff check connector/python
+mypy connector/python/lldroid_connector
+```
+
+See [`docs/connector/protocol.md`](../docs/connector/protocol.md) for the full
+method reference and [`docs/connector/security.md`](../docs/connector/security.md)
+for the threat model.

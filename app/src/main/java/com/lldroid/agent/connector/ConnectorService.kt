@@ -1,0 +1,628 @@
+package com.lldroid.agent.connector
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.lldroid.agent.BuildConfig
+import com.lldroid.agent.LldroidAccessibilityService
+import com.lldroid.agent.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+
+enum class ConnectorState { OFF, CONNECTING, CONNECTED, ERROR }
+
+/**
+ * Foreground-сервис коннектора: исходящее WSS-соединение к хосту,
+ * JSON-RPC 2.0, один активный клиент, локальная остановка.
+ */
+class ConnectorService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var reconnectJob: Job? = null
+    private var helloTimeoutJob: Job? = null
+    private var eventJob: Job? = null
+    private var reconnectAttempt = 0
+    private var shuttingDown = false
+
+    @Volatile
+    private var webSocket: WebSocket? = null
+
+    @Volatile
+    private var session: ConnectorSession? = null
+
+    @Volatile
+    private var sessionSocket: WebSocket? = null
+
+    private val rateLimiter = ConnectorRateLimiter()
+    private val responseCache = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > 100
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val listener = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            Log.d("LLDroid", "connector: websocket open")
+            reconnectAttempt = 0
+            state = ConnectorState.CONNECTING
+            statusText = "Подключение…"
+            updateNotification()
+            helloTimeoutJob?.cancel()
+            helloTimeoutJob = scope.launch {
+                delay(10_000)
+                if (session == null) {
+                    Log.w("LLDroid", "connector: hello timeout")
+                    webSocket.close(4001, "hello timeout")
+                }
+            }
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) {
+                webSocket.close(1009, "frame too large")
+                return
+            }
+            val message = try {
+                JSONObject(text)
+            } catch (_: Exception) {
+                sendRaw(
+                    webSocket,
+                    """{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}""",
+                )
+                return
+            }
+            val method = message.optString("method", "")
+            val id = message.opt("id")
+            val params = message.optJSONObject("params") ?: JSONObject()
+            if (method.isBlank()) {
+                if (id != null) {
+                    sendRaw(
+                        webSocket,
+                        """{"jsonrpc":"2.0","id":${JSONObject.quote(id.toString())},""" +
+                            """"error":{"code":-32600,"message":"Invalid request"}}""",
+                    )
+                }
+                return
+            }
+            if (method == "connector.hello") {
+                handleHello(webSocket, id, params)
+                return
+            }
+            if (!rateLimiter.allow()) {
+                sendError(
+                    webSocket,
+                    id,
+                    ConnectorException(ConnectorErrors.RATE_LIMITED, "Too many requests", true),
+                )
+                return
+            }
+            val current = session
+            if (current == null || !current.authorized) {
+                sendError(
+                    webSocket,
+                    id,
+                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Authentication required"),
+                )
+                return
+            }
+            scope.launch { handleRequest(webSocket, current, id, method, params) }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            Log.d("LLDroid", "connector: websocket closed ($code)")
+            onDisconnected()
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            Log.w("LLDroid", "connector: websocket failure: ${t.message}")
+            onDisconnected()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ConnectorSettings.init(this)
+        ConnectorAudit.init(this)
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopConnector(local = true)
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                shuttingDown = false
+                ConnectorSettings.enabled = true
+                startForegroundCompat(notification("Подключение…"))
+                connect()
+                return START_NOT_STICKY
+            }
+        }
+        if (!ConnectorSettings.enabled) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForegroundCompat(notification("Подключение…"))
+        connect()
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        shuttingDown = true
+        reconnectJob?.cancel()
+        helloTimeoutJob?.cancel()
+        eventJob?.cancel()
+        try {
+            webSocket?.close(1000, "service destroyed")
+        } catch (_: Exception) {
+        }
+        webSocket = null
+        session = null
+        scope.cancel()
+        state = ConnectorState.OFF
+        statusText = "Выключен"
+        super.onDestroy()
+    }
+
+    private fun connect() {
+        if (shuttingDown || !ConnectorSettings.enabled) return
+        val url = try {
+            validatedUrl(ConnectorSettings.hostUrl)
+        } catch (e: ConnectorException) {
+            state = ConnectorState.ERROR
+            statusText = e.message
+            updateNotification()
+            return
+        }
+        state = ConnectorState.CONNECTING
+        statusText = "Подключение…"
+        updateNotification()
+        webSocket?.cancel()
+        webSocket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+    }
+
+    private fun handleHello(socket: WebSocket, id: Any?, params: JSONObject) {
+        if (params.optString("protocolVersion") != ConnectorProtocol.VERSION) {
+            sendError(
+                socket,
+                id,
+                ConnectorException(
+                    ConnectorErrors.UNSUPPORTED,
+                    "Unsupported protocol version; expected ${ConnectorProtocol.VERSION}",
+                ),
+            )
+            return
+        }
+        val existing = session
+        if (existing != null && existing.authorized) {
+            if (sessionSocket !== socket) {
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.BUSY, "Another client is connected", true),
+                )
+                scope.launch {
+                    delay(150)
+                    socket.close(4009, "busy")
+                }
+                return
+            }
+            sendResult(socket, id, existing.helloResult())
+            return
+        }
+        val candidate = ConnectorSession(this)
+        val token = try {
+            candidate.authenticate(params)
+        } catch (e: ConnectorException) {
+            sendError(socket, id, e)
+            scope.launch {
+                delay(200)
+                socket.close(4003, "unauthorized")
+            }
+            return
+        }
+        synchronized(responseCache) { responseCache.clear() }
+        ConnectorArtifacts.clear()
+        ConnectorSnapshot.reset()
+        session = candidate
+        sessionSocket = socket
+        helloTimeoutJob?.cancel()
+        state = ConnectorState.CONNECTED
+        statusText = "Подключено"
+        updateNotification()
+        sendResult(socket, id, candidate.helloResult(token))
+        ConnectorAudit.log(
+            "connector.hello",
+            id,
+            params,
+            true,
+            null,
+            0,
+        )
+        sendEvent("event.connection", JSONObject().put("status", "connected"))
+        startEventPolling()
+    }
+
+    private suspend fun handleRequest(
+        socket: WebSocket,
+        session: ConnectorSession,
+        id: Any?,
+        method: String,
+        params: JSONObject,
+    ) {
+        val cacheKey = id?.toString()
+        if (cacheKey != null) {
+            synchronized(responseCache) {
+                responseCache[cacheKey]?.let {
+                    sendRaw(socket, it)
+                    return
+                }
+            }
+        }
+        val started = System.currentTimeMillis()
+        try {
+            val result = withTimeout(ConnectorProtocol.REQUEST_TIMEOUT_MS.toLong()) {
+                session.handle(method, params)
+            }
+            val response = ConnectorErrors.result(id, result)
+            val text = response.toString()
+            if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) {
+                throw ConnectorException(
+                    ConnectorErrors.ARTIFACT_TOO_LARGE,
+                    "Response exceeds max frame; use artifact.read",
+                )
+            }
+            if (cacheKey != null) {
+                synchronized(responseCache) { responseCache[cacheKey] = text }
+            }
+            sendRaw(socket, text)
+            ConnectorAudit.log(
+                method,
+                id,
+                params,
+                true,
+                null,
+                System.currentTimeMillis() - started,
+            )
+            if (session.stopAfterResponse) {
+                scope.launch {
+                    delay(200)
+                    stopConnector(local = true)
+                }
+            }
+        } catch (e: ConnectorException) {
+            sendError(socket, id, e)
+            ConnectorAudit.log(
+                method,
+                id,
+                params,
+                false,
+                e.code,
+                System.currentTimeMillis() - started,
+            )
+        } catch (e: Exception) {
+            Log.w("LLDroid", "connector request $method failed: ${e.message}")
+            val error = ConnectorException(ConnectorErrors.INTERNAL, "Internal error")
+            sendError(socket, id, error)
+            ConnectorAudit.log(
+                method,
+                id,
+                params,
+                false,
+                error.code,
+                System.currentTimeMillis() - started,
+            )
+        }
+    }
+
+    private fun sendResult(socket: WebSocket, id: Any?, result: JSONObject) {
+        sendRaw(socket, ConnectorErrors.result(id, result).toString())
+    }
+
+    private fun sendError(socket: WebSocket, id: Any?, e: ConnectorException) {
+        sendRaw(socket, ConnectorErrors.toJson(id, e).toString())
+    }
+
+    private fun sendRaw(socket: WebSocket, text: String) {
+        try {
+            socket.send(text)
+        } catch (_: Exception) {
+            // Соединение уже закрыто.
+        }
+    }
+
+    private fun sendEvent(method: String, params: JSONObject) {
+        val socket = webSocket ?: return
+        if (session?.authorized != true) return
+        val text = ConnectorErrors.notification(method, params).toString()
+        if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) return
+        sendRaw(socket, text)
+    }
+
+    private fun onDisconnected() {
+        helloTimeoutJob?.cancel()
+        eventJob?.cancel()
+        val wasAuthorized = session?.authorized == true
+        session = null
+        sessionSocket = null
+        webSocket = null
+        ConnectorArtifacts.clear()
+        ConnectorSnapshot.reset()
+        if (wasAuthorized) {
+            // Событие disconnected отправить уже некуда: сокет закрыт.
+            Log.d("LLDroid", "connector: session closed")
+        }
+        if (shuttingDown || !ConnectorSettings.enabled) {
+            state = ConnectorState.OFF
+            statusText = "Выключен"
+            updateNotification()
+            return
+        }
+        state = ConnectorState.CONNECTING
+        statusText = "Переподключение…"
+        updateNotification()
+        scheduleReconnect()
+    }
+
+    private fun scheduleReconnect() {
+        if (reconnectJob?.isActive == true) return
+        val delayMs = min(30_000L, 1000L shl reconnectAttempt.coerceAtMost(5))
+        reconnectAttempt++
+        reconnectJob = scope.launch {
+            delay(delayMs)
+            if (ConnectorSettings.enabled && !shuttingDown) connect()
+        }
+    }
+
+    private fun startEventPolling() {
+        eventJob?.cancel()
+        eventJob = scope.launch {
+            var lastPackage = ""
+            var lastHash = 0
+            var lastAccessibility = true
+            while (isActive && session?.authorized == true) {
+                val service = LldroidAccessibilityService.instance
+                val available = service != null
+                if (available != lastAccessibility) {
+                    lastAccessibility = available
+                    sendEvent(
+                        "event.accessibilityChanged",
+                        JSONObject().put("available", available),
+                    )
+                }
+                if (available) {
+                    val pkg = currentPackage()
+                    if (pkg != lastPackage) {
+                        lastPackage = pkg
+                        sendEvent(
+                            "event.foregroundAppChanged",
+                            JSONObject().apply {
+                                put("package", pkg)
+                                put("activity", JSONObject.NULL)
+                            },
+                        )
+                    }
+                    val hash = try {
+                        LldroidAccessibilityService.getUiSummary().hashCode()
+                    } catch (_: Exception) {
+                        0
+                    }
+                    if (hash != lastHash) {
+                        lastHash = hash
+                        sendEvent(
+                            "event.screenChanged",
+                            JSONObject().apply {
+                                put("foregroundPackage", pkg)
+                                put("treeHash", hash.toString())
+                            },
+                        )
+                    }
+                }
+                delay(1500)
+            }
+        }
+    }
+
+    private fun currentPackage(): String {
+        val service = LldroidAccessibilityService.instance ?: return ""
+        val root = service.rootInActiveWindow ?: return ""
+        return try {
+            root.packageName?.toString().orEmpty()
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun validatedUrl(raw: String): String {
+        val text = raw.trim()
+        if (text.isBlank()) {
+            throw ConnectorException(
+                ConnectorErrors.INVALID_PARAMS,
+                "Connector host URL is not set",
+            )
+        }
+        val lower = text.lowercase()
+        val scheme = when {
+            lower.startsWith("wss://") -> "wss"
+            lower.startsWith("ws://") -> "ws"
+            lower.startsWith("https://") -> "https"
+            lower.startsWith("http://") -> "http"
+            else -> throw ConnectorException(
+                ConnectorErrors.INVALID_PARAMS,
+                "URL must use wss:// (or ws:// for localhost/debug)",
+            )
+        }
+        val httpUrl = when (scheme) {
+            "wss" -> "https://" + text.substring(6)
+            "ws" -> "http://" + text.substring(5)
+            else -> text
+        }
+        val parsed = httpUrl.toHttpUrlOrNull()
+            ?: throw ConnectorException(ConnectorErrors.INVALID_PARAMS, "Invalid host URL")
+        if (scheme == "ws" || scheme == "http") {
+            val local = parsed.host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1")
+            if (!BuildConfig.DEBUG && !local) {
+                throw ConnectorException(
+                    ConnectorErrors.FORBIDDEN,
+                    "Plain ws:// is allowed only in debug builds or for localhost",
+                )
+            }
+        }
+        return httpUrl
+    }
+
+    private fun stopConnector(local: Boolean) {
+        if (local) {
+            ConnectorSettings.enabled = false
+        }
+        if (session?.authorized == true) {
+            sendEvent("event.stopped", JSONObject().put("reason", "local"))
+        }
+        shuttingDown = true
+        reconnectJob?.cancel()
+        helloTimeoutJob?.cancel()
+        eventJob?.cancel()
+        val socket = webSocket
+        webSocket = null
+        session = null
+        sessionSocket = null
+        socket?.close(1000, "stopped")
+        state = ConnectorState.OFF
+        statusText = "Выключен"
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, ConnectorService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("LLDroid Connector")
+            .setContentText(text)
+            .setContentIntent(open)
+            .addAction(0, "Остановить", stop)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun updateNotification() {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, notification(statusText))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startForegroundCompat(n: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                n,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, n)
+        }
+    }
+
+    private fun createChannel() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "LLDroid Connector",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Удалённое управление устройством через LLDroid"
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    companion object {
+        const val ACTION_START = "com.lldroid.agent.connector.START"
+        const val ACTION_STOP = "com.lldroid.agent.connector.STOP"
+        private const val CHANNEL_ID = "lldroid_connector"
+        private const val NOTIFICATION_ID = 43
+
+        var state by mutableStateOf(ConnectorState.OFF)
+            private set
+        var statusText by mutableStateOf("Выключен")
+            private set
+
+        fun start(context: Context) {
+            ConnectorSettings.init(context)
+            ConnectorSettings.enabled = true
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, ConnectorService::class.java).setAction(ACTION_START),
+            )
+        }
+
+        fun stop(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, ConnectorService::class.java).setAction(ACTION_STOP),
+                )
+            } catch (_: Exception) {
+                ConnectorSettings.enabled = false
+                state = ConnectorState.OFF
+                statusText = "Выключен"
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": "hello-1",
+  "method": "connector.hello",
+  "params": {
+    "protocolVersion": "0.1",
+    "clientName": "example-agent",
+    "clientVersion": "1.0.0",
+    "pairingCode": "123456"
+  }
+}

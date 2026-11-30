@@ -808,10 +808,9 @@
   - Если `uiautomator dump` не сработал → fallback на скриншот + Vision
   - Если скриншот не сработал → работа только с UI-деревом
   - Если ADB отвалился → попытка переподключения
-- [ ] **III.2.4.** Health-check эндпоинт (для мониторинга):
-  - HTTP-сервер на localhost
-  - `GET /health` → `{"status": "ok", "steps_completed": 42, "current_task": "..."}`
-  - `GET /status` → детальный статус
+- [ ] **III.2.4.** Health-check коннектора (для мониторинга):
+  - `connector.ping` и `event.connection` в LACP
+  - Локальный статус в уведомлении и `docs/connector`
 
 ### III.3. Терминальные/Action-ориентированные сценарии (Day 5–8)
 

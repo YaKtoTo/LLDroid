@@ -23,12 +23,13 @@
 
 **LLDroid** — экспериментальный агент, который управляет Android-устройством через Accessibility API. Модель получает дерево интерфейса и скриншоты, решает, что делать дальше, и выполняет действия: тапы, свайпы, ввод текста, запуск приложений, shell-команды. Каждый шаг виден в чате.
 
-Проект состоит из двух независимых частей.
+Проект состоит из трёх независимых частей.
 
 | Часть | Где работает | Что делает |
 |-------|--------------|------------|
 | **Android-приложение** | На телефоне | Полный цикл агента без ПК: чат, зрение, действия, история разговоров |
-| **Python-ядро** | На ПК или в Termux | CLI и HTTP-сервер, управление телефоном через ADB, подключаемые LLM-провайдеры |
+| **Python-ядро** | На ПК или в Termux | CLI автономного агента, управление телефоном через ADB, подключаемые LLM-провайдеры |
+| **Connector SDK** | На ПК или сервере | Host-адаптер для внешних агентов: исходящий WSS, JSON-RPC 2.0, типизированные команды |
 
 ## Возможности
 
@@ -38,6 +39,7 @@
 - Лимит шагов на задачу (10–500) и deny-лист опасных shell-команд.
 - Не управляет собственным интерфейсом — чат остаётся под контролем пользователя.
 - Выбор провайдера: Gemini, Claude, OpenAI или DeepSeek — у каждого свой ключ и редактируемая модель.
+- Коннектор для внешних агентов: WSS, JSON-RPC 2.0 и типизированные команды, независимо от LLM-чата.
 - Остановка кнопкой в чате, из уведомления или долгим тапом по плавающему значку.
 
 ### Интерфейс
@@ -96,7 +98,7 @@ Python-ядро:
 
 ```mermaid
 flowchart LR
-    CLI["CLI или HTTP-сервер"] --> L["Agent Loop"]
+    CLI["CLI"] --> L["Agent Loop"]
     L --> M["LLM-провайдер"]
     L --> ENV["Environment"]
     ENV --> MOCK["Mock"]
@@ -173,11 +175,22 @@ adb devices
 python -m src.main --task "Открой Chrome"
 ```
 
-HTTP-сервер для интеграции с приложением:
+### Коннектор для внешних агентов
 
-```powershell
-python -m src.main --server --port 8765
+Коннектор отдаёт управление устройством внешним агентам по протоколу LACP 0.1:
+исходящий WSS, JSON-RPC 2.0, типизированные снимки UI и отдельные разрешения
+на ввод и shell. Он не зависит от чат-агента и не использует LLM-ключи.
+
+```bash
+cd connector/python
+pip install -e .
+lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector probe --port 8765
 ```
+
+Документация: [обзор](docs/connector/README.ru.md), [протокол](docs/connector/protocol.md),
+[безопасность](docs/connector/security.md), [pairing](docs/connector/pairing.md).
+SDK: [connector/README.md](connector/README.md).
 
 Проверки перед коммитом:
 
@@ -205,8 +218,9 @@ LLDroid/
 │       ├── ShizukuBridge.kt          shell через Shizuku
 │       └── ui/theme/                 Material Expressive 3
 ├── src/                              Python-ядро: planner, executor, guard, среды
+├── connector/                        host SDK для внешних агентов, схема протокола, примеры
 ├── tests/                            тесты Python-ядра
-├── docs/                             статус, спецификация, roadmap
+├── docs/                             статус, спецификация, roadmap, коннектор
 └── scripts/                          отладочные и сервисные скрипты
 ```
 
@@ -219,6 +233,10 @@ LLDroid/
 | [docs/roadmap.md](docs/roadmap.md) | План развития |
 | [docs/vision-options.md](docs/vision-options.md) | Варианты машинного зрения |
 | [docs/ocr-handoff.md](docs/ocr-handoff.md) | Заметки по OCR |
+| [docs/connector/README.ru.md](docs/connector/README.ru.md) | Обзор коннектора для внешних агентов |
+| [docs/connector/protocol.md](docs/connector/protocol.md) | Справочник методов LACP 0.1 |
+| [docs/connector/security.md](docs/connector/security.md) | Модель угроз и политика коннектора |
+| [docs/connector/pairing.md](docs/connector/pairing.md) | Сопряжение и жизненный цикл токена |
 | [AGENTS.md](AGENTS.md) | Правила разработки для людей и ИИ-агентов |
 
 ## Ограничения
@@ -227,6 +245,7 @@ LLDroid/
 - Tesseract OCR пока экспериментален; основной режим зрения — Accessibility.
 - Режимы Shizuku и Vision LLM в настройках отключены до реализации.
 - Python-ядро и Android-приложение не связаны напрямую: это два независимых пути управления.
+- Коннектор включается отдельно; ввод и shell — раздельные разрешения, shell по умолчанию выключен.
 
 ## Участие
 

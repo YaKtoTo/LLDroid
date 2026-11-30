@@ -28,7 +28,8 @@ The project consists of two independent parts.
 | Part | Runs on | What it does |
 |------|---------|--------------|
 | **Android app** | Phone | Full agent loop without a PC: chat, vision, actions, conversation history |
-| **Python core** | PC or Termux | CLI and HTTP server, phone control over ADB, pluggable LLM providers |
+| **Python core** | PC or Termux | CLI for the autonomous agent, phone control over ADB, pluggable LLM providers |
+| **Connector SDK** | PC or server | Host adapter for external agents: outgoing WSS, JSON-RPC 2.0, typed device commands |
 
 ## Features
 
@@ -38,6 +39,7 @@ The project consists of two independent parts.
 - Per-task step limit (10–500) and a deny-list of dangerous shell commands.
 - Does not control its own chat UI — the chat stays under user control.
 - Provider picker: Gemini, Claude, OpenAI, or DeepSeek, each with its own API key and editable model.
+- Remote connector for external agents: WSS, JSON-RPC 2.0 and a typed command set, independent of the LLM chat.
 - Stop from the chat, the notification, or a long press on the floating badge.
 
 ### Interface
@@ -96,7 +98,7 @@ Python core:
 
 ```mermaid
 flowchart LR
-    CLI["CLI or HTTP server"] --> L["Agent Loop"]
+    CLI["CLI"] --> L["Agent Loop"]
     L --> M["LLM provider"]
     L --> ENV["Environment"]
     ENV --> MOCK["Mock"]
@@ -174,11 +176,23 @@ adb devices
 python -m src.main --task "Open Chrome"
 ```
 
-HTTP server for app integration:
+### Remote connector
 
-```powershell
-python -m src.main --server --port 8765
+The connector exposes LLDroid device control to external agents over the
+LLDroid Agent Connector Protocol (LACP 0.1): outgoing WSS, JSON-RPC 2.0, typed
+UI snapshots and opt-in input/shell permissions. It is separate from the chat
+agent and never uses an LLM key.
+
+```bash
+cd connector/python
+pip install -e .
+lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector probe --port 8765
 ```
+
+Docs: [overview](docs/connector/README.ru.md), [protocol](docs/connector/protocol.md),
+[security](docs/connector/security.md), [pairing](docs/connector/pairing.md).
+SDK: [connector/README.md](connector/README.md).
 
 Checks before committing:
 
@@ -206,8 +220,9 @@ LLDroid/
 │       ├── ShizukuBridge.kt          shell via Shizuku
 │       └── ui/theme/                 Material Expressive 3
 ├── src/                              Python core: planner, executor, guard, environments
+├── connector/                        external-agent host SDK, protocol schema, examples
 ├── tests/                            Python core tests
-├── docs/                             status, specification, roadmap
+├── docs/                             status, specification, roadmap, connector
 └── scripts/                          debug and service scripts
 ```
 
@@ -220,6 +235,10 @@ LLDroid/
 | [docs/roadmap.md](docs/roadmap.md) | Roadmap |
 | [docs/vision-options.md](docs/vision-options.md) | Vision options |
 | [docs/ocr-handoff.md](docs/ocr-handoff.md) | OCR notes |
+| [docs/connector/README.ru.md](docs/connector/README.ru.md) | Remote connector overview |
+| [docs/connector/protocol.md](docs/connector/protocol.md) | LACP 0.1 method reference |
+| [docs/connector/security.md](docs/connector/security.md) | Connector threat model and policy |
+| [docs/connector/pairing.md](docs/connector/pairing.md) | Pairing and token lifecycle |
 | [AGENTS.md](AGENTS.md) | Development rules for people and AI agents |
 
 ## Limitations
@@ -228,6 +247,7 @@ LLDroid/
 - Tesseract OCR is experimental; Accessibility is the primary vision mode.
 - Shizuku and Vision LLM modes are disabled in settings until implemented.
 - The Python core and the Android app are independent control paths.
+- The remote connector is opt-in; input and shell permissions are separate, shell is off by default.
 
 ## Contributing
 

@@ -182,6 +182,8 @@ object ActionExecutor {
         val stderr: String,
         val exitCode: Int,
         val backend: String = "plain",
+        val stdoutTruncated: Boolean = false,
+        val stderrTruncated: Boolean = false,
     )
 
     private val SHELL_DENY_RE = listOf(
@@ -320,6 +322,81 @@ object ActionExecutor {
             ShellResult(o, e, proc.exitValue(), effectiveBackend)
         } catch (e: Exception) {
             ShellResult("", "exec error: ${e.message}", 1, effectiveBackend)
+        }
+    }
+
+    /**
+     * Shell без root/Shizuku: всегда app UID. Используется коннектором,
+     * которому запрещена автоматическая эскалация привилегий.
+     */
+    fun shellPlain(
+        command: String,
+        timeoutMs: Long = 15000L,
+        maxChars: Int = 16000,
+    ): ShellResult {
+        if (command.isBlank()) return ShellResult("", "empty command", 1)
+        if (isBlocked(command)) {
+            Log.w("LLDroid", "connector shell blocked: ${command.take(120)}")
+            return ShellResult("", "blocked by policy", 126)
+        }
+        val dir = a11y?.filesDir
+        return try {
+            val builder = ProcessBuilder("sh", "-c", command).redirectErrorStream(false)
+            if (dir != null) builder.directory(dir)
+            val proc = builder.start()
+            val out = StringBuilder()
+            val err = StringBuilder()
+            var outTruncated = false
+            var errTruncated = false
+
+            fun drain(
+                stream: java.io.InputStream,
+                sb: StringBuilder,
+                mark: (Boolean) -> Unit,
+            ): Thread = Thread {
+                try {
+                    stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
+                        synchronized(sb) {
+                            if (sb.length < maxChars) {
+                                sb.appendLine(line)
+                                if (sb.length >= maxChars) mark(true)
+                            } else {
+                                mark(true)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { stream.close() } catch (_: Exception) {}
+                }
+            }
+
+            val t1 = drain(proc.inputStream, out) { outTruncated = it }
+            val t2 = drain(proc.errorStream, err) { errTruncated = it }
+            t1.start()
+            t2.start()
+            if (!proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                proc.destroyForcibly()
+                try { proc.inputStream.close() } catch (_: Exception) {}
+                try { proc.errorStream.close() } catch (_: Exception) {}
+                t1.join(2000)
+                t2.join(2000)
+                val note = "timed out after ${timeoutMs}ms"
+                val errText = (err.toString().trim() + "\n" + note).trim()
+                return ShellResult(out.toString(), errText, 124, "plain", outTruncated, true)
+            }
+            t1.join()
+            t2.join()
+            ShellResult(
+                out.toString().take(maxChars),
+                err.toString().take(maxChars),
+                proc.exitValue(),
+                "plain",
+                outTruncated,
+                errTruncated,
+            )
+        } catch (e: Exception) {
+            ShellResult("", "exec error: ${e.message}", 1)
         }
     }
 

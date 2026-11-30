@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import com.lldroid.agent.ui.theme.LldroidTheme
+import com.lldroid.agent.connector.ConnectorSettingsSection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -963,6 +964,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Text("Сохранить")
                 }
             }
+
+            ConnectorSettingsSection()
 
             Spacer(modifier = Modifier.height(16.dp))
 

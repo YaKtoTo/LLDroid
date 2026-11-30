@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event.screenChanged",
+  "params": {
+    "foregroundPackage": "com.android.settings",
+    "treeHash": "70b68e387a9e9fd51564d5645c77025ca1e90b19c6072d892fd6dcaf37a776ce"
+  }
+}

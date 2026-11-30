@@ -1,13 +1,14 @@
 # AGENTS.md — LLDroid project guide for AI agents
 
-## Two separate codebases
+## Three separate codebases
 
 | Stack | Language | Entry | Build | Tests |
 |-------|----------|-------|-------|-------|
 | **Python core** | Python 3.11+ | `src/main.py` | `pip install -r requirements.txt` | `pytest tests/` |
 | **Android app** | Kotlin 1.9.24 | `app/src/main/java/.../AgentCore.kt` | Android Studio or `./gradlew assembleDebug` | — |
+| **Connector SDK** | Python 3.11+ | `connector/python/lldroid_connector/` | `pip install -e connector/python` | `pytest connector/python/tests -q` |
 
-These are **independent**. The Android app has its own agent loop in Kotlin (`AgentCore.kt`) that calls DeepSeek API directly — it does NOT depend on the Python core. The Python core has a CLI + HTTP server mode for PC-based control.
+These are **independent**. The Android app has its own agent loop in Kotlin (`AgentCore.kt`) that calls DeepSeek API directly — it does NOT depend on the Python core. The Python core has a CLI for PC-based control. The connector SDK is a separate host adapter for external agents; it talks to the Android connector over WSS/JSON-RPC and never uses an LLM key.
 
 ## Python core commands
 
@@ -19,9 +20,20 @@ These are **independent**. The Android app has its own agent loop in Kotlin (`Ag
 
 # Run on PC with ADB-connected phone
 python -m src.main --task "Open Chrome"
+```
 
-# Run as HTTP server (app integration via localhost:8765)
-python -m src.main --server --port 8765
+**Connector checks and usage:**
+
+```bash
+ruff check connector/python
+mypy connector/python/lldroid_connector
+pytest connector/python/tests -q
+
+# Host adapter: pair once, then probe
+cd connector/python
+pip install -e .
+lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector probe --port 8765
 ```
 
 **Strict config:** `mypy` strict mode ON, `ruff` with `line-length=100`. Do NOT skip linting.
