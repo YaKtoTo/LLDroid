@@ -24,5 +24,5 @@
 
 ## Инфраструктура
 
-- [ ] CI для `assembleDebug`, `ruff`, `mypy`, `pytest` (сейчас проверки локальные).
+- [x] CI для `assembleDebug`, `ruff`, `mypy`, `pytest` (`.github/workflows/ci.yml`).
 - [ ] Ротация/хранение ключей в CI, если появится автоматическая сборка.
