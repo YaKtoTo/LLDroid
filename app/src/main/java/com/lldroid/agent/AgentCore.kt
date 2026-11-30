@@ -40,7 +40,15 @@ You have these tools — reply with ONE tool call per message:
 - press_recents {} — open recent apps
 - launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - wait {"ms":int} — pause
-- shell {"cmd":str} — /bin/sh -c, cwd is the app files dir, timeout 15s (exit 124), stdout+stderr (stderr is never hidden). Non-interactive: no su/sudo/mount/reboot, no writing outside cwd except reading /sdcard (EACCES there means missing permission — reply, don't retry). `logcat` auto-escalates via root/Shizuku when enabled in Settings; without them it shows only this app's logs. Useful diagnostic commands that work: dumpsys, pm, getprop, ls/cat on /sdcard.
+- shell {"cmd":str,"timeout_ms":int?,"cwd":str?,"privileged":bool?} — /bin/sh -c; multi-line scripts are allowed. Default cwd is the app files dir; cwd may be the app dir or a path under /sdcard. timeout_ms is 1000–120000 (default 15000; exit 124 on timeout). stdout and stderr are returned separately. `privileged=true` uses root/Shizuku only if the user enabled them in Settings. Non-interactive: no destructive commands (rm -rf, mkfs, dd, reboot), no su/sudo unless privileged. `logcat` still auto-escalates when enabled.
+- file_list {"path":str,"recursive":bool?,"max_entries":int?} — list a directory or walk it recursively. Prefer this over shell `ls`.
+- file_read {"path":str,"max_chars":int?} — read a UTF-8 text file (up to 20k chars).
+- file_write {"path":str,"content":str,"append":bool?} — create or replace a UTF-8 text file (up to 200k chars).
+- file_move {"from":str,"to":str,"overwrite":bool?} — move or rename a file/directory.
+- file_copy {"from":str,"to":str,"overwrite":bool?} — copy a file/directory.
+- file_mkdir {"path":str} — create a directory (parents included).
+- web_search {"query":str,"max_results":int?} — search the web (DuckDuckGo HTML, then Bing HTML, then DuckDuckGo Instant Answer). Returns titles, URLs and snippets.
+- webfetch {"url":str,"html":bool?,"max_chars":int?} — fetch an http/https page and return its text; html=true returns raw HTML. Private/local hosts are blocked.
 - screenshot {"path":str?} — save a pixel-perfect PNG of the current screen, returns the saved path. Always available. Remember this ability — use it to preserve error dialogs, images or anything OCR might miss, BEFORE it disappears. Default path goes to Download (or app files).
 - ocr {} — run on-device OCR on a fresh screenshot and return text fragments with coordinates. Use it when the accessibility tree lacks text or labels.
 - ui_tree {} — return the full accessibility tree XML. Use it when the compact tree is not detailed enough.
@@ -56,13 +64,14 @@ Rules:
 - You live inside the LLDroid app (package com.lldroid.agent). NEVER tap or type into your own window (no tap/input_text on com.lldroid.agent) — your answers reach the user ONLY through reply/done, never through input_text.
 - Ignore your own status bubble: a small LLDroid indicator may float in a screen corner (package com.lldroid.agent). It is YOURS — never tap it, never mention it. It does not block touches outside its tiny area.
 - You execute tasks on the device. Do NOT diagnose, debug or "repair" the LLDroid app itself, its permissions, vision or settings — that is the developer's job. If something in the app looks broken, just tell the user via reply.
-- Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user (in $language, via reply) to grant it instead of retrying blindly. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
+- Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user (in $language, via reply) to grant it instead of retrying blindly. Prefer file_* tools for list/read/write/move/copy; use shell for find/grep, pipelines and multi-step scripts. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
+- Web: use web_search for current information and webfetch to read a result page; cite the URL in your answer. Do not fetch localhost/private hosts. Do not paste huge pages — summarize.
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" @ (x,y). Use exact coordinates from the snapshot. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|screenshot|ocr|ui_tree|see|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|file_list|file_read|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|done|reply","params":{...}}
 """.trimIndent()
     }
 
@@ -85,6 +94,8 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
             var lastParams = ""
             var repeatCount = 0
             var actionsDone = 0
+            var webCalls = 0
+            val evidence = StringBuilder()
             val maxIters = SettingsManager.actionLimit
 
             for (iter in 1..maxIters) {
@@ -126,7 +137,11 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     val summary = params.optString("summary", "").ifBlank { "OK" }
                     onEvent(AgentEvent.Verifying)
                     TesseractVisionProvider.invalidateCache()
-                    val verdict = verify(task, LldroidAccessibilityService.getUiSummary().take(2500))
+                    val verdict = verify(
+                        task,
+                        LldroidAccessibilityService.getUiSummary().take(2500),
+                        evidence.toString().take(3000),
+                    )
                     if (verdict == null) {
                         messages.put(msg("user", "Verification was inconclusive. Look at the fresh screen and continue, or call done again with evidence."))
                         continue
@@ -179,6 +194,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     Log.d("LLDroid", "SCREENSHOT: $noteUi")
                     onEvent(AgentEvent.ToolCall("screenshot", noteUi.take(200), ok))
                     messages.put(msg("user", "Tool screenshot: $noteModel"))
+                    evidence.appendLine("screenshot: $noteModel")
                     continue
                 }
 
@@ -186,6 +202,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     val (ok, text) = runOcr()
                     onEvent(AgentEvent.ToolCall("ocr", text.take(120), ok))
                     messages.put(msg("user", "OCR result:\n${text.take(6000)}"))
+                    evidence.appendLine("ocr: ${text.take(400)}")
                     actionsDone++
                     continue
                 }
@@ -196,6 +213,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                         xml != AppText.t("Дерево UI недоступно")
                     onEvent(AgentEvent.ToolCall("ui_tree", "${xml.length} chars", ok))
                     messages.put(msg("user", "Full UI tree XML:\n${xml.take(8000)}"))
+                    evidence.appendLine("ui_tree: ${xml.take(300)}")
                     actionsDone++
                     continue
                 }
@@ -211,30 +229,143 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                         AgentEvent.ToolCall("see(\"${short(question)}\")", text.take(120), ok),
                     )
                     messages.put(msg("user", "Vision result:\n$text"))
+                    evidence.appendLine("see: ${text.take(400)}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName.startsWith("file_")) {
+                    val path = params.optString("path", "")
+                    val result = when (actionName) {
+                        "file_list" -> FileTools.list(
+                            path,
+                            params.optBoolean("recursive", false),
+                            params.optInt("max_entries", 500),
+                        )
+                        "file_read" -> FileTools.read(path, params.optInt("max_chars", 8000))
+                        "file_write" -> FileTools.write(
+                            path,
+                            params.optString("content", ""),
+                            params.optBoolean("append", false),
+                        )
+                        "file_move" -> FileTools.move(
+                            params.optString("from", ""),
+                            params.optString("to", ""),
+                            params.optBoolean("overwrite", false),
+                        )
+                        "file_copy" -> FileTools.copy(
+                            params.optString("from", ""),
+                            params.optString("to", ""),
+                            params.optBoolean("overwrite", false),
+                        )
+                        "file_mkdir" -> FileTools.mkdir(path)
+                        else -> "ERROR: unknown file action"
+                    }
+                    val ok = !result.startsWith("ERROR:")
+                    onEvent(AgentEvent.ToolCall(actionName, result.take(140), ok))
+                    messages.put(msg("user", "$actionName result:\n${result.take(8000)}"))
+                    evidence.appendLine("$actionName: ${result.take(400)}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "web_search" || actionName == "webfetch") {
+                    if (webCalls >= 12) {
+                        onEvent(AgentEvent.ToolCall(actionName, "limit reached", false))
+                        messages.put(
+                            msg(
+                                "user",
+                                "Web tool limit reached for this run (12 calls). " +
+                                    "Answer with the information you already have.",
+                            ),
+                        )
+                        continue
+                    }
+                    webCalls++
+                    if (actionName == "web_search") {
+                        val query = params.optString("query", "")
+                        val results = try {
+                            WebTools.search(query, params.optInt("max_results", 5))
+                        } catch (e: Exception) {
+                            emptyList()
+                        }
+                        val text = if (results.isEmpty()) {
+                            "No results for \"$query\"."
+                        } else {
+                            results.mapIndexed { index, result ->
+                                "${index + 1}. ${result.title}\n   ${result.url}\n   ${result.snippet}"
+                            }.joinToString("\n\n")
+                        }
+                        val ok = results.isNotEmpty()
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "web_search(\"${short(query)}\")",
+                                "${results.size} results",
+                                ok,
+                            ),
+                        )
+                        messages.put(msg("user", "Web search results:\n${text.take(8000)}"))
+                        evidence.appendLine(
+                            "web_search: ${results.size} results; " +
+                                results.take(3).joinToString("; ") { "${it.title} ${it.url}" },
+                        )
+                    } else {
+                        val url = params.optString("url", "")
+                        val text = try {
+                            WebTools.fetch(
+                                url,
+                                params.optInt("max_chars", 8000),
+                                params.optBoolean("html", false),
+                            )
+                        } catch (e: Exception) {
+                            "ERROR: ${e.message}"
+                        }
+                        val ok = !text.startsWith("ERROR:")
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "webfetch(\"${short(url, 60)}\")",
+                                text.take(120),
+                                ok,
+                            ),
+                        )
+                        messages.put(msg("user", "Web page content:\n${text.take(8000)}"))
+                        evidence.appendLine("webfetch: $url -> ${text.take(300)}")
+                    }
                     actionsDone++
                     continue
                 }
 
                 if (actionName == "shell") {
                     val cmd = params.optString("cmd")
-                    val cwd = try {
-                        LldroidAccessibilityService.instance?.filesDir?.absolutePath
-                    } catch (_: Exception) {
-                        null
-                    } ?: "?"
-                    val res = ActionExecutor.shell(cmd)
+                    val timeout = params.optLong("timeout_ms", 15000L).coerceIn(1000L, 120_000L)
+                    val cwd = params.optString("cwd", "").ifBlank { null }
+                    val privileged = params.optBoolean("privileged", false)
+                    val res = ActionExecutor.shell(
+                        cmd,
+                        timeoutMs = timeout,
+                        maxChars = 8000,
+                        cwd = cwd,
+                        privileged = privileged,
+                    )
                     val ok = res.exitCode == 0
                     fun cap(s: String, n: Int): String =
                         if (s.length <= n) s else s.take(n) + "\n...[truncated ${s.length - n} chars]"
                     val warnLine = if (cmd.trimStart().startsWith("logcat") && res.backend == "plain") {
                         "\nWARNING: no privilege escalation (Shizuku/root disabled) — this log shows ONLY processes running under LLDroid's own UID. Other apps' logs are NOT visible."
                     } else ""
-                    val body = "shell cmd: $cmd\nbackend: ${res.backend}\ncwd: $cwd\nexit: ${res.exitCode}\n" +
-                            "stdout:\n${cap(res.stdout, 800).ifBlank { "(empty)" }}\n" +
-                            "stderr:\n${cap(res.stderr, 800).ifBlank { "(empty)" }}" + warnLine
+                    val body = "shell cmd: $cmd\nbackend: ${res.backend}\ncwd: ${cwd ?: "app files"}\n" +
+                            "timeout: ${timeout}ms\nexit: ${res.exitCode}\n" +
+                            "stdout${if (res.stdoutTruncated) " (truncated)" else ""}:\n" +
+                            "${cap(res.stdout, 1600).ifBlank { "(empty)" }}\n" +
+                            "stderr${if (res.stderrTruncated) " (truncated)" else ""}:\n" +
+                            "${cap(res.stderr, 1600).ifBlank { "(empty)" }}" + warnLine
                     Log.d("LLDroid", "SHELL: $cmd -> ${res.exitCode}")
                     onEvent(AgentEvent.ToolCall("shell(\"${short(cmd)}\")", body.take(500), ok))
                     messages.put(msg("user", "Tool result shell:\n$body"))
+                    evidence.appendLine(
+                        "shell: exit=${res.exitCode}; out=${res.stdout.take(400)}; " +
+                            "err=${res.stderr.take(200)}",
+                    )
                     continue
                 }
 
@@ -265,6 +396,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                 actionsDone++
                 Log.d("LLDroid", "ACTION: $label -> $ok changed=$changed")
                 onEvent(AgentEvent.ToolCall(label, noteUi, ok))
+                evidence.appendLine("$label: $noteModel")
 
                 val repeatHint = if (repeatCount >= 2) {
                     " Hint: you already tried this $repeatCount times with no progress — try a DIFFERENT approach (BACK, HOME, scroll, search)."
@@ -351,13 +483,19 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
     }
 
     /** Проверка заявления done по свежему экрану. true/false + причина, null — непонятно. */
-    private suspend fun verify(task: String, uiSummary: String): Pair<Boolean, String>? {
+    private suspend fun verify(
+        task: String,
+        uiSummary: String,
+        evidence: String,
+    ): Pair<Boolean, String>? {
         val prompt = """
 Goal: $task
+Tool evidence:
+${evidence.ifBlank { "(none)" }}
 Current screen:
 $uiSummary
 
-Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","reason":"..."}
+Is the goal fully achieved, considering both the current screen and the tool evidence? Reply ONLY: {"verdict":"yes"|"no","reason":"..."}
 """.trimIndent()
         Log.d("LLDroid", "VERIFY: asking model")
         val raw = try {

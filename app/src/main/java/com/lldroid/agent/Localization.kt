@@ -90,6 +90,14 @@ object AppText {
             "ocr" -> "OCR"
             "ui_tree" -> t("Дерево UI")
             "see" -> t("Зрение LLM")
+            "file_list" -> t("Файлы")
+            "file_read" -> t("Чтение")
+            "file_write" -> t("Запись")
+            "file_move" -> t("Перемещение")
+            "file_copy" -> t("Копирование")
+            "file_mkdir" -> t("Папка")
+            "web_search" -> t("Веб-поиск")
+            "webfetch" -> t("Страница")
             "launch_app" -> t("Запуск")
             "input_text" -> t("Ввод")
             "press_key" -> t("Клавиша")
@@ -169,6 +177,14 @@ object AppText {
         "Скриншот" to "Screenshot",
         "Дерево UI" to "UI tree",
         "Зрение LLM" to "Vision",
+        "Файлы" to "Files",
+        "Чтение" to "Read",
+        "Запись" to "Write",
+        "Перемещение" to "Move",
+        "Копирование" to "Copy",
+        "Папка" to "Folder",
+        "Веб-поиск" to "Web search",
+        "Страница" to "Page",
         "Запуск" to "Launch",
         "Ввод" to "Input",
         "Клавиша" to "Key",

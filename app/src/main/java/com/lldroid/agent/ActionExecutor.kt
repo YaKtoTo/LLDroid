@@ -247,17 +247,37 @@ object ActionExecutor {
         return "plain"
     }
 
-    fun shell(command: String, timeoutMs: Long = 15000L, maxChars: Int = 4000): ShellResult {
+    fun shell(
+        command: String,
+        timeoutMs: Long = 15000L,
+        maxChars: Int = 4000,
+        cwd: String? = null,
+        privileged: Boolean = false,
+    ): ShellResult {
         val srv = a11y ?: return ShellResult("", "service unavailable", 1)
         if (command.isBlank()) return ShellResult("", "empty command", 1)
         if (isBlocked(command)) {
             Log.w("LLDroid", "shell blocked by policy: ${command.take(120)}")
             return ShellResult("", "blocked by policy: ${command.take(120)}", 126)
         }
-        val backend = pickBackend(command)
+        val backend = if (privileged) {
+            when {
+                SettingsManager.useRoot && rootAvailable() -> "root"
+                SettingsManager.useShizuku && ShizukuBridge.granted() -> "shizuku"
+                else -> return ShellResult(
+                    "",
+                    "privileged shell is not enabled in Settings (root/Shizuku)",
+                    126,
+                )
+            }
+        } else {
+            pickBackend(command)
+        }
+        val workDir = resolveWorkDir(srv, cwd)
+            ?: return ShellResult("", "cwd is not allowed or does not exist: ${cwd ?: "?"}", 126)
         if (backend == "shizuku") {
-            // workDir = null: приватный filesDir недоступен процессу с UID shell.
-            val r = ShizukuBridge.exec(command, null)
+            val shizukuWorkDir = if (cwd.isNullOrBlank()) null else workDir.absolutePath
+            val r = ShizukuBridge.exec(command, shizukuWorkDir)
             if (r != null && !(r.exitCode != 0 && r.err.contains("not bound"))) {
                 return ShellResult(r.out.take(maxChars), r.err.take(maxChars), r.exitCode, "shizuku")
             }
@@ -266,12 +286,15 @@ object ActionExecutor {
         val effectiveBackend = if (backend == "shizuku") "plain" else backend
         return try {
             val proc = when (effectiveBackend) {
-                "root" -> ProcessBuilder("su", "-c", command)
-                    .directory(srv.filesDir)
+                "root" -> ProcessBuilder(
+                    "su",
+                    "-c",
+                    "cd ${shQuote(workDir.absolutePath)} && $command",
+                )
                     .redirectErrorStream(false)
                     .start()
                 else -> ProcessBuilder("sh", "-c", command)
-                    .directory(srv.filesDir)
+                    .directory(workDir)
                     .redirectErrorStream(false)
                     .start()
             }
@@ -324,6 +347,28 @@ object ActionExecutor {
             ShellResult("", "exec error: ${e.message}", 1, effectiveBackend)
         }
     }
+
+    private fun resolveWorkDir(srv: LldroidAccessibilityService, cwd: String?): File? {
+        val candidate = if (cwd.isNullOrBlank()) srv.filesDir else File(cwd)
+        val canonical = try {
+            candidate.canonicalFile
+        } catch (_: Exception) {
+            return null
+        }
+        if (!canonical.isDirectory) return null
+        val roots = listOf(
+            srv.filesDir.canonicalFile,
+            Environment.getExternalStorageDirectory().canonicalFile,
+            File("/storage/emulated/0").canonicalFile,
+        )
+        val allowed = roots.any { root ->
+            canonical == root || canonical.path.startsWith(root.path + File.separator)
+        }
+        return if (allowed) canonical else null
+    }
+
+    private fun shQuote(value: String): String =
+        "'" + value.replace("'", "'\\''") + "'"
 
     /**
      * Shell без root/Shizuku: всегда app UID. Используется коннектором,
