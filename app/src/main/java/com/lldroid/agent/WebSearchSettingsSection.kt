@@ -43,6 +43,7 @@ fun WebSearchSettingsSection() {
 
     val configured = when {
         provider == SearchProvider.DUCKDUCKGO -> true
+        provider == SearchProvider.DEEPSEEK -> SettingsManager.hasApiKey(LlmProvider.DEEPSEEK)
         provider.needsEndpoint && endpoint.isBlank() -> false
         provider.needsKey && apiKey.isBlank() -> false
         else -> true
@@ -155,6 +156,8 @@ private fun providerDescription(provider: SearchProvider): String = when (provid
         "Без ключа: DuckDuckGo HTML → Bing. Может упираться в лимиты."
     SearchProvider.SEARXNG ->
         "Локальный метапоиск. Нужен включённый JSON API."
+    SearchProvider.DEEPSEEK ->
+        "Поиск DeepSeek по API. Используется ключ DeepSeek из раздела API."
     SearchProvider.TAVILY ->
         "Поиск, оптимизированный для агентов. Нужен API-ключ."
     SearchProvider.EXA ->

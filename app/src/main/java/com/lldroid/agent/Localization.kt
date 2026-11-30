@@ -153,6 +153,8 @@ object AppText {
             "No key: DuckDuckGo HTML → Bing. May be rate-limited.",
         "Локальный метапоиск. Нужен включённый JSON API." to
             "Local meta-search. JSON API must be enabled.",
+        "Поиск DeepSeek по API. Используется ключ DeepSeek из раздела API." to
+            "DeepSeek native search API. Uses the DeepSeek key from API settings.",
         "Поиск, оптимизированный для агентов. Нужен API-ключ." to
             "Search built for agents. Requires an API key.",
         "Нативный поиск для агентов от Exa. Нужен API-ключ." to

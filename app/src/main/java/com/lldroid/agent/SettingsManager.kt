@@ -134,6 +134,7 @@ object SettingsManager {
 
     fun isSearchConfigured(provider: SearchProvider = searchProvider): Boolean = when {
         provider == SearchProvider.DUCKDUCKGO -> true
+        provider == SearchProvider.DEEPSEEK -> hasApiKey(LlmProvider.DEEPSEEK)
         provider.needsEndpoint && searchEndpoint.isBlank() -> false
         provider.needsKey && searchApiKey.isBlank() -> false
         else -> true

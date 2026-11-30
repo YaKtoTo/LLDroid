@@ -44,6 +44,7 @@ object WebTools {
             Log.d("LLDroid", "web_search provider=${provider.id}")
             when (provider) {
                 SearchProvider.SEARXNG -> searxng(q, limit)
+                SearchProvider.DEEPSEEK -> deepseek(q, limit)
                 SearchProvider.TAVILY -> tavily(q, limit)
                 SearchProvider.EXA -> exa(q, limit)
                 SearchProvider.BRAVE -> brave(q, limit)
@@ -88,6 +89,44 @@ object WebTools {
             if (title.isBlank() || link.isBlank()) continue
             val snippet = item.optString("content").trim()
             out += SearchResult(title, link, snippet)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun deepseek(query: String, limit: Int): List<SearchResult> {
+        val key = SettingsManager.apiKey(LlmProvider.DEEPSEEK)
+        if (key.isBlank()) {
+            throw IllegalStateException("DeepSeek API key is not set (Settings → API)")
+        }
+        val payload = JSONObject().apply {
+            put("query", query.take(128))
+            put("count", limit)
+            put("need_content", false)
+        }
+        val request = Request.Builder()
+            .url("https://api.deepseek.com/v1/tools/search")
+            .header("Authorization", "Bearer $key")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        val (code, body) = execute(request)
+        if (code !in 200..299) {
+            throw IllegalStateException("DeepSeek Search HTTP $code: ${body.take(200)}")
+        }
+        val results = JSONObject(body).optJSONArray("results") ?: return emptyList()
+        val out = mutableListOf<SearchResult>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            val link = item.optString("url").trim()
+            if (title.isBlank() || link.isBlank()) continue
+            val summary = item.optString("summary").trim()
+            val snippet = summary.ifBlank { item.optString("snippet").trim() }
+            val site = if (item.isNull("site_name")) "" else item.optString("site_name").trim()
+            val date = if (item.isNull("date")) "" else item.optString("date").trim().take(10)
+            val meta = listOf(site, date).filter { it.isNotBlank() }.joinToString(", ")
+            out += SearchResult(title, link, if (meta.isBlank()) snippet else "[$meta] $snippet")
             if (out.size >= limit) break
         }
         return out
