@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "lldroid-connector"
 version = "0.1.0"
 description = "Reference host adapter for the LLDroid Agent Connector Protocol"
-readme = "../README.md"
 requires-python = ">=3.11"
 dependencies = [
     "websockets>=13.0",
