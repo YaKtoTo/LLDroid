@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.lldroid.agent.AppText
 import kotlinx.coroutines.delay
 
 /** Секция настроек коннектора в общем экране настроек. */
@@ -72,10 +73,12 @@ fun ConnectorSettingsSection() {
 
     Spacer(modifier = Modifier.height(16.dp))
 
-    Text("Коннектор", style = MaterialTheme.typography.titleMedium)
+    Text(AppText.t("Коннектор"), style = MaterialTheme.typography.titleMedium)
     Text(
-        "Удалённое управление функциями LLDroid для внешних агентов. " +
-            "Устройство само подключается к вашему WSS-хосту.",
+        AppText.t(
+            "Удалённое управление функциями LLDroid для внешних агентов. " +
+                "Устройство само подключается к вашему WSS-хосту.",
+        ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -90,7 +93,7 @@ fun ConnectorSettingsSection() {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(
-            status,
+            AppText.t(status),
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
@@ -100,7 +103,7 @@ fun ConnectorSettingsSection() {
         value = url,
         onValueChange = { url = it },
         modifier = Modifier.fillMaxWidth(),
-        label = { Text("Адрес хоста") },
+        label = { Text(AppText.t("Адрес хоста")) },
         placeholder = { Text("wss://example.com/connector") },
         singleLine = true,
     )
@@ -110,9 +113,9 @@ fun ConnectorSettingsSection() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Включить коннектор", style = MaterialTheme.typography.bodyLarge)
+            Text(AppText.t("Включить коннектор"), style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Постоянное уведомление и локальная остановка.",
+                AppText.t("Постоянное уведомление и локальная остановка."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -123,7 +126,11 @@ fun ConnectorSettingsSection() {
                 if (on) {
                     val trimmed = url.trim()
                     if (trimmed.isBlank()) {
-                        Toast.makeText(context, "Укажите адрес хоста", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            AppText.t("Укажите адрес хоста"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                         enabled = false
                     } else {
                         ConnectorSettings.hostUrl = trimmed
@@ -140,9 +147,9 @@ fun ConnectorSettingsSection() {
         )
     }
 
-    Text("Код сопряжения", style = MaterialTheme.typography.titleSmall)
+    Text(AppText.t("Код сопряжения"), style = MaterialTheme.typography.titleSmall)
     Text(
-        pairingCode.ifBlank { "Код не создан" },
+        pairingCode.ifBlank { AppText.t("Код не создан") },
         style = MaterialTheme.typography.headlineSmall,
         fontFamily = FontFamily.Monospace,
     )
@@ -152,7 +159,7 @@ fun ConnectorSettingsSection() {
                 pairingCode = ConnectorSettings.generatePairingCode()
             },
         ) {
-            Text("Новый код")
+            Text(AppText.t("Новый код"))
         }
         if (pairingCode.isNotBlank()) {
             TextButton(
@@ -162,15 +169,23 @@ fun ConnectorSettingsSection() {
                     clipboard.setPrimaryClip(
                         ClipData.newPlainText("LLDroid pairing code", pairingCode),
                     )
-                    Toast.makeText(context, "Код скопирован", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        AppText.t("Код скопирован"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 },
             ) {
-                Text("Скопировать")
+                Text(AppText.t("Скопировать"))
             }
         }
     }
     Text(
-        if (hasToken) "Токен устройства сохранён" else "Токен ещё не выдан",
+        if (hasToken) {
+            AppText.t("Токен устройства сохранён")
+        } else {
+            AppText.t("Токен ещё не выдан")
+        },
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -182,16 +197,20 @@ fun ConnectorSettingsSection() {
                 pairingCode = ""
                 enabled = false
                 ConnectorService.stop(context)
-                Toast.makeText(context, "Доступ отозван", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    AppText.t("Доступ отозван"),
+                    Toast.LENGTH_SHORT,
+                ).show()
             },
         ) {
-            Text("Отозвать токен")
+            Text(AppText.t("Отозвать токен"))
         }
     }
 
     SwitchRow(
-        title = "Разрешить управление",
-        description = "Тапы, свайпы, ввод текста и запуск приложений.",
+        title = AppText.t("Разрешить управление"),
+        description = AppText.t("Тапы, свайпы, ввод текста и запуск приложений."),
         checked = allowInput,
         onCheckedChange = {
             allowInput = it
@@ -199,8 +218,8 @@ fun ConnectorSettingsSection() {
         },
     )
     SwitchRow(
-        title = "Разрешить shell",
-        description = "Обычный shell без root/Shizuku. Опасные команды блокируются.",
+        title = AppText.t("Разрешить shell"),
+        description = AppText.t("Обычный shell без root/Shizuku. Опасные команды блокируются."),
         checked = allowShell,
         onCheckedChange = {
             allowShell = it

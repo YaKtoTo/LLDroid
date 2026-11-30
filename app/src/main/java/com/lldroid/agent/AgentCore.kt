@@ -26,8 +26,10 @@ object AgentCore {
         data object Verifying : AgentEvent
     }
 
-    private fun systemPrompt(): String = """
-You are LLDroid, an agent controlling an Android phone. The user speaks Russian; your final summary must be in Russian.
+    private fun systemPrompt(): String {
+        val language = AppText.responseLanguage()
+        return """
+You are LLDroid, an agent controlling an Android phone. The user's interface language is $language; reply and write the final summary in $language.
 
 You have these tools — reply with ONE tool call per message:
 - tap {"x":int,"y":int} — tap at screen coordinates
@@ -43,11 +45,11 @@ You have these tools — reply with ONE tool call per message:
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
 Rules:
-- If the goal is a question, explanation or chit-chat, use reply (in Russian). NEVER operate the phone for conversation.
+- If the goal is a question, explanation or chit-chat, use reply (in $language). NEVER operate the phone for conversation.
 - You live inside the LLDroid app (package com.lldroid.agent). NEVER tap or type into your own window (no tap/input_text on com.lldroid.agent) — your answers reach the user ONLY through reply/done, never through input_text.
 - Ignore your own status bubble: a small LLDroid indicator may float in a screen corner (package com.lldroid.agent). It is YOURS — never tap it, never mention it. It does not block touches outside its tiny area.
 - You execute tasks on the device. Do NOT diagnose, debug or "repair" the LLDroid app itself, its permissions, vision or settings — that is the developer's job. If something in the app looks broken, just tell the user via reply.
-- Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user (in Russian, via reply) to grant it instead of retrying blindly. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
+- Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user (in $language, via reply) to grant it instead of retrying blindly. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" @ (x,y). Use exact coordinates from the snapshot. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
 
@@ -55,6 +57,7 @@ In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked c
 
 Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key|launch_app|press_recents|wait|shell|screenshot|done|reply","params":{...}}
 """.trimIndent()
+    }
 
     suspend fun execute(
         task: String, history: List<ChatTurn> = emptyList(), onEvent: (AgentEvent) -> Unit,
@@ -122,10 +125,19 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                         continue
                     }
                     if (verdict.first) {
-                        return@withContext "Готово: $task\n$summary\nДействий выполнено: $actionsDone"
+                        return@withContext AppText.f(
+                            "Готово: {0}\n{1}\nДействий выполнено: {2}",
+                            task,
+                            summary,
+                            actionsDone,
+                        )
                     }
                     Log.d("LLDroid", "VERIFY: failed — ${verdict.second}")
-                    onEvent(AgentEvent.Note("Проверка не прошла: ${verdict.second} — продолжаю…"))
+                    onEvent(
+                        AgentEvent.Note(
+                            AppText.f("Проверка не прошла: {0} — продолжаю…", verdict.second),
+                        ),
+                    )
                     messages.put(msg("user", "Verification FAILED: ${verdict.second}. The goal is not achieved yet. Continue working."))
                     continue
                 }
@@ -141,7 +153,7 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
 
                 if (actionName == "wait") {
                     val ms = params.optLong("ms", 1000)
-                    onEvent(AgentEvent.ToolCall("Пауза", "$ms мс", true))
+                    onEvent(AgentEvent.ToolCall("wait", AppText.f("{0} мс", ms), true))
                     delay(ms)
                     messages.put(msg("user", "Waited $ms ms."))
                     continue
@@ -151,10 +163,15 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     val path = params.optString("path")
                     val saved = ActionExecutor.saveScreenshot(path)
                     val ok = saved.isNotBlank()
-                    val note = if (ok) "сохранён: $saved" else "не удалось сохранить"
-                    Log.d("LLDroid", "SCREENSHOT: $note")
-                    onEvent(AgentEvent.ToolCall("screenshot", note.take(200), ok))
-                    messages.put(msg("user", "Tool screenshot: $note"))
+                    val noteUi = if (ok) {
+                        AppText.f("сохранён: {0}", saved)
+                    } else {
+                        AppText.t("не удалось сохранить")
+                    }
+                    val noteModel = if (ok) "saved: $saved" else "failed to save"
+                    Log.d("LLDroid", "SCREENSHOT: $noteUi")
+                    onEvent(AgentEvent.ToolCall("screenshot", noteUi.take(200), ok))
+                    messages.put(msg("user", "Tool screenshot: $noteModel"))
                     continue
                 }
 
@@ -195,21 +212,29 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                 })
                 val changed = screenChanged()
                 val label = formatAction(actionName, params)
-                val note = when {
-                    ok && changed -> "сработало, экран изменился"
-                    ok && !changed -> "отправлено, но экран не изменился"
-                    else -> "НЕ сработало"
+                val noteUi = when {
+                    ok && changed -> AppText.t("сработало, экран изменился")
+                    ok && !changed -> AppText.t("отправлено, но экран не изменился")
+                    else -> AppText.t("НЕ сработало")
+                }
+                val noteModel = when {
+                    ok && changed -> "worked, screen changed"
+                    ok && !changed -> "sent, but the screen did not change"
+                    else -> "did not work"
                 }
                 actionsDone++
                 Log.d("LLDroid", "ACTION: $label -> $ok changed=$changed")
-                onEvent(AgentEvent.ToolCall(label, note, ok))
+                onEvent(AgentEvent.ToolCall(label, noteUi, ok))
 
                 val repeatHint = if (repeatCount >= 2) {
                     " Hint: you already tried this $repeatCount times with no progress — try a DIFFERENT approach (BACK, HOME, scroll, search)."
                 } else ""
-                messages.put(msg("user", "Tool $label: ${if (ok) "OK" else "FAIL"} ($note).$repeatHint"))
+                messages.put(msg("user", "Tool $label: ${if (ok) "OK" else "FAIL"} ($noteModel).$repeatHint"))
             }
-            return@withContext "Не удалось подтвердить результат за $maxIters шагов. Проверьте экран вручную."
+            return@withContext AppText.f(
+                "Не удалось подтвердить результат за {0} шагов. Проверьте экран вручную.",
+                maxIters,
+            )
         }
     }
 
@@ -248,7 +273,7 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
             if (start !in 0 until end) return null
             val json = JSONObject(raw.substring(start, end + 1))
             val verdict = json.optString("verdict", "").lowercase()
-            val reason = json.optString("reason", "").ifBlank { "без пояснения" }
+            val reason = json.optString("reason", "").ifBlank { AppText.t("без пояснения") }
             Log.d("LLDroid", "VERIFY: $verdict — $reason")
             when (verdict) {
                 "yes" -> true to reason
@@ -335,8 +360,11 @@ Is the goal fully achieved on this screen? Reply ONLY: {"verdict":"yes"|"no","re
         val apiKey = SettingsManager.apiKey(provider)
         if (apiKey.isBlank()) {
             throw IllegalStateException(
-                "API-ключ ${provider.label} не задан. Откройте Настройки → API, " +
-                    "выберите провайдера и сохраните ключ.",
+                AppText.f(
+                    "API-ключ {0} не задан. Откройте Настройки → API, выберите провайдера и " +
+                        "сохраните ключ.",
+                    provider.label,
+                ),
             )
         }
         val model = SettingsManager.model(provider)

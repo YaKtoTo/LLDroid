@@ -9,5 +9,6 @@ class LldroidApp : Application() {
         SettingsManager.init(this)
         ShizukuBridge.init(this)
         ConnectorSettings.init(this)
+        AppText.select(SettingsManager.language)
     }
 }

@@ -47,6 +47,7 @@ The project consists of two independent parts.
 - OpenCode-style chat: thoughts and tool calls in chronological order.
 - Steps between two answers collapse into one line: «12 calls · 3 thoughts — Tap ×5, Shell ×2».
 - Conversation history: Today / Yesterday / Earlier groups, auto titles, rename and delete.
+- In-app language switch: Russian and English; chat labels, settings, notifications and the agent's replies follow it. Existing messages keep their original language.
 - Material Expressive 3, predictive back, smooth screen transitions.
 - Floating status bubble over other apps: spinner while running, done when finished.
 
@@ -239,6 +240,7 @@ LLDroid/
 | [docs/connector/protocol.md](docs/connector/protocol.md) | LACP 0.1 method reference |
 | [docs/connector/security.md](docs/connector/security.md) | Connector threat model and policy |
 | [docs/connector/pairing.md](docs/connector/pairing.md) | Pairing and token lifecycle |
+| [docs/TODO.md](docs/TODO.md) | Unfinished and unverified work |
 | [AGENTS.md](AGENTS.md) | Development rules for people and AI agents |
 
 ## Limitations

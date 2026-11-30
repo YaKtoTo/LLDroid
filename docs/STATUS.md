@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Коннектор для внешних агентов: LACP 0.1 (WSS + JSON-RPC), pairing, Keystore-токен, Python SDK/CLI, старый HTTP-сервер удалён
+Локализация RU/EN: переключатель в настройках, перевод интерфейса, чата, ошибок и уведомлений
 
 ## Что работает сейчас
 
@@ -51,6 +51,7 @@
 | **Инфра** | SDK переехал на C:\Dev\android (local.properties + buildToolsVersion 35), лицензии приняты | `local.properties`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Фиксы по аудиту 30.11: снимок при debounce-сохранении и flush (не теряем хвост/чужой чат), hasUser-флаг и атомарные записи с уникальным tmp, сила стека (snapTo(0) после pop, скрим между слоями), автоскролл к низу по stickToBottom, ToolCard/группы на rememberSaveable, фиксы inputText/Shizuku workDir/root-кэш, POST_NOTIFICATIONS, ключ API вне исходников | `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt`, `ActionExecutor.kt`, `ShizukuBridge.kt`, `LldroidAccessibilityService.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Мультипровайдерный API: выбор Gemini/Claude/OpenAI/DeepSeek, отдельный ключ и модель для каждого, миграция старого ключа в слот DeepSeek; клиент `LlmApi` с разными форматами запросов и разбором ответов; `.env` по умолчанию `deepseek` | `LlmProvider.kt`, `LlmApi.kt`, `AgentCore.kt`, `SettingsManager.kt`, `MainActivity.kt`, `.env.example`, `src/config.py` | ✅ |
+| **Android App** | Локализация RU/EN: переключатель в настройках, строковый каталог `AppText`, перевод всего UI, чат-лейблов, ошибок, тостов и уведомлений; ответы агента и финальные итоги следуют выбранному языку; выбор сохраняется в prefs | `Localization.kt`, `MainActivity.kt`, `AgentCore.kt`, `ChatBlocks.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `VisionMode.kt`, `connector/` | ✅ |
 | **Android App** | Коннектор LACP 0.1: foreground-сервис, исходящий WSS, JSON-RPC 2.0, pairing-код 5 мин, device token в Android Keystore, `ui.snapshot` с redaction, screenshot-артефакты с SHA-256, tap/longPress/swipe/text/key/launch, plain shell по разрешению, события, rate limit, аудит, локальный стоп | `connector/ConnectorService.kt`, `ConnectorSession.kt`, `ConnectorSnapshot.kt`, `ConnectorSettings.kt`, `ConnectorPolicy.kt`, `ConnectorArtifacts.kt`, `ConnectorAudit.kt`, `ConnectorModels.kt`, `ConnectorSettingsSection.kt`, `AndroidManifest.xml` | ✅ |
 | **Connector SDK** | Python host adapter: WebSocket-сервер, typed models, token store 0600, CLI (pair/probe/snapshot/capture/tap/shell/serve), 6 integration-тестов с mock-устройством; проверено на телефоне через adb reverse (pairing, snapshot, tap, PNG+SHA-256, shell getprop) | `connector/python/`, `connector/protocol/` | ✅ |
 | **Инфра** | Старый HTTP-сервер (`src/main.py --server`) и `scripts/start_server.sh` удалены; коннектор заменяет его как единственный удалённый интерфейс | `src/main.py`, `scripts/` | ✅ |
@@ -121,7 +122,7 @@
 - **6 integration-тестов коннектора** (`pytest connector/python/tests -q`)
 - **ruff**: ошибок нет (ядро и коннектор)
 - **mypy**: ошибок нет (ядро и коннектор)
-- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell)
+- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке.
 
 ## Ближайшие шаги по роадмапу
 

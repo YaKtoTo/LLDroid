@@ -201,7 +201,7 @@ object ConversationStore {
             }
             if (msgs.isEmpty()) return
             val firstUser = msgs.firstOrNull { it.role == ChatRole.USER }
-            val title = firstUser?.plainText()?.take(48).orEmpty().ifBlank { "Первый чат" }
+            val title = firstUser?.plainText()?.take(48).orEmpty().ifBlank { AppText.t("Первый чат") }
             val ok = save(
                 ctx,
                 Conversation(

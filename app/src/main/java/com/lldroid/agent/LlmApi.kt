@@ -61,7 +61,7 @@ object LlmApi {
             LlmProvider.GEMINI -> parseGemini(body)
         }
         if (text.isBlank()) {
-            throw Exception("${provider.label}: пустой ответ модели")
+            throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
         }
         return text
     }
@@ -244,7 +244,7 @@ object LlmApi {
         if (candidates.length() == 0) {
             val reason = json.optJSONObject("promptFeedback")?.optString("blockReason")
             if (!reason.isNullOrBlank()) {
-                throw Exception("Gemini: запрос заблокирован ($reason)")
+                throw Exception(AppText.f("Gemini: запрос заблокирован ({0})", reason))
             }
             return ""
         }
@@ -268,7 +268,7 @@ object LlmApi {
     }
 
     private fun errorText(body: String): String {
-        val fallback = body.trim().take(300).ifBlank { "пустой ответ" }
+        val fallback = body.trim().take(300).ifBlank { AppText.t("пустой ответ") }
         return try {
             val error = JSONObject(body).opt("error")
             when (error) {

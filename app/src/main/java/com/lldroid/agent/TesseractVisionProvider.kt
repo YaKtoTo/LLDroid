@@ -44,10 +44,10 @@ object TesseractVisionProvider {
     val isReady: Boolean get() = statusState.value == Status.Ready
 
     fun statusText(): String = when (val s = statusState.value) {
-        Status.Idle -> "не инициализирован"
-        Status.Downloading -> "скачивание языковых данных…"
-        Status.Ready -> "готов"
-        is Status.Failed -> "ошибка: ${s.msg}"
+        Status.Idle -> AppText.t("не инициализирован")
+        Status.Downloading -> AppText.t("скачивание языковых данных…")
+        Status.Ready -> AppText.t("готов")
+        is Status.Failed -> AppText.f("ошибка: {0}", s.msg)
     }
 
     private var api: TessBaseAPI? = null
@@ -140,14 +140,14 @@ object TesseractVisionProvider {
     fun getUiSummary(bitmap: Bitmap, debugDir: File? = null): String {
         val now = System.currentTimeMillis()
         cacheText?.let { if (now - cacheAt < CACHE_TTL_MS) return it }
-        val tess = api ?: return "(OCR не готов: ${statusText()})"
+        val tess = api ?: return AppText.f("(OCR не готов: {0})", statusText())
         if (DEBUG_SHOT) debugDir?.let { saveDebugShot(bitmap, it) }
         return try {
             tess.setImage(bitmap)
             val it = tess.resultIterator
             if (it == null) {
                 Log.e("LLDroid", "Tesseract: resultIterator is null")
-                return "(OCR ошибка: нет результата)"
+                return AppText.t("(OCR ошибка: нет результата)")
             }
             val sb = StringBuilder()
             var idx = 0
@@ -169,13 +169,13 @@ object TesseractVisionProvider {
             } finally {
                 it.delete()
             }
-            if (idx == 0) sb.appendLine("(OCR не нашёл текст)")
+            if (idx == 0) sb.appendLine(AppText.t("(OCR не нашёл текст)"))
             val conf = try { tess.meanConfidence() } catch (_: Exception) { -1 }
             Log.d("LLDroid", "Tesseract: $idx слов, confidence=$conf")
             sb.toString().also { cacheText = it; cacheAt = now }
         } catch (e: Exception) {
             Log.e("LLDroid", "Tesseract OCR error: ${e.message}")
-            "(OCR ошибка: ${e.message})"
+            AppText.f("(OCR ошибка: {0})", e.message ?: "")
         }
     }
 

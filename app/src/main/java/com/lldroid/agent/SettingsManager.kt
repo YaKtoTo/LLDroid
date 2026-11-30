@@ -13,6 +13,7 @@ object SettingsManager {
     private const val KEY_API_KEY_PREFIX = "api_key_"
     private const val KEY_MODEL_PREFIX = "model_"
     private const val KEY_LEGACY_API_KEY = "api_key"
+    private const val KEY_LANGUAGE = "app_language"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -74,8 +75,7 @@ object SettingsManager {
             } catch (_: Exception) {
                 return false
             }
-        }
-        set(value) {
+        }        set(value) {
             if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_ROOT, value).apply()
         }
@@ -92,6 +92,20 @@ object SettingsManager {
         set(value) {
             if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_SHIZUKU, value).apply()
+        }
+
+    var language: AppLanguage
+        get() {
+            try {
+                if (!isInitialized) return AppLanguage.RU
+                return AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.RU.code))
+            } catch (_: Exception) {
+                return AppLanguage.RU
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_LANGUAGE, value.code).apply()
         }
 
     var llmProvider: LlmProvider

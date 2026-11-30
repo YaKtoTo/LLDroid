@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.lldroid.agent.AppText
 import com.lldroid.agent.BuildConfig
 import com.lldroid.agent.LldroidAccessibilityService
 import com.lldroid.agent.MainActivity
@@ -173,7 +174,7 @@ class ConnectorService : Service() {
             ACTION_START -> {
                 shuttingDown = false
                 ConnectorSettings.enabled = true
-                startForegroundCompat(notification("Подключение…"))
+                startForegroundCompat(notification(AppText.t("Подключение…")))
                 connect()
                 return START_NOT_STICKY
             }
@@ -182,7 +183,7 @@ class ConnectorService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForegroundCompat(notification("Подключение…"))
+        startForegroundCompat(notification(AppText.t("Подключение…")))
         connect()
         return START_NOT_STICKY
     }
@@ -480,7 +481,7 @@ class ConnectorService : Service() {
         if (text.isBlank()) {
             throw ConnectorException(
                 ConnectorErrors.INVALID_PARAMS,
-                "Connector host URL is not set",
+                AppText.t("Адрес хоста не задан"),
             )
         }
         val lower = text.lowercase()
@@ -491,7 +492,7 @@ class ConnectorService : Service() {
             lower.startsWith("http://") -> "http"
             else -> throw ConnectorException(
                 ConnectorErrors.INVALID_PARAMS,
-                "URL must use wss:// (or ws:// for localhost/debug)",
+                AppText.t("URL должен использовать wss:// (или ws:// для localhost/отладки)"),
             )
         }
         val httpUrl = when (scheme) {
@@ -500,13 +501,18 @@ class ConnectorService : Service() {
             else -> text
         }
         val parsed = httpUrl.toHttpUrlOrNull()
-            ?: throw ConnectorException(ConnectorErrors.INVALID_PARAMS, "Invalid host URL")
+            ?: throw ConnectorException(
+                ConnectorErrors.INVALID_PARAMS,
+                AppText.t("Некорректный адрес хоста"),
+            )
         if (scheme == "ws" || scheme == "http") {
             val local = parsed.host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1")
             if (!BuildConfig.DEBUG && !local) {
                 throw ConnectorException(
                     ConnectorErrors.FORBIDDEN,
-                    "Plain ws:// is allowed only in debug builds or for localhost",
+                    AppText.t(
+                        "Открытый ws:// разрешён только в debug-сборке или для localhost",
+                    ),
                 )
             }
         }
@@ -553,7 +559,7 @@ class ConnectorService : Service() {
             .setContentTitle("LLDroid Connector")
             .setContentText(text)
             .setContentIntent(open)
-            .addAction(0, "Остановить", stop)
+            .addAction(0, AppText.t("Остановить"), stop)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -563,7 +569,7 @@ class ConnectorService : Service() {
     private fun updateNotification() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, notification(statusText))
+            manager.notify(NOTIFICATION_ID, notification(AppText.t(statusText)))
         } catch (_: Exception) {
         }
     }
@@ -587,7 +593,7 @@ class ConnectorService : Service() {
             "LLDroid Connector",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Удалённое управление устройством через LLDroid"
+            description = AppText.t("Удалённое управление устройством через LLDroid")
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
