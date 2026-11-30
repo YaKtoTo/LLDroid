@@ -20,7 +20,7 @@
 - [x] Tesseract OCR: `resultIterator is null` — перед итератором вызывается `getUTF8Text()`, есть fallback на plain text.
 - [ ] Живой тест `file_copy`/`file_move` на устройстве (код есть, `file_list`/`file_write` проверены).
 - [ ] Живой тест `webfetch` на устройстве (web_search проверен).
-- [ ] Живой тест поисковых API: SearXNG проверен на mock JSON-сервере, реальные Tavily/Brave/Serper и настоящий SearXNG — без ключей/инстанса.
+- [ ] Живой тест поисковых API: SearXNG проверен на mock JSON-сервере, реальные Exa/Tavily/Brave/Serper и настоящий SearXNG — без ключей/инстанса.
 - [ ] Живой тест `shell privilege=true` с реальным root/Shizuku (на текущем устройстве недоступны).
 - [ ] Убрать накопленные пустые файлы чатов у старых установок.
 - [ ] Проверить `ChatStore`-упоминания в старых документах (исторические ссылки).

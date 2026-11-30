@@ -157,6 +157,8 @@ private fun providerDescription(provider: SearchProvider): String = when (provid
         "Локальный метапоиск. Нужен включённый JSON API."
     SearchProvider.TAVILY ->
         "Поиск, оптимизированный для агентов. Нужен API-ключ."
+    SearchProvider.EXA ->
+        "Нативный поиск для агентов от Exa. Нужен API-ключ."
     SearchProvider.BRAVE ->
         "Brave Search API. Нужен API-ключ."
     SearchProvider.SERPER ->

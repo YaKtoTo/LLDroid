@@ -155,6 +155,8 @@ object AppText {
             "Local meta-search. JSON API must be enabled.",
         "Поиск, оптимизированный для агентов. Нужен API-ключ." to
             "Search built for agents. Requires an API key.",
+        "Нативный поиск для агентов от Exa. Нужен API-ключ." to
+            "Agent-native search by Exa. Requires an API key.",
         "Brave Search API. Нужен API-ключ." to "Brave Search API. Requires an API key.",
         "Google через Serper. Нужен API-ключ." to "Google via Serper. Requires an API key.",
         "Ошибка: {0}" to "Error: {0}",

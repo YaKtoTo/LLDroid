@@ -9,6 +9,7 @@ enum class SearchProvider(
     DUCKDUCKGO("duckduckgo", "DuckDuckGo / Bing"),
     SEARXNG("searxng", "SearXNG", needsEndpoint = true),
     TAVILY("tavily", "Tavily", needsKey = true),
+    EXA("exa", "Exa", needsKey = true),
     BRAVE("brave", "Brave Search", needsKey = true),
     SERPER("serper", "Serper", needsKey = true),
     ;

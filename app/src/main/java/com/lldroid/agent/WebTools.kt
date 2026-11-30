@@ -45,6 +45,7 @@ object WebTools {
             when (provider) {
                 SearchProvider.SEARXNG -> searxng(q, limit)
                 SearchProvider.TAVILY -> tavily(q, limit)
+                SearchProvider.EXA -> exa(q, limit)
                 SearchProvider.BRAVE -> brave(q, limit)
                 SearchProvider.SERPER -> serper(q, limit)
                 SearchProvider.DUCKDUCKGO -> fallbackSearch(q, limit)
@@ -122,6 +123,41 @@ object WebTools {
             val link = item.optString("url").trim()
             if (title.isBlank() || link.isBlank()) continue
             out += SearchResult(title, link, item.optString("content").trim())
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun exa(query: String, limit: Int): List<SearchResult> {
+        val key = SettingsManager.searchApiKey
+        if (key.isBlank()) {
+            throw IllegalStateException("Exa API key is not set (Settings → Web search)")
+        }
+        val payload = JSONObject().apply {
+            put("query", query)
+            put("numResults", limit)
+            put("type", "auto")
+            put("contents", JSONObject().put("text", JSONObject().put("maxCharacters", 600)))
+        }
+        val request = Request.Builder()
+            .url("https://api.exa.ai/search")
+            .header("x-api-key", key)
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        val (code, body) = execute(request)
+        if (code !in 200..299) {
+            throw IllegalStateException("Exa HTTP $code: ${body.take(200)}")
+        }
+        val results = JSONObject(body).optJSONArray("results") ?: return emptyList()
+        val out = mutableListOf<SearchResult>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            val link = item.optString("url").trim()
+            if (title.isBlank() || link.isBlank()) continue
+            val text = item.optString("text").trim()
+            out += SearchResult(title, link, text.take(300))
             if (out.size >= limit) break
         }
         return out

@@ -57,7 +57,7 @@ The project consists of two independent parts.
 - Default observation: a compact accessibility tree with text, classes, resource IDs and bounds.
 - The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, or a multimodal `see` call for image-capable providers.
 - File tools: list, read, write, move, copy and mkdir inside the app storage and `/sdcard`.
-- Web tools: `web_search` through the provider configured in Settings — local SearXNG, or Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts.
+- Web tools: `web_search` through the provider configured in Settings — local SearXNG, or Exa, Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts.
 - Shell: `cwd` under the app dir or `/sdcard`, timeout up to 120 s, optional `privileged` root/Shizuku when enabled, separate stdout/stderr.
 - Screenshots as artifacts, taps, swipes, text input, system keys, app launches, file access.
 - Shell with three backends: plain, root (`su`), and Shizuku (shell UID). Privileges escalate automatically for `logcat`.
