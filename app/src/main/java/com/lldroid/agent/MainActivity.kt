@@ -708,12 +708,9 @@ fun ChatBubble(msg: ChatMessage) {
                         when (block) {
                             is TextBlock -> {
                                 val caret = msg.streaming && block === lastTextBlock
-                                SelectionContainer {
-                                    Text(
-                                        text = if (caret) block.text + " ▌" else block.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
+                                MarkdownMessage(
+                                    text = if (caret) block.text + " ▌" else block.text,
+                                )
                             }
                             is ActivityBlock -> ActivityBlockView(block)
                         }

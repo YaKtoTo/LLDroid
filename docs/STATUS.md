@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Веб-поиск через провайдеров (DeepSeek Search, SearXNG, Exa, Tavily, Brave, Serper) и webfetch; файловые инструменты; shell: cwd, timeout до 120 с, privileged, раздельные stdout/stderr; verify учитывает tool evidence
+Веб-поиск через провайдеров (DeepSeek Search, SearXNG, Exa, Tavily, Brave, Serper), webfetch и Markdown в чате; файловые инструменты; shell: cwd, timeout до 120 с, privileged, раздельные stdout/stderr; verify учитывает tool evidence
 
 ## Что работает сейчас
 
@@ -28,6 +28,7 @@
 | **Метрики** | Счётчики задач/шагов/экшенов, Prometheus-экспорт | `src/metrics.py` | ✅ |
 | **Vision** | Аннотирование скриншотов: bounding boxes + нумерация элементов | `src/vision.py` | ✅ |
 | **Android App** | Чат-UI (OpenCode-стиль): история диалога, стриминг шагов агента, автопрокрутка; история диалога передаётся в промпты planner/executor | `app/.../MainActivity.kt`, `ChatModels.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | Markdown в ответах агента: CommonMark + GFM (commonmark-java: tables, strikethrough, task list, autolink) — заголовки, списки, task list, таблицы (адаптивные колонки + скролл), цитаты, ссылки (открываются в браузере), инлайн-стили и код, блоки кода с языком и копированием; изображения — ссылками, HTML — текстом | `MarkdownMessage.kt`, `MarkdownParser.kt`, `MainActivity.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM, если провайдер поддерживает изображения); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |
@@ -126,7 +127,7 @@
 - **6 integration-тестов коннектора** (`pytest connector/python/tests -q`)
 - **ruff**: ошибок нет (ядро и коннектор)
 - **mypy**: ошибок нет (ядро и коннектор)
-- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `web_search` вернул погоду с источником; SearXNG-провайдер проверен на устройстве через mock JSON-сервер (`127.0.0.1:18080` + `adb reverse`), агент показал mock-заголовки; DeepSeek Search API проверен вживую — агент получил свежие публикации с датами и источниками; `file_list` и `file_write` проверены; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
+- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `web_search` вернул погоду с источником; SearXNG-провайдер проверен на устройстве через mock JSON-сервер (`127.0.0.1:18080` + `adb reverse`), агент показал mock-заголовки; DeepSeek Search API проверен вживую — агент получил свежие публикации с датами и источниками; Markdown проверен на устройстве: H1–H3, списки, task list, таблица, вложенная цитата, код с копированием, ссылки и инлайн-стили; `file_list` и `file_write` проверены; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
 
 ## Ближайшие шаги по роадмапу
 

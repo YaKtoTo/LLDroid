@@ -123,6 +123,8 @@ object AppText {
         "Запросить разрешение" to "Grant permission",
         "Свернуть" to "Collapse",
         "Показать полностью" to "Show full",
+        "Копировать" to "Copy",
+        "Скопировано" to "Copied",
         "Чат" to "Chat",
         "Название" to "Name",
         "Сохранить" to "Save",
