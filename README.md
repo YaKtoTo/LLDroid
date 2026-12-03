@@ -113,6 +113,14 @@ flowchart LR
     L --> LOG["Audit and checkpoints"]
 ```
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/assets/screenshots/chat-markdown.png" width="32%" alt="Markdown in the chat">
+  <img src="docs/assets/screenshots/chat-markdown-code.png" width="32%" alt="Tables, code blocks and quotes">
+  <img src="docs/assets/screenshots/settings-search.png" width="32%" alt="Web search provider settings">
+</p>
+
 ## Quick start: Android
 
 Requirements:

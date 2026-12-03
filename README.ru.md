@@ -113,6 +113,14 @@ flowchart LR
     L --> LOG["Аудит и чекпоинты"]
 ```
 
+## Скриншоты
+
+<p align="center">
+  <img src="docs/assets/screenshots/chat-markdown.png" width="32%" alt="Markdown в чате">
+  <img src="docs/assets/screenshots/chat-markdown-code.png" width="32%" alt="Таблицы, код и цитаты">
+  <img src="docs/assets/screenshots/settings-search.png" width="32%" alt="Настройки провайдера веб-поиска">
+</p>
+
 ## Быстрый старт: Android
 
 Требования:

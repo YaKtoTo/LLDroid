@@ -38,7 +38,7 @@
 - `verify()` инвалидирует OCR-кэш (`invalidateCache`) — кэш TTL 1500мс только для подряд идущих чтений.
 - `saveDebugShot` за флагом `DEBUG_SHOT = false`.
 - Статус Tesseract доступен внутри `TesseractVisionProvider.statusState`; в UI режимов больше нет.
-- `ChatStore` пишет историю в `filesDir/chat_history.json` (атомарно, на IO).
+- `ConversationStore` пишет историю в `filesDir/conversations/*.json` (атомарно, на IO).
 - Устройство: Xiaomi Poco X6 Pro, `MJIJJBCQYTQKT45P`, ADB по USB; VPN на телефоне должен быть ВЫКЛЮЧЕН (мёртвый туннель ронял DNS).
 - Сборка только JDK 17 (`JAVA_HOME=...jdk-17.0.17.10-hotspot`), `--no-daemon`.
 - Коммиты на русском, `docs/STATUS.md` обновлять перед пушем.
