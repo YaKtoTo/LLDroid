@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="LLDroid — icon 2D">
+  <title>LLDroid — icon 2D</title>
+  <desc>Orb center x=690, r=150: its right edge at x=840 is tangent to the line between the bracket's outer tips.</desc>
+  <defs>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5CE1FF"/>
+      <stop offset="0.06" stop-color="#4ADBFF"/>
+      <stop offset="0.12" stop-color="#38D0FF"/>
+      <stop offset="0.18" stop-color="#38C4FF"/>
+      <stop offset="0.24" stop-color="#38BDF8"/>
+      <stop offset="0.30" stop-color="#40AEFF"/>
+      <stop offset="0.36" stop-color="#46A2FF"/>
+      <stop offset="0.42" stop-color="#4C96FF"/>
+      <stop offset="0.48" stop-color="#5585FF"/>
+      <stop offset="0.54" stop-color="#5E77FE"/>
+      <stop offset="0.60" stop-color="#6A69FC"/>
+      <stop offset="0.66" stop-color="#7A5EF9"/>
+      <stop offset="0.72" stop-color="#8A5CF6"/>
+      <stop offset="0.78" stop-color="#9A5CF3"/>
+      <stop offset="0.84" stop-color="#AC5FEE"/>
+      <stop offset="0.89" stop-color="#BE69E8"/>
+      <stop offset="0.94" stop-color="#D27BE1"/>
+      <stop offset="0.97" stop-color="#E18CD8"/>
+      <stop offset="1" stop-color="#F0A0C8"/>
+    </linearGradient>
+    <filter id="bloom" x="-120%" y="-120%" width="340%" height="340%">
+      <feGaussianBlur stdDeviation="55"/>
+    </filter>
+    <filter id="bloomWide" x="-160%" y="-160%" width="420%" height="420%">
+      <feGaussianBlur stdDeviation="95"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" rx="232" fill="#0B0E14"/>
+
+  <circle cx="690" cy="512" r="190" fill="url(#core)" filter="url(#bloomWide)" opacity="0.55"/>
+  <circle cx="690" cy="512" r="165" fill="url(#core)" filter="url(#bloom)" opacity="0.90"/>
+
+  <path d="M760 220 H260 V804 H760" fill="none" stroke="#F7FAFF" stroke-width="160"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <circle cx="690" cy="512" r="150" fill="url(#core)"/>
+</svg>
