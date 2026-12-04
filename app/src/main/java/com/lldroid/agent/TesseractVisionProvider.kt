@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,10 +45,10 @@ object TesseractVisionProvider {
     val isReady: Boolean get() = statusState.value == Status.Ready
 
     fun statusText(): String = when (val s = statusState.value) {
-        Status.Idle -> "не инициализирован"
-        Status.Downloading -> "скачивание языковых данных…"
-        Status.Ready -> "готов"
-        is Status.Failed -> "ошибка: ${s.msg}"
+        Status.Idle -> AppText.t("не инициализирован")
+        Status.Downloading -> AppText.t("скачивание языковых данных…")
+        Status.Ready -> AppText.t("готов")
+        is Status.Failed -> AppText.f("ошибка: {0}", s.msg)
     }
 
     private var api: TessBaseAPI? = null
@@ -93,8 +94,20 @@ object TesseractVisionProvider {
         }
     }
 
-    private fun copyFromAssets(context: Context, lang: String, dest: File): Boolean {
-        val tmp = File(dest.parent, dest.name + ".tmp")
+    suspend fun awaitReady(context: Context, timeoutMs: Long = 15000L): Boolean {
+        init(context)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            when (statusState.value) {
+                Status.Ready -> return true
+                is Status.Failed -> return false
+                else -> delay(200)
+            }
+        }
+        return statusState.value == Status.Ready
+    }
+
+    private fun copyFromAssets(context: Context, lang: String, dest: File): Boolean {        val tmp = File(dest.parent, dest.name + ".tmp")
         try {
             context.assets.open("tessdata/$lang.traineddata").use { inp ->
                 tmp.outputStream().use { out -> inp.copyTo(out) }
@@ -140,14 +153,19 @@ object TesseractVisionProvider {
     fun getUiSummary(bitmap: Bitmap, debugDir: File? = null): String {
         val now = System.currentTimeMillis()
         cacheText?.let { if (now - cacheAt < CACHE_TTL_MS) return it }
-        val tess = api ?: return "(OCR не готов: ${statusText()})"
+        val tess = api ?: return AppText.f("(OCR не готов: {0})", statusText())
         if (DEBUG_SHOT) debugDir?.let { saveDebugShot(bitmap, it) }
         return try {
             tess.setImage(bitmap)
+            val wholeText = tess.getUTF8Text().orEmpty()
             val it = tess.resultIterator
             if (it == null) {
                 Log.e("LLDroid", "Tesseract: resultIterator is null")
-                return "(OCR ошибка: нет результата)"
+                return if (wholeText.isBlank()) {
+                    AppText.t("(OCR ошибка: нет результата)")
+                } else {
+                    wholeText
+                }
             }
             val sb = StringBuilder()
             var idx = 0
@@ -169,13 +187,13 @@ object TesseractVisionProvider {
             } finally {
                 it.delete()
             }
-            if (idx == 0) sb.appendLine("(OCR не нашёл текст)")
+            if (idx == 0) sb.appendLine(AppText.t("(OCR не нашёл текст)"))
             val conf = try { tess.meanConfidence() } catch (_: Exception) { -1 }
             Log.d("LLDroid", "Tesseract: $idx слов, confidence=$conf")
             sb.toString().also { cacheText = it; cacheAt = now }
         } catch (e: Exception) {
             Log.e("LLDroid", "Tesseract OCR error: ${e.message}")
-            "(OCR ошибка: ${e.message})"
+            AppText.f("(OCR ошибка: {0})", e.message ?: "")
         }
     }
 

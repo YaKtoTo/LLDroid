@@ -1,0 +1,308 @@
+package com.lldroid.agent
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+enum class AppLanguage(val code: String, val nativeLabel: String) {
+    RU("ru", "Русский"),
+    EN("en", "English"),
+    ;
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage =
+            entries.firstOrNull { it.code == code } ?: RU
+    }
+}
+
+/**
+ * Каталог строк приложения. Русский текст — ключ, английский — перевод.
+ * Смена языка мгновенная: Compose перечитывает [language] и перерисовывает
+ * все места, где вызывается [t]/[f].
+ */
+object AppText {
+    var language by mutableStateOf(AppLanguage.RU)
+        private set
+
+    fun select(value: AppLanguage) {
+        language = value
+    }
+
+    val isRu: Boolean get() = language == AppLanguage.RU
+
+    fun responseLanguage(): String = if (isRu) "Russian" else "English"
+
+    fun t(ru: String): String = if (isRu) ru else EN[ru] ?: ru
+
+    fun f(ruTemplate: String, vararg args: Any): String {
+        var text = t(ruTemplate)
+        args.forEachIndexed { index, arg ->
+            text = text.replace("{$index}", arg.toString())
+        }
+        return text
+    }
+
+    fun pluralRu(n: Int, one: String, few: String, many: String): String {
+        val d = n % 10
+        val dd = n % 100
+        return when {
+            d == 1 && dd != 11 -> one
+            d in 2..4 && dd !in 12..14 -> few
+            else -> many
+        }
+    }
+
+    fun calls(n: Int): String = if (isRu) {
+        "$n ${pluralRu(n, "вызов", "вызова", "вызовов")}"
+    } else {
+        "$n ${if (n == 1) "call" else "calls"}"
+    }
+
+    fun thoughts(n: Int): String = if (isRu) {
+        "$n ${pluralRu(n, "мысль", "мысли", "мыслей")}"
+    } else {
+        "$n ${if (n == 1) "thought" else "thoughts"}"
+    }
+
+    fun activityHead(calls: Int, thoughts: Int): String {
+        if (!isRu) {
+            return listOfNotNull(
+                calls.takeIf { it > 0 }?.let { calls(it) },
+                thoughts.takeIf { it > 0 }?.let { thoughts(it) },
+            ).joinToString(" · ")
+        }
+        val parts = mutableListOf<String>()
+        if (calls > 0) {
+            val verb = if (calls % 10 == 1 && calls % 100 != 11) "Использован" else "Использовано"
+            parts += "$verb ${calls(calls)}"
+        }
+        if (thoughts > 0) parts += thoughts(thoughts)
+        return parts.joinToString(" · ")
+    }
+
+    fun toolKind(title: String): String {
+        val base = title.substringBefore("(").trim()
+        return when (base) {
+            "tap" -> t("Тап")
+            "swipe" -> t("Свайп")
+            "shell" -> t("Оболочка")
+            "screenshot" -> t("Скриншот")
+            "ocr" -> "OCR"
+            "ui_tree" -> t("Дерево UI")
+            "see" -> t("Зрение LLM")
+            "file_list" -> t("Файлы")
+            "file_read" -> t("Чтение")
+            "file_write" -> t("Запись")
+            "file_move" -> t("Перемещение")
+            "file_copy" -> t("Копирование")
+            "file_mkdir" -> t("Папка")
+            "web_search" -> t("Веб-поиск")
+            "webfetch" -> t("Страница")
+            "launch_app" -> t("Запуск")
+            "input_text" -> t("Ввод")
+            "press_key" -> t("Клавиша")
+            "press_recents" -> t("Недавние")
+            "wait" -> t("Пауза")
+            "done" -> t("Завершение")
+            else -> t("Действие")
+        }
+    }
+
+    private val EN: Map<String, String> = mapOf(
+        // Main / chat
+        "Чаты" to "Chats",
+        "Назад" to "Back",
+        "Логотип LLDroid" to "LLDroid logo",
+        "Новый чат" to "New chat",
+        "Дождитесь завершения задачи" to "Wait for the current task to finish",
+        "Включить сервис доступности" to "Enable accessibility service",
+        "Разрешить доступ к файлам" to "Allow file access",
+        "Сообщение…" to "Message…",
+        "Стоп" to "Stop",
+        "Отправить" to "Send",
+        "Запросить разрешение" to "Grant permission",
+        "Свернуть" to "Collapse",
+        "Показать полностью" to "Show full",
+        "Копировать" to "Copy",
+        "Скопировано" to "Copied",
+        "Чат" to "Chat",
+        "Название" to "Name",
+        "Сохранить" to "Save",
+        "Удалить" to "Delete",
+        "Отмена" to "Cancel",
+        "Нельзя удалить во время работы" to "Cannot delete while the task is running",
+        "Пока нет чатов" to "No chats yet",
+        "Сегодня" to "Today",
+        "Вчера" to "Yesterday",
+        "Ранее" to "Earlier",
+        "Первый чат" to "First chat",
+        "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг." to
+            "LLDroid is ready. Describe a task — I will act and show every step.",
+
+        // Settings
+        "Настройки" to "Settings",
+        "Язык" to "Language",
+        "Веб-поиск" to "Web search",
+        "Провайдер поиска для агента. Настройте локальный SearXNG или API-ключ." to
+            "Search provider for the agent. Configure local SearXNG or an API key.",
+        "Провайдер" to "Provider",
+        "Endpoint SearXNG" to "SearXNG endpoint",
+        "API-ключ поиска" to "Search API key",
+        "Настроено" to "Configured",
+        "Не настроено" to "Not configured",
+        "Сохранено" to "Saved",
+        "Без ключа: DuckDuckGo HTML → Bing. Может упираться в лимиты." to
+            "No key: DuckDuckGo HTML → Bing. May be rate-limited.",
+        "Локальный метапоиск. Нужен включённый JSON API." to
+            "Local meta-search. JSON API must be enabled.",
+        "Поиск DeepSeek по API. Используется ключ DeepSeek из раздела API." to
+            "DeepSeek native search API. Uses the DeepSeek key from API settings.",
+        "Поиск, оптимизированный для агентов. Нужен API-ключ." to
+            "Search built for agents. Requires an API key.",
+        "Нативный поиск для агентов от Exa. Нужен API-ключ." to
+            "Agent-native search by Exa. Requires an API key.",
+        "Brave Search API. Нужен API-ключ." to "Brave Search API. Requires an API key.",
+        "Google через Serper. Нужен API-ключ." to "Google via Serper. Requires an API key.",
+        "Ошибка: {0}" to "Error: {0}",
+        "Ключи хранятся локально на устройстве и не попадают в APK. " +
+            "Выберите провайдера и сохраните его ключ." to
+            "Keys are stored locally on the device and are not included in the APK. " +
+            "Choose a provider and save its key.",
+        "Выбрать провайдера" to "Choose provider",
+        "API-ключ {0}" to "{0} API key",
+        "Модель" to "Model",
+        "Ключ не задан" to "No key set",
+        "Ключ сохранён" to "Key saved",
+        "Сохранено: {0}" to "Saved: {0}",
+        "Лимит действий" to "Action limit",
+        "Максимум шагов агента на одну задачу." to "Maximum agent steps per task.",
+        "Текущий лимит: {0}" to "Current limit: {0}",
+        "Расширенный доступ" to "Advanced access",
+        "Привилегированные бэкенды для shell: logcat и диагностика с полными правами." to
+            "Privileged shell backends: logcat and diagnostics with full rights.",
+        "проверка…" to "checking…",
+        "root доступен" to "root available",
+        "root не найден" to "root not found",
+        "Shizuku не запущен" to "Shizuku is not running",
+        "разрешено" to "allowed",
+        "требуется разрешение" to "permission required",
+        "Root-доступ" to "Root access",
+        "Полные права (UID 0). Требует рутованного устройства." to
+            "Full rights (UID 0). Requires a rooted device.",
+        "Shell-права ADB без root. Нужно приложение Shizuku." to
+            "ADB shell rights without root. Requires the Shizuku app.",
+        "О программе" to "About",
+
+        // Chat activity
+        "Тап" to "Tap",
+        "Свайп" to "Swipe",
+        "Оболочка" to "Shell",
+        "Скриншот" to "Screenshot",
+        "Дерево UI" to "UI tree",
+        "Зрение LLM" to "Vision",
+        "Файлы" to "Files",
+        "Чтение" to "Read",
+        "Запись" to "Write",
+        "Перемещение" to "Move",
+        "Копирование" to "Copy",
+        "Папка" to "Folder",
+        "Веб-поиск" to "Web search",
+        "Страница" to "Page",
+        "Запуск" to "Launch",
+        "Ввод" to "Input",
+        "Клавиша" to "Key",
+        "Недавние" to "Recents",
+        "Пауза" to "Wait",
+        "Завершение" to "Done",
+        "Действие" to "Action",
+        "прочее ×{0}" to "{0} more",
+
+        // Agent
+        "Готово: {0}\n{1}\nДействий выполнено: {2}" to
+            "Done: {0}\n{1}\nActions performed: {2}",
+        "Проверка не прошла: {0} — продолжаю…" to "Verification failed: {0} — continuing…",
+        "{0} мс" to "{0} ms",
+        "сохранён: {0}" to "saved: {0}",
+        "не удалось сохранить" to "failed to save",
+        "сработало, экран изменился" to "worked, screen changed",
+        "отправлено, но экран не изменился" to "sent, but the screen did not change",
+        "НЕ сработало" to "did not work",
+        "Не удалось подтвердить результат за {0} шагов. Проверьте экран вручную." to
+            "Could not confirm the result in {0} steps. Check the screen manually.",
+        "без пояснения" to "no reason",
+        "Служба доступности недоступна" to "Accessibility service is unavailable",
+        "Не удалось получить скриншот" to "Failed to capture a screenshot",
+        "Не удалось закодировать скриншот" to "Failed to encode the screenshot",
+        "OCR не готов: {0}" to "OCR is not ready: {0}",
+        "Дерево UI недоступно" to "UI tree is unavailable",
+        "Зрение недоступно: {0}. Используйте OCR или дерево UI." to
+            "Vision is unavailable: {0}. Use OCR or the UI tree.",
+        "Провайдер {0} не поддерживает изображения. Используйте OCR или дерево UI." to
+            "{0} does not support images. Use OCR or the UI tree.",
+        "API-ключ {0} не задан. Откройте Настройки → API, выберите провайдера и " +
+            "сохраните ключ." to
+            "{0} API key is not set. Open Settings → API, choose a provider and save the key.",
+        "Сервис недоступен" to "Service unavailable",
+        "Служба доступности не запущена. Включите её в настройках." to
+            "Accessibility service is not running. Enable it in Settings.",
+        "Выполняется: {0}" to "Running: {0}",
+        "Готово" to "Done",
+        "Остановлено пользователем" to "Stopped by user",
+        "Агент остановлен" to "Agent stopped",
+        "Тап — чат, долгое нажатие — стоп" to "Tap — chat, long press — stop",
+        "Сервис остановлен" to "Service stopped",
+        "{0}: пустой ответ модели" to "{0}: empty model response",
+        "Gemini: запрос заблокирован ({0})" to "Gemini: request blocked ({0})",
+        "пустой ответ" to "empty response",
+
+        // OCR / Tesseract
+        "не инициализирован" to "not initialized",
+        "скачивание языковых данных…" to "downloading language data…",
+        "готов" to "ready",
+        "ошибка: {0}" to "error: {0}",
+        "(OCR не готов: {0})" to "(OCR not ready: {0})",
+        "(OCR ошибка: нет результата)" to "(OCR error: no result)",
+        "(OCR не нашёл текст)" to "(OCR found no text)",
+        "(OCR ошибка: {0})" to "(OCR error: {0})",
+
+        // Connector
+        "Подключение…" to "Connecting…",
+        "Выключен" to "Off",
+        "Подключено" to "Connected",
+        "Переподключение…" to "Reconnecting…",
+        "Остановить" to "Stop",
+        "Удалённое управление устройством через LLDroid" to
+            "Remote device control via LLDroid",
+        "Коннектор" to "Connector",
+        "Удалённое управление функциями LLDroid для внешних агентов. " +
+            "Устройство само подключается к вашему WSS-хосту." to
+            "Remote control of LLDroid for external agents. " +
+            "The device connects to your WSS host.",
+        "Адрес хоста" to "Host URL",
+        "Включить коннектор" to "Enable connector",
+        "Постоянное уведомление и локальная остановка." to
+            "Persistent notification and local stop.",
+        "Укажите адрес хоста" to "Enter the host URL",
+        "Адрес хоста не задан" to "Host URL is not set",
+        "Некорректный адрес хоста" to "Invalid host URL",
+        "URL должен использовать wss:// (или ws:// для localhost/отладки)" to
+            "URL must use wss:// (or ws:// for localhost/debug)",
+        "Открытый ws:// разрешён только в debug-сборке или для localhost" to
+            "Plain ws:// is allowed only in debug builds or for localhost",
+        "Код сопряжения" to "Pairing code",
+        "Код не создан" to "No code generated",
+        "Новый код" to "New code",
+        "Код скопирован" to "Code copied",
+        "Скопировать" to "Copy",
+        "Токен устройства сохранён" to "Device token saved",
+        "Токен ещё не выдан" to "No device token yet",
+        "Доступ отозван" to "Access revoked",
+        "Отозвать токен" to "Revoke token",
+        "Разрешить управление" to "Allow control",
+        "Тапы, свайпы, ввод текста и запуск приложений." to
+            "Taps, swipes, text input and app launches.",
+        "Разрешить shell" to "Allow shell",
+        "Обычный shell без root/Shizuku. Опасные команды блокируются." to
+            "Plain shell without root/Shizuku. Dangerous commands are blocked.",
+    )
+}

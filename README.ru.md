@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=flat-square" alt="Kotlin 1.9.24">
     <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square" alt="Jetpack Compose">
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
+    <a href="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml"><img src="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/YaKtoTo/LLDroid/releases/latest"><img src="https://img.shields.io/github/v/release/YaKtoTo/LLDroid?style=flat-square&label=release" alt="Release"></a>
   </p>
 
@@ -23,12 +24,13 @@
 
 **LLDroid** — экспериментальный агент, который управляет Android-устройством через Accessibility API. Модель получает дерево интерфейса и скриншоты, решает, что делать дальше, и выполняет действия: тапы, свайпы, ввод текста, запуск приложений, shell-команды. Каждый шаг виден в чате.
 
-Проект состоит из двух независимых частей.
+Проект состоит из трёх независимых частей.
 
 | Часть | Где работает | Что делает |
 |-------|--------------|------------|
 | **Android-приложение** | На телефоне | Полный цикл агента без ПК: чат, зрение, действия, история разговоров |
-| **Python-ядро** | На ПК или в Termux | CLI и HTTP-сервер, управление телефоном через ADB, подключаемые LLM-провайдеры |
+| **Python-ядро** | На ПК или в Termux | CLI автономного агента, управление телефоном через ADB, подключаемые LLM-провайдеры |
+| **Connector SDK** | На ПК или сервере | Host-адаптер для внешних агентов: исходящий WSS, JSON-RPC 2.0, типизированные команды |
 
 ## Возможности
 
@@ -38,21 +40,27 @@
 - Лимит шагов на задачу (10–500) и deny-лист опасных shell-команд.
 - Не управляет собственным интерфейсом — чат остаётся под контролем пользователя.
 - Выбор провайдера: Gemini, Claude, OpenAI или DeepSeek — у каждого свой ключ и редактируемая модель.
+- Коннектор для внешних агентов: WSS, JSON-RPC 2.0 и типизированные команды, независимо от LLM-чата.
 - Остановка кнопкой в чате, из уведомления или долгим тапом по плавающему значку.
 
 ### Интерфейс
 
 - Чат в стиле OpenCode: мысли и вызовы инструментов идут в хронологическом порядке.
+- Markdown в ответах агента: GFM-заголовки, списки, task list, таблицы, цитаты, ссылки, инлайн-стили и блоки кода с кнопкой копирования. Изображения показываются ссылками, сырой HTML остаётся текстом.
 - Шаги между двумя ответами сворачиваются в одну строку: «Использовано 12 вызовов · 3 мысли — Тап ×5, Оболочка ×2».
 - История разговоров: группы «Сегодня / Вчера / Ранее», авто-заголовки, переименование и удаление.
+- Переключение языка RU/EN: интерфейс, чат-лейблы, настройки, уведомления и ответы агента следуют выбранному языку. Старые сообщения сохраняют исходный язык.
 - Material Expressive 3, предиктивный back, плавные переходы между экранами.
 - Плавающий статус-бабл поверх других приложений: спиннер во время работы, готово по завершении.
 
-### Зрение и действия
+### Наблюдение и действия
 
-- Accessibility-дерево: текст, классы, ресурсные id, координаты.
-- Скриншоты и локальный OCR (Tesseract, rus+eng).
-- Тапы, свайпы, ввод текста, системные клавиши, запуск приложений, работа с файлами.
+- По умолчанию — компактное Accessibility-дерево: текст, классы, ресурсные id, координаты.
+- Агент сам выбирает дополнительные инструменты зрения на каждом шаге: локальный OCR (Tesseract, rus+eng), полное XML-дерево UI или мультимодальный `see` для провайдеров с поддержкой изображений.
+- Файловые инструменты: list/read/write/move/copy/mkdir в приватном хранилище и `/sdcard`.
+- Веб-инструменты: `web_search` через провайдера из настроек — DeepSeek Search API (ключ DeepSeek из раздела API), локальный SearXNG или Exa, Tavily, Brave Search, Serper по API-ключу; DuckDuckGo/Bing остаются запасным вариантом без ключа. `webfetch` возвращает текст/HTML страницы и блокирует localhost и приватные сети.
+- Shell: `cwd` в каталоге приложения или `/sdcard`, таймаут до 120 с, опциональный `privileged` root/Shizuku при включении, отдельные stdout/stderr.
+- Скриншоты как артефакты, тапы, свайпы, ввод текста, системные клавиши, запуск приложений, работа с файлами.
 - Shell с тремя бэкендами: обычный, root (`su`) и Shizuku (UID shell). Для `logcat` привилегии поднимаются автоматически.
 
 ### Приватность
@@ -96,7 +104,7 @@ Python-ядро:
 
 ```mermaid
 flowchart LR
-    CLI["CLI или HTTP-сервер"] --> L["Agent Loop"]
+    CLI["CLI"] --> L["Agent Loop"]
     L --> M["LLM-провайдер"]
     L --> ENV["Environment"]
     ENV --> MOCK["Mock"]
@@ -104,6 +112,14 @@ flowchart LR
     ENV --> TM["Termux"]
     L --> LOG["Аудит и чекпоинты"]
 ```
+
+## Скриншоты
+
+<p align="center">
+  <img src="docs/assets/screenshots/chat-markdown.png" width="32%" alt="Markdown в чате">
+  <img src="docs/assets/screenshots/chat-markdown-code.png" width="32%" alt="Таблицы, код и цитаты">
+  <img src="docs/assets/screenshots/settings-search.png" width="32%" alt="Настройки провайдера веб-поиска">
+</p>
 
 ## Быстрый старт: Android
 
@@ -173,11 +189,22 @@ adb devices
 python -m src.main --task "Открой Chrome"
 ```
 
-HTTP-сервер для интеграции с приложением:
+### Коннектор для внешних агентов
 
-```powershell
-python -m src.main --server --port 8765
+Коннектор отдаёт управление устройством внешним агентам по протоколу LACP 0.1:
+исходящий WSS, JSON-RPC 2.0, типизированные снимки UI и отдельные разрешения
+на ввод и shell. Он не зависит от чат-агента и не использует LLM-ключи.
+
+```bash
+cd connector/python
+pip install -e .
+lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector probe --port 8765
 ```
+
+Документация: [обзор](docs/connector/README.ru.md), [протокол](docs/connector/protocol.md),
+[безопасность](docs/connector/security.md), [pairing](docs/connector/pairing.md).
+SDK: [connector/README.md](connector/README.md).
 
 Проверки перед коммитом:
 
@@ -201,12 +228,19 @@ LLDroid/
 │       ├── AgentSession.kt           состояние чата и сохранение
 │       ├── ConversationStore.kt      история разговоров в JSON
 │       ├── ChatBlocks.kt             группировка шагов
+│       ├── MarkdownMessage.kt        GFM-рендерер ответов агента
+│       ├── MarkdownParser.kt         CommonMark/GFM-парсер в блоки
+│       ├── FileTools.kt              файлы: list/read/write/move/copy
+│       ├── WebTools.kt               веб-поиск и загрузка страниц
+│       ├── SearchProvider.kt         список провайдеров поиска
+│       ├── WebSearchSettingsSection.kt   настройки провайдера поиска
 │       ├── TesseractVisionProvider.kt       локальный OCR
 │       ├── ShizukuBridge.kt          shell через Shizuku
 │       └── ui/theme/                 Material Expressive 3
 ├── src/                              Python-ядро: planner, executor, guard, среды
+├── connector/                        host SDK для внешних агентов, схема протокола, примеры
 ├── tests/                            тесты Python-ядра
-├── docs/                             статус, спецификация, roadmap
+├── docs/                             статус, спецификация, roadmap, коннектор
 └── scripts/                          отладочные и сервисные скрипты
 ```
 
@@ -217,16 +251,23 @@ LLDroid/
 | [docs/technical-specification.md](docs/technical-specification.md) | Техническое задание и архитектура |
 | [docs/STATUS.md](docs/STATUS.md) | Текущее состояние, что проверено на устройстве |
 | [docs/roadmap.md](docs/roadmap.md) | План развития |
-| [docs/vision-options.md](docs/vision-options.md) | Варианты машинного зрения |
+| [docs/vision-options.md](docs/vision-options.md) | Инструменты зрения, которые выбирает агент |
 | [docs/ocr-handoff.md](docs/ocr-handoff.md) | Заметки по OCR |
+| [docs/connector/README.ru.md](docs/connector/README.ru.md) | Обзор коннектора для внешних агентов |
+| [docs/connector/protocol.md](docs/connector/protocol.md) | Справочник методов LACP 0.1 |
+| [docs/connector/security.md](docs/connector/security.md) | Модель угроз и политика коннектора |
+| [docs/connector/pairing.md](docs/connector/pairing.md) | Сопряжение и жизненный цикл токена |
+| [docs/TODO.md](docs/TODO.md) | Незавершённые и непроверенные задачи |
 | [AGENTS.md](AGENTS.md) | Правила разработки для людей и ИИ-агентов |
 
 ## Ограничения
 
-- Не все LLM API принимают изображения, поэтому OCR выполняется локально.
-- Tesseract OCR пока экспериментален; основной режим зрения — Accessibility.
-- Режимы Shizuku и Vision LLM в настройках отключены до реализации.
+- `see` работает только с провайдерами, поддерживающими изображения; DeepSeek откатывается на OCR или дерево UI.
+- База наблюдения — Accessibility-дерево; OCR и полное дерево — инструменты, которые агент вызывает сам.
+- Веб-поиск идёт через провайдера из настроек; локальному SearXNG нужен `search.formats: [html, json]`. `webfetch` блокирует localhost и приватные сети.
+- Привилегированный shell требует включённых root/Shizuku; деструктивные команды по-прежнему блокируются.
 - Python-ядро и Android-приложение не связаны напрямую: это два независимых пути управления.
+- Коннектор включается отдельно; ввод и shell — раздельные разрешения, shell по умолчанию выключен.
 
 ## Участие
 

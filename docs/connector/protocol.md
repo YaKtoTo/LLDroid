@@ -1,0 +1,391 @@
+# LACP 0.1 — протокол коннектора LLDroid
+
+Транспорт — WebSocket Secure и JSON-RPC 2.0. Один JSON-объект на текстовый
+frame. Бинарные frame не используются. Максимальный размер frame — 4 MiB.
+
+Схема сообщений: [`connector/protocol/lacp-0.1.schema.json`](../../connector/protocol/lacp-0.1.schema.json).
+Примеры: [`connector/protocol/examples/`](../../connector/protocol/examples/).
+
+## Направление соединения
+
+Android-устройство открывает исходящее соединение на адрес хоста. Хост является
+WebSocket-сервером и JSON-RPC-клиентом: он отправляет `connector.hello` и
+команды, устройство отвечает. События устройство отправляет как JSON-RPC
+notifications.
+
+## Handshake
+
+Хост отправляет:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "hello-1",
+  "method": "connector.hello",
+  "params": {
+    "protocolVersion": "0.1",
+    "clientName": "example-agent",
+    "clientVersion": "1.0.0",
+    "deviceToken": "<device-token>"
+  }
+}
+```
+
+При первом подключении вместо `deviceToken` передаётся `pairingCode`:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "hello-1",
+  "method": "connector.hello",
+  "params": {
+    "protocolVersion": "0.1",
+    "clientName": "example-agent",
+    "clientVersion": "1.0.0",
+    "pairingCode": "123456"
+  }
+}
+```
+
+Устройство отвечает:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "hello-1",
+  "result": {
+    "protocolVersion": "0.1",
+    "deviceId": "f7ca1e7c-cb44-4355-9dde-44773db0dd18",
+    "deviceName": "Xiaomi 2311DRK48G",
+    "capabilities": [
+      "ui.snapshot",
+      "screen.capture",
+      "device.info",
+      "app.current",
+      "artifact.read",
+      "connector.ping",
+      "connector.getCapabilities",
+      "input.tap",
+      "input.longPress",
+      "input.swipe",
+      "input.text",
+      "input.key",
+      "app.launch",
+      "shell.exec"
+    ],
+    "permissions": [
+      "accessibility.read",
+      "accessibility.actions",
+      "shell.exec"
+    ],
+    "limits": {
+      "maxFrameBytes": 4194304,
+      "maxScreenshotBytes": 8388608,
+      "requestTimeoutMs": 30000
+    }
+  }
+}
+```
+
+Если использовался pairing code, в результате дополнительно приходит
+`deviceToken`. Хост сохраняет его и использует при следующих подключениях.
+Повторный hello на том же соединении возвращает возможности без нового токена.
+
+Ошибки аутентификации всегда имеют код `UNAUTHORIZED` и не раскрывают,
+существует ли устройство, токен или код.
+
+## Методы
+
+### connector.ping
+
+Параметры не нужны.
+
+```json
+{"time": "2026-11-30T04:27:59Z", "uptimeMs": 123456}
+```
+
+### connector.getCapabilities
+
+Повторно возвращает `capabilities`, `permissions` и `limits`.
+
+### connector.stop
+
+Завершает сессию и останавливает коннектор на устройстве. Служба доступности
+не отключается.
+
+```json
+{"stopped": true}
+```
+
+### device.info
+
+```json
+{
+  "manufacturer": "Xiaomi",
+  "model": "2311DRK48G",
+  "androidVersion": "16",
+  "sdkInt": 36,
+  "screenWidth": 1220,
+  "screenHeight": 2712,
+  "densityDpi": 480,
+  "locked": false,
+  "deviceName": "Xiaomi 2311DRK48G",
+  "appVersion": "0.2.0"
+}
+```
+
+IMEI, серийный номер, номер телефона и SIM-идентификаторы не возвращаются.
+
+### accessibility.status
+
+```json
+{
+  "available": true,
+  "canRead": true,
+  "canAct": true,
+  "inputEnabled": true,
+  "shellEnabled": false
+}
+```
+
+### ui.snapshot
+
+Параметры:
+
+| Поле | Тип | По умолчанию | Описание |
+|------|-----|--------------|----------|
+| `includeInvisible` | bool | false | Включать невидимые узлы |
+| `maxNodes` | int | 200 | Лимит узлов (1–1000) |
+| `focusedPackage` | string | — | Вернуть дерево только если foreground package совпадает |
+
+Результат:
+
+```json
+{
+  "snapshotId": 7,
+  "capturedAt": "2026-11-30T04:33:15Z",
+  "foregroundPackage": "com.android.settings",
+  "screen": {"width": 1220, "height": 2712, "rotation": 0, "densityDpi": 480},
+  "nodes": [
+    {
+      "nodeId": "n0",
+      "parentId": null,
+      "className": "android.widget.FrameLayout",
+      "packageName": "com.android.settings",
+      "text": "",
+      "contentDescription": "",
+      "hintText": "",
+      "bounds": {"left": 0, "top": 0, "right": 1220, "bottom": 2712},
+      "clickable": false,
+      "editable": false,
+      "focused": false,
+      "enabled": true,
+      "visible": true,
+      "protected": false,
+      "depth": 0
+    }
+  ],
+  "treeHash": "9f2c...",
+  "truncated": false
+}
+```
+
+Для узлов с `isPassword=true` поля `text`, `contentDescription` и `hintText`
+заменяются на `[redacted]`, а `protected` равно `true`.
+
+`snapshotId` монотонно растёт. Команды ввода обязаны ссылаться на последний
+снимок; иначе возвращается `SNAPSHOT_STALE`.
+
+### screen.capture
+
+Параметры:
+
+| Поле | Тип | По умолчанию | Описание |
+|------|-----|--------------|----------|
+| `inline` | bool | false | Добавить PNG в `dataBase64` |
+
+Результат:
+
+```json
+{
+  "artifactId": "art_...",
+  "mimeType": "image/png",
+  "sizeBytes": 345678,
+  "sha256": "…",
+  "capturedAt": "2026-11-30T04:33:15Z",
+  "foregroundPackage": "com.android.settings"
+}
+```
+
+Лимит PNG — 8 MiB. Если ответ с `inline` не помещается в 4 MiB frame,
+устройство возвращает `ARTIFACT_TOO_LARGE`; используйте `artifact.read`.
+
+### input.tap / input.longPress / input.swipe
+
+Обязательный `snapshotId`. Координаты проверяются по размеру экрана.
+
+```json
+{"snapshotId": 7, "x": 540, "y": 1200}
+```
+
+```json
+{"snapshotId": 7, "x": 540, "y": 1200, "durationMs": 700}
+```
+
+```json
+{
+  "snapshotId": 7,
+  "fromX": 540,
+  "fromY": 1800,
+  "toX": 540,
+  "toY": 600,
+  "durationMs": 300
+}
+```
+
+Ответ: `{"ok": true}`.
+
+### input.text
+
+```json
+{"snapshotId": 7, "text": "hello", "sensitive": false}
+```
+
+При `sensitive=true` текст не попадает в аудит; в лог пишется только длина.
+
+### input.key
+
+`key`: `BACK`, `HOME`, `ENTER`, `RECENTS`. `snapshotId` не обязателен.
+`ENTER` дописывает перевод строки в focused editable-узел; в приложениях,
+которые требуют отдельного IME-действия, он может не отправить форму.
+
+### app.launch
+
+```json
+{"snapshotId": 7, "package": "com.android.settings"}
+```
+
+Проверяется наличие launcher intent. Shell-команды `am start`/`monkey` не
+используются.
+
+### app.current
+
+```json
+{"package": "com.android.settings", "activity": null}
+```
+
+### shell.exec
+
+Требует включённого разрешения shell на устройстве. Всегда app UID, без root и
+Shizuku. Опасные команды блокируются до запуска.
+
+```json
+{
+  "snapshotId": 7,
+  "command": "getprop ro.build.version.release",
+  "timeoutMs": 15000,
+  "reason": "diagnostics"
+}
+```
+
+```json
+{
+  "stdout": "16\n",
+  "stderr": "",
+  "exitCode": 0,
+  "stdoutTruncated": false,
+  "stderrTruncated": false
+}
+```
+
+Таймаут ограничен 25 секундами; при превышении `exitCode=124`.
+
+### artifact.read
+
+```json
+{"id": "art_...", "offset": 0, "limit": 262144}
+```
+
+```json
+{
+  "id": "art_...",
+  "offset": 0,
+  "nextOffset": 262144,
+  "eof": false,
+  "dataBase64": "…"
+}
+```
+
+Максимальный chunk — 1 MiB. Читать произвольные пути по artifact ID нельзя.
+
+## События
+
+События — JSON-RPC notifications без `id`.
+
+| Событие | Параметры |
+|---------|-----------|
+| `event.connection` | `status`: connected |
+| `event.screenChanged` | `foregroundPackage`, `treeHash` |
+| `event.foregroundAppChanged` | `package`, `activity` |
+| `event.accessibilityChanged` | `available` |
+| `event.stopped` | `reason` |
+
+События не содержат паролей и содержимого protected-полей. Разрыв соединения
+не отправляет `disconnected`: сокет уже закрыт; хост определяет разрыв сам.
+
+## Ошибки
+
+Стандартные JSON-RPC коды используются для parse/invalid request/method not
+found/invalid params. Прикладной код находится в `error.data.code`:
+
+| Код | Значение |
+|-----|----------|
+| `UNAUTHORIZED` | Нет токена или неверный код |
+| `FORBIDDEN` | Действие запрещено локальной политикой |
+| `CAPABILITY_DISABLED` | Возможность выключена в настройках |
+| `ACCESSIBILITY_UNAVAILABLE` | Служба доступности не подключена |
+| `DEVICE_LOCKED` | Устройство заблокировано |
+| `BUSY` | Уже есть активный клиент |
+| `SNAPSHOT_STALE` | Снимок устарел |
+| `INVALID_COORDINATES` | Координаты вне экрана |
+| `TIMEOUT` | Операция не успела |
+| `CANCELLED` | Операция отменена |
+| `RATE_LIMITED` | Превышен лимит запросов |
+| `ARTIFACT_TOO_LARGE` | Артефакт больше лимита |
+| `UNSUPPORTED` | Операция не поддерживается |
+| `INTERNAL` | Внутренняя ошибка |
+| `INVALID_PARAMS` | Неверные параметры |
+| `METHOD_NOT_FOUND` | Неизвестный метод |
+
+Пример:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "l-2",
+  "error": {
+    "code": -32007,
+    "message": "Snapshot 6 is stale; take a new ui.snapshot",
+    "data": {
+      "code": "SNAPSHOT_STALE",
+      "retryable": true,
+      "details": {"latestSnapshotId": 7}
+    }
+  }
+}
+```
+
+## Лимиты
+
+- 30 запросов в секунду на соединение.
+- 4 MiB на frame.
+- 8 MiB на screenshot artifact.
+- 1 MiB на chunk `artifact.read`.
+- 30 секунд на запрос (shell — до 25 секунд).
+- Один активный авторизованный клиент на устройство.
+
+## Идемпотентность
+
+Повтор запроса с тем же `id` возвращает закэшированный ответ и не повторяет
+действие. Кэш очищается при каждом новом handshake. После разрыва соединения
+команды не буферизуются и не исполняются при reconnect.

@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Релиз 0.2.0: мультипровайдерный API, таблица провайдеров в README, версия 0.2.0
+Веб-поиск через провайдеров (DeepSeek Search, SearXNG, Exa, Tavily, Brave, Serper), webfetch и Markdown в чате; файловые инструменты; shell: cwd, timeout до 120 с, privileged, раздельные stdout/stderr; verify учитывает tool evidence
 
 ## Что работает сейчас
 
@@ -28,22 +28,26 @@
 | **Метрики** | Счётчики задач/шагов/экшенов, Prometheus-экспорт | `src/metrics.py` | ✅ |
 | **Vision** | Аннотирование скриншотов: bounding boxes + нумерация элементов | `src/vision.py` | ✅ |
 | **Android App** | Чат-UI (OpenCode-стиль): история диалога, стриминг шагов агента, автопрокрутка; история диалога передаётся в промпты planner/executor | `app/.../MainActivity.kt`, `ChatModels.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | Markdown в ответах агента: CommonMark + GFM (commonmark-java: tables, strikethrough, task list, autolink) — заголовки, списки, task list, таблицы (адаптивные колонки + скролл), цитаты, ссылки (открываются в браузере), инлайн-стили и код, блоки кода с языком и копированием; изображения — ссылками, HTML — текстом | `MarkdownMessage.kt`, `MarkdownParser.kt`, `MainActivity.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
-| **Android App** | Зрение: Tesseract OCR (rus+eng) вместо ML Kit; кадры через системный `takeScreenshot()`; честный статус; фолбек A11Y; починка обхода дерева; `screenChanged` по хэшу | `TesseractVisionProvider.kt`, `LldroidAccessibilityService.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM, если провайдер поддерживает изображения); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Файловые инструменты: `file_list` (с recursive), `file_read`, `file_write`, `file_move`, `file_copy`, `file_mkdir`; только app filesDir и `/sdcard`/`/storage/emulated/0` | `FileTools.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | Веб-поиск: `web_search` через провайдера из настроек — DeepSeek Search API (ключ DeepSeek из раздела API), SearXNG (локальный JSON API), Exa, Tavily, Brave, Serper; DuckDuckGo/Bing — fallback без ключа. `webfetch` (text/HTML, лимиты, блок localhost/private). Выбор провайдера, endpoint и ключ — в Settings | `WebTools.kt`, `SearchProvider.kt`, `WebSearchSettingsSection.kt`, `AgentCore.kt`, `app/build.gradle.kts` | ✅ |
+| **Android App** | Shell: `cwd` в app dir или `/sdcard`, `timeout_ms` до 120 с, `privileged` root/Shizuku при включении, раздельные stdout/stderr и truncated-флаги; verify получает tool evidence, а не только экран | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | tessdata (rus+eng, 7.6 МБ) вшиты в APK (`assets/tessdata`), скачивание — только запасной путь | `assets/tessdata/`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Движок Tesseract4Android 4.9.0 (Tesseract 5.5.1 LSTM) через JitPack: tess-two 9.1.0 содержал Tesseract 3.05 без LSTM и молча не грузил fast-модели | `app/build.gradle.kts`, `settings.gradle.kts`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Разделение thinking/ответа (схлопывающийся «Ход мыслей»); действие `reply` для диалога; запрет трогать свой UI (без указаний про HOME — модель решает сама); короткие заголовки tool-карточек | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Фирменный логотип: adaptive-иконка лаунчера (mipmap + anydpi-v26) и лого в шапке чата | `res/mipmap-*/`, `drawable/`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
 | **Android App** | Настройки: лимит действий 10–500 (по умолчанию 100); секция Root/Shizuku (заглушки) | `SettingsManager.kt`, `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Инструмент `shell` (джейл, таймаут 15с, кап вывода) + `MANAGE_EXTERNAL_STORAGE` с баннером; поле ввода поднимается с клавиатурой (`imePadding`) | `ActionExecutor.kt`, `AgentCore.kt`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
-| **Android App** | История чата переживает сворачивание и убийство процесса (`ChatStore`, JSON в filesDir) | `ChatStore.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | История чата переживает сворачивание и убийство процесса (`ConversationStore`, JSON в filesDir) | `ConversationStore.kt`, `AgentSession.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Бабл-оверлей (`TYPE_ACCESSIBILITY_OVERLAY`, без лишних разрешений): спиннер/готово, тап — чат, лонгпресс — стоп; из дерева для модели вырезан; Стоп в уведомлении, тост+вибрация | `LldroidAccessibilityService.kt`, `AgentSession.kt`, `AgentManager.kt` | ✅ |
 | **Android App** | Shell-бэкенды: root (`su -c`) и Shizuku (UserService с UID shell) с авточейнингом для `logcat`; честные тоглы в настройках; deny-лист почищен (`am start`, пайпы, `>/dev/` больше не режутся); инструмент `screenshot` (PNG при любом зрении) | `ShizukuBridge.kt`, `ShellService.kt`, `IShellService.aidl`, `ActionExecutor.kt`, `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Shizuku-фолбек на plain при сбое биндинга (logcat не «отваливается»); из промпта убрана подсказка про самодиагностику и добавлен запрет чинить/дебажить само приложение | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Навигация: системный «назад» на настройках возвращает в чат (`BackHandler`), убрана белая вспышка перехода (тёмная тема окна + `Surface`-фон) | `MainActivity.kt`, `themes.xml` | ✅ |
 | **Android App** | Предиктивный back: настройки едут за пальцем (`PredictiveBackHandler` + `Animatable`), отмена плавно возвращает, чат остаётся смонтированным (не теряет скролл) | `MainActivity.kt`, `AndroidManifest.xml` | ✅ |
-| **Android App** | Хронология как в OpenCode: сообщение = список частей (`ChatPart.Text/Thinking/Tool`) в порядке появления; сериализация с миграцией старого формата | `ChatModels.kt`, `AgentSession.kt`, `ChatStore.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Хронология как в OpenCode: сообщение = список частей (`ChatPart.Text/Thinking/Tool`) в порядке появления; сериализация с миграцией старого формата | `ChatModels.kt`, `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Фикс «Path bounds must not be negative»: кламп координат жестов в границы экрана, try/catch вокруг действий, сброс хэша экрана на старте задачи | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | История чатов (ChatGPT/Gemini-style): список разговоров с группами Сегодня/Вчера/Ранее, авто-заголовок из первого сообщения, переименование/удаление (долгий тап), миграция легаси | `ConversationStore.kt`, `AgentSession.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Группировка шагов между текстами: `ActivityBlock` со счётчиком («Использовано 36 вызовов · 5 мыслей — Тап ×12…»), rememberSaveable-раскрытие, скролл-лимит 360dp | `ChatBlocks.kt`, `MainActivity.kt` | ✅ |
@@ -51,11 +55,16 @@
 | **Инфра** | SDK переехал на C:\Dev\android (local.properties + buildToolsVersion 35), лицензии приняты | `local.properties`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Фиксы по аудиту 30.11: снимок при debounce-сохранении и flush (не теряем хвост/чужой чат), hasUser-флаг и атомарные записи с уникальным tmp, сила стека (snapTo(0) после pop, скрим между слоями), автоскролл к низу по stickToBottom, ToolCard/группы на rememberSaveable, фиксы inputText/Shizuku workDir/root-кэш, POST_NOTIFICATIONS, ключ API вне исходников | `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt`, `ActionExecutor.kt`, `ShizukuBridge.kt`, `LldroidAccessibilityService.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Мультипровайдерный API: выбор Gemini/Claude/OpenAI/DeepSeek, отдельный ключ и модель для каждого, миграция старого ключа в слот DeepSeek; клиент `LlmApi` с разными форматами запросов и разбором ответов; `.env` по умолчанию `deepseek` | `LlmProvider.kt`, `LlmApi.kt`, `AgentCore.kt`, `SettingsManager.kt`, `MainActivity.kt`, `.env.example`, `src/config.py` | ✅ |
+| **Инфра** | GitHub Actions CI: Python core (ruff/mypy/pytest), connector SDK (ruff/mypy/pytest), Android `assembleDebug` на JDK 17 + artifact APK; badge в README | `.github/workflows/ci.yml` | ✅ |
+| **Android App** | Локализация RU/EN: переключатель в настройках, строковый каталог `AppText`, перевод всего UI, чат-лейблов, ошибок, тостов и уведомлений; ответы агента и финальные итоги следуют выбранному языку; выбор сохраняется в prefs | `Localization.kt`, `MainActivity.kt`, `AgentCore.kt`, `ChatBlocks.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `connector/` | ✅ |
+| **Android App** | Коннектор LACP 0.1: foreground-сервис, исходящий WSS, JSON-RPC 2.0, pairing-код 5 мин, device token в Android Keystore, `ui.snapshot` с redaction, screenshot-артефакты с SHA-256, tap/longPress/swipe/text/key/launch, plain shell по разрешению, события, rate limit, аудит, локальный стоп | `connector/ConnectorService.kt`, `ConnectorSession.kt`, `ConnectorSnapshot.kt`, `ConnectorSettings.kt`, `ConnectorPolicy.kt`, `ConnectorArtifacts.kt`, `ConnectorAudit.kt`, `ConnectorModels.kt`, `ConnectorSettingsSection.kt`, `AndroidManifest.xml` | ✅ |
+| **Connector SDK** | Python host adapter: WebSocket-сервер, typed models, token store 0600, CLI (pair/probe/snapshot/capture/tap/shell/serve), 6 integration-тестов с mock-устройством; проверено на телефоне через adb reverse (pairing, snapshot, tap, PNG+SHA-256, shell getprop) | `connector/python/`, `connector/protocol/` | ✅ |
+| **Инфра** | Старый HTTP-сервер (`src/main.py --server`) и `scripts/start_server.sh` удалены; коннектор заменяет его как единственный удалённый интерфейс | `src/main.py`, `scripts/` | ✅ |
 | **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.2.0 с debug APK и двуязычными заметками, таблица провайдеров | `README.md`, `README.ru.md`, `docs/assets/logo.png` | ✅ |
 | **Android App** | Настройки доступа: Root/Shizuku-тоглы активны только при реально доступном бэкенде (иначе выключены и показывают статус); API-ключ вводится в приложении (Настройки → API, SharedPreferences) и не хранится в коде/APK; поле ввода многострочное — Enter переносит строку, отправка только кнопкой; баннер службы доступности реактивный | `SettingsManager.kt`, `MainActivity.kt`, `AgentCore.kt`, `LldroidAccessibilityService.kt` | ✅ |
-| **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ChatStore` на IO | все `app/` | ✅ |
+| **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ConversationStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
-| **Android App** | Настройки: выбор VisionMode (A11y/Shizuku/MLKit/VisionLLM), Material Expressive 3, AnimatedContent-переходы | `app/.../SettingsScreen`, `ui/theme/Theme.kt` | ✅ |
+| **Android App** | Material Expressive 3, AnimatedContent-переходы | `ui/theme/Theme.kt`, `MainActivity.kt` | ✅ |
 
 ## Конфигурация окружения
 
@@ -110,12 +119,15 @@
 2. **uiautomator dump медленный** — 2.7с на захват.
 3. **TermuxEnvironment не протестирован** на устройстве.
 4. **Gemini SDK** — используется `google-genai` (API быстро меняется).
+5. **Коннектор v1** — нет MCP, облачного pairing и root-shell; `input.key ENTER` не во всех приложениях отправляет форму.
 
 ## Тесты
 
-- **144 теста**
-- **ruff**: ошибок нет
-- **mypy**: ошибок нет
+- **144 теста Python-ядра**
+- **6 integration-тестов коннектора** (`pytest connector/python/tests -q`)
+- **ruff**: ошибок нет (ядро и коннектор)
+- **mypy**: ошибок нет (ядро и коннектор)
+- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `ui_tree` вернул XML и пакет `com.lldroid.agent`; `web_search` вернул погоду с источником; SearXNG-провайдер проверен на устройстве через mock JSON-сервер (`127.0.0.1:18080` + `adb reverse`), агент показал mock-заголовки; DeepSeek Search API проверен вживую — агент получил свежие публикации с датами и источниками; Markdown проверен на устройстве: H1–H3, списки, task list, таблица, вложенная цитата, код с копированием, ссылки и инлайн-стили; `file_mkdir`/`file_copy`/`file_move`/`file_list` проверены через `adb`; `webfetch` вернул заголовок и текст `example.com`; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
 
 ## Ближайшие шаги по роадмапу
 

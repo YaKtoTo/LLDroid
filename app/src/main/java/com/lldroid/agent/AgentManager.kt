@@ -13,7 +13,7 @@ class AgentManager(private val context: Context) {
             val id = AgentSession.startRun(task)
             AgentSession.finishRun(
                 id,
-                "Accessibility Service not running. Enable it in Settings.",
+                AppText.t("Служба доступности не запущена. Включите её в настройках."),
             )
         }
     }
@@ -23,7 +23,7 @@ class AgentManager(private val context: Context) {
         if (srv != null) {
             srv.stopAgent()
         } else {
-            AgentSession.markStopped("Сервис недоступен")
+            AgentSession.markStopped(AppText.t("Сервис недоступен"))
         }
     }
 }

@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 
 object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
-    private const val KEY_VISION_MODE = "vision_mode"
     private const val KEY_ACTION_LIMIT = "action_limit"
     private const val KEY_USE_ROOT = "use_root"
     private const val KEY_USE_SHIZUKU = "use_shizuku"
@@ -13,6 +12,10 @@ object SettingsManager {
     private const val KEY_API_KEY_PREFIX = "api_key_"
     private const val KEY_MODEL_PREFIX = "model_"
     private const val KEY_LEGACY_API_KEY = "api_key"
+    private const val KEY_LANGUAGE = "app_language"
+    private const val KEY_SEARCH_PROVIDER = "search_provider"
+    private const val KEY_SEARCH_ENDPOINT = "search_endpoint"
+    private const val KEY_SEARCH_API_KEY = "search_api_key"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -28,27 +31,6 @@ object SettingsManager {
     }
 
     val isInitialized: Boolean get() = ::prefs.isInitialized
-
-    var visionMode: VisionMode
-        get() {
-            try {
-                if (!isInitialized) return VisionMode.A11Y
-                val name = prefs.getString(KEY_VISION_MODE, VisionMode.A11Y.name)
-                    ?: return VisionMode.A11Y
-                val mode = VisionMode.valueOf(name)
-                // Нереализованные режимы больше не выбираемы — откатываемся на A11Y.
-                return if (mode == VisionMode.SHIZUKU || mode == VisionMode.VISION_LLM) {
-                    VisionMode.A11Y
-                } else {
-                    mode
-                }
-            } catch (_: Exception) {
-                return VisionMode.A11Y
-            }
-        }
-        set(value) {
-            prefs.edit().putString(KEY_VISION_MODE, value.name).apply()
-        }
 
     var actionLimit: Int
         get() {
@@ -74,8 +56,7 @@ object SettingsManager {
             } catch (_: Exception) {
                 return false
             }
-        }
-        set(value) {
+        }        set(value) {
             if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_ROOT, value).apply()
         }
@@ -93,6 +74,71 @@ object SettingsManager {
             if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_SHIZUKU, value).apply()
         }
+
+    var language: AppLanguage
+        get() {
+            try {
+                if (!isInitialized) return AppLanguage.RU
+                return AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.RU.code))
+            } catch (_: Exception) {
+                return AppLanguage.RU
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_LANGUAGE, value.code).apply()
+        }
+
+    var searchProvider: SearchProvider
+        get() {
+            try {
+                if (!isInitialized) return SearchProvider.DUCKDUCKGO
+                return SearchProvider.fromId(prefs.getString(KEY_SEARCH_PROVIDER, null))
+            } catch (_: Exception) {
+                return SearchProvider.DUCKDUCKGO
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_SEARCH_PROVIDER, value.id).apply()
+        }
+
+    var searchEndpoint: String
+        get() {
+            try {
+                if (!isInitialized) return "http://127.0.0.1:8080"
+                return prefs.getString(KEY_SEARCH_ENDPOINT, "http://127.0.0.1:8080")
+                    ?: "http://127.0.0.1:8080"
+            } catch (_: Exception) {
+                return "http://127.0.0.1:8080"
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_SEARCH_ENDPOINT, value.trim()).apply()
+        }
+
+    var searchApiKey: String
+        get() {
+            try {
+                if (!isInitialized) return ""
+                return prefs.getString(KEY_SEARCH_API_KEY, "") ?: ""
+            } catch (_: Exception) {
+                return ""
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putString(KEY_SEARCH_API_KEY, value.trim()).apply()
+        }
+
+    fun isSearchConfigured(provider: SearchProvider = searchProvider): Boolean = when {
+        provider == SearchProvider.DUCKDUCKGO -> true
+        provider == SearchProvider.DEEPSEEK -> hasApiKey(LlmProvider.DEEPSEEK)
+        provider.needsEndpoint && searchEndpoint.isBlank() -> false
+        provider.needsKey && searchApiKey.isBlank() -> false
+        else -> true
+    }
 
     var llmProvider: LlmProvider
         get() {

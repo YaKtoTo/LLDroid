@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "id": "l-4",
+  "error": {
+    "code": -32007,
+    "message": "Snapshot 6 is stale; take a new ui.snapshot",
+    "data": {
+      "code": "SNAPSHOT_STALE",
+      "retryable": true,
+      "details": {
+        "latestSnapshotId": 7
+      }
+    }
+  }
+}

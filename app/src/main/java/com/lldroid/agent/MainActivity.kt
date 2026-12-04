@@ -33,8 +33,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -55,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import kotlin.math.roundToInt
@@ -63,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import com.lldroid.agent.ui.theme.LldroidTheme
+import com.lldroid.agent.connector.ConnectorSettingsSection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -265,7 +263,6 @@ fun MainScreen(
     val isRunning = AgentSession.isRunning
     var input by remember { mutableStateOf("") }
     val agentManager = remember(ctx) { AgentManager(ctx) }
-    val mode = SettingsManager.visionMode
     val listState = rememberLazyListState()
     var stickToBottom by remember { mutableStateOf(true) }
 
@@ -336,7 +333,7 @@ fun MainScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.logo),
-                        contentDescription = "LLDroid logo",
+                        contentDescription = AppText.t("Логотип LLDroid"),
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp)),
@@ -350,7 +347,7 @@ fun MainScreen(
                     ) {
                         Icon(
                             Icons.Default.Menu,
-                            contentDescription = "Чаты",
+                            contentDescription = AppText.t("Чаты"),
                             modifier = Modifier.size(30.dp),
                         )
                     }
@@ -359,7 +356,7 @@ fun MainScreen(
                             if (!AgentSession.newChat()) {
                                 android.widget.Toast.makeText(
                                     ctx,
-                                    "Дождитесь завершения задачи",
+                                    AppText.t("Дождитесь завершения задачи"),
                                     android.widget.Toast.LENGTH_SHORT,
                                 ).show()
                             }
@@ -369,28 +366,17 @@ fun MainScreen(
                     ) {
                         Icon(
                             Icons.Default.Add,
-                            contentDescription = "Новый чат",
+                            contentDescription = AppText.t("Новый чат"),
                             modifier = Modifier.size(30.dp),
                         )
                     }
                 }
             }
 
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    "Vision: ${mode.label}",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-
             val serviceReady = LldroidAccessibilityService.instance != null
             if (!serviceReady) {
                 Button(onClick = onEnableAccessibility) {
-                    Text("Включить сервис доступности")
+                    Text(AppText.t("Включить сервис доступности"))
                 }
             }
 
@@ -405,7 +391,7 @@ fun MainScreen(
             }
             if (!hasFiles) {
                 OutlinedButton(onClick = { openAllFilesSettings(ctx) }) {
-                    Text("Разрешить доступ к файлам")
+                    Text(AppText.t("Разрешить доступ к файлам"))
                 }
             }
 
@@ -431,7 +417,7 @@ fun MainScreen(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
-                    label = { Text("Сообщение…") },
+                    label = { Text(AppText.t("Сообщение…")) },
                     enabled = !isRunning,
                     singleLine = false,
                     minLines = 1,
@@ -444,14 +430,14 @@ fun MainScreen(
                             containerColor = MaterialTheme.colorScheme.error,
                         ),
                     ) {
-                        Text("Стоп")
+                        Text(AppText.t("Стоп"))
                     }
                 } else {
                     Button(
                         onClick = { send() },
                         enabled = input.isNotBlank(),
                     ) {
-                        Text("Отправить")
+                        Text(AppText.t("Отправить"))
                     }
                 }
             }
@@ -561,7 +547,7 @@ fun PrivilegedToggleCard(
             if (onRequest != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 TextButton(onClick = onRequest) {
-                    Text("Запросить разрешение")
+                    Text(AppText.t("Запросить разрешение"))
                 }
             }
         }
@@ -643,7 +629,11 @@ fun ThoughtView(text: String, stateKey: String) {
                 contentPadding = PaddingValues(0.dp),
             ) {
                 Text(
-                    text = if (full) "Свернуть" else "Показать полностью",
+                    text = if (full) {
+                        AppText.t("Свернуть")
+                    } else {
+                        AppText.t("Показать полностью")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -653,7 +643,7 @@ fun ThoughtView(text: String, stateKey: String) {
 
 @Composable
 fun ActivityBlockView(block: ActivityBlock) {
-    val label = remember(block) { activityLabel(block) }
+    val label = remember(block, AppText.language) { activityLabel(block) }
     CollapsibleGroup(key = block.key, label = label) {
         Column(
             modifier = Modifier
@@ -718,12 +708,9 @@ fun ChatBubble(msg: ChatMessage) {
                         when (block) {
                             is TextBlock -> {
                                 val caret = msg.streaming && block === lastTextBlock
-                                SelectionContainer {
-                                    Text(
-                                        text = if (caret) block.text + " ▌" else block.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
+                                MarkdownMessage(
+                                    text = if (caret) block.text + " ▌" else block.text,
+                                )
                             }
                             is ActivityBlock -> ActivityBlockView(block)
                         }
@@ -747,18 +734,16 @@ fun ChatBubble(msg: ChatMessage) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
-    var selected by remember { mutableStateOf(SettingsManager.visionMode) }
-
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("Настройки") },
+                title = { Text(AppText.t("Настройки")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = AppText.t("Назад"),
                             modifier = Modifier.size(28.dp),
                         )
                     }
@@ -775,108 +760,35 @@ fun SettingsScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "Режим зрения",
+                AppText.t("Язык"),
                 style = MaterialTheme.typography.titleMedium,
             )
-            Text(
-                "Как агент видит экран. Меняй, если элементы не находятся.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            val context = LocalContext.current
-            Column(modifier = Modifier.selectableGroup()) {
-                VisionMode.entries.forEach { mode ->
-                    val implemented = mode == VisionMode.A11Y || mode == VisionMode.TESSERACT
-                    val status = when (mode) {
-                        VisionMode.A11Y -> "Активен"
-                        VisionMode.SHIZUKU -> "Не реализовано"
-                        VisionMode.TESSERACT -> when (val s = TesseractVisionProvider.statusState.value) {
-                            TesseractVisionProvider.Status.Idle -> "Не запущен"
-                            TesseractVisionProvider.Status.Downloading -> "Скачивание данных…"
-                            TesseractVisionProvider.Status.Ready -> "Готов"
-                            is TesseractVisionProvider.Status.Failed -> "Ошибка: ${s.msg.take(60)}"
-                        }
-                        VisionMode.VISION_LLM -> "Не реализовано"
-                    }
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .selectable(
-                                selected = selected == mode,
-                                enabled = implemented,
-                                onClick = {
-                                    selected = mode
-                                    SettingsManager.visionMode = mode
-                                    if (mode == VisionMode.TESSERACT) {
-                                        TesseractVisionProvider.init(context)
-                                    }
-                                },
-                                role = Role.RadioButton,
-                            ),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (selected == mode)
-                                MaterialTheme.colorScheme.primaryContainer
-                            else
-                                MaterialTheme.colorScheme.surfaceVariant,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    mode.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                RadioButton(
-                                    selected = selected == mode,
-                                    onClick = null,
-                                    enabled = implemented,
-                                )
-                            }
-                            Text(
-                                mode.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text(
-                                    text = status,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppLanguage.entries.forEach { lang ->
+                    FilterChip(
+                        selected = AppText.language == lang,
+                        onClick = {
+                            SettingsManager.language = lang
+                            AppText.select(lang)
+                        },
+                        label = { Text(lang.nativeLabel) },
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            val context = LocalContext.current
 
             Text(
                 "API",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "Ключи хранятся локально на устройстве и не попадают в APK. " +
-                    "Выберите провайдера и сохраните его ключ.",
+                AppText.t(
+                    "Ключи хранятся локально на устройстве и не попадают в APK. " +
+                        "Выберите провайдера и сохраните его ключ.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -897,7 +809,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Spacer(modifier = Modifier.weight(1f))
                     Icon(
                         Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Выбрать провайдера",
+                        contentDescription = AppText.t("Выбрать провайдера"),
                     )
                 }
                 DropdownMenu(
@@ -921,7 +833,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 value = keyInput,
                 onValueChange = { keyInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("API-ключ ${provider.label}") },
+                label = { Text(AppText.f("API-ключ {0}", provider.label)) },
                 singleLine = true,
                 visualTransformation =
                     androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -930,7 +842,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 value = modelInput,
                 onValueChange = { modelInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Модель") },
+                label = { Text(AppText.t("Модель")) },
                 placeholder = { Text(provider.defaultModel) },
                 singleLine = true,
             )
@@ -939,7 +851,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (savedKey.isBlank()) "Ключ не задан" else "Ключ сохранён",
+                    text = if (savedKey.isBlank()) {
+                        AppText.t("Ключ не задан")
+                    } else {
+                        AppText.t("Ключ сохранён")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -954,30 +870,33 @@ fun SettingsScreen(onBack: () -> Unit) {
                         modelInput = savedModel
                         android.widget.Toast.makeText(
                             context,
-                            "Сохранено: ${provider.label}",
+                            AppText.f("Сохранено: {0}", provider.label),
                             android.widget.Toast.LENGTH_SHORT,
                         ).show()
                     },
                     enabled = keyInput.trim() != savedKey || modelInput.trim() != savedModel,
                 ) {
-                    Text("Сохранить")
+                    Text(AppText.t("Сохранить"))
                 }
             }
+
+            WebSearchSettingsSection()
+            ConnectorSettingsSection()
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                "Лимит действий",
+                AppText.t("Лимит действий"),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "Максимум шагов агента на одну задачу.",
+                AppText.t("Максимум шагов агента на одну задачу."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             var limit by remember { mutableStateOf(SettingsManager.actionLimit) }
             Text(
-                "Текущий лимит: $limit",
+                AppText.f("Текущий лимит: {0}", limit),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Slider(
@@ -998,11 +917,13 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                "Расширенный доступ",
+                AppText.t("Расширенный доступ"),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "Привилегированные бэкенды для shell: logcat и диагностика с полными правами.",
+                AppText.t(
+                    "Привилегированные бэкенды для shell: logcat и диагностика с полными правами.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1017,6 +938,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             var rootStatus by remember(accessTick) { mutableStateOf("проверка…") }
             var shizukuStatus by remember(accessTick) { mutableStateOf("проверка…") }
+            var rootOk by remember(accessTick) { mutableStateOf(false) }
+            var shizukuOk by remember(accessTick) { mutableStateOf(false) }
+            var shizukuNeedsPermission by remember(accessTick) { mutableStateOf(false) }
             var useRoot by remember(accessTick) { mutableStateOf(SettingsManager.useRoot) }
             var useShizuku by remember(accessTick) { mutableStateOf(SettingsManager.useShizuku) }
             LaunchedEffect(accessTick) {
@@ -1029,6 +953,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                     shGranted = ShizukuBridge.granted()
                 }
                 // Присваиваем уже на main-контексте LaunchedEffect.
+                rootOk = r
+                shizukuOk = shAvailable && shGranted
+                shizukuNeedsPermission = shAvailable && !shGranted
                 rootStatus = if (r) "root доступен" else "root не найден"
                 shizukuStatus = when {
                     !shAvailable -> "Shizuku не запущен"
@@ -1047,27 +974,31 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             PrivilegedToggleCard(
-                title = "Root-доступ",
-                description = "Полные права (UID 0). Требует рутованного устройства.",
+                title = AppText.t("Root-доступ"),
+                description = AppText.t(
+                    "Полные права (UID 0). Требует рутованного устройства.",
+                ),
                 use = useRoot,
                 onUse = {
                     SettingsManager.useRoot = it
                     useRoot = it
                 },
-                status = rootStatus,
-                available = rootStatus == "root доступен",
+                status = AppText.t(rootStatus),
+                available = rootOk,
             )
             PrivilegedToggleCard(
                 title = "Shizuku",
-                description = "Shell-права ADB без root. Нужно приложение Shizuku.",
+                description = AppText.t(
+                    "Shell-права ADB без root. Нужно приложение Shizuku.",
+                ),
                 use = useShizuku,
                 onUse = {
                     SettingsManager.useShizuku = it
                     useShizuku = it
                 },
-                status = shizukuStatus,
-                available = shizukuStatus == "разрешено",
-                onRequest = if (shizukuStatus == "требуется разрешение") {
+                status = AppText.t(shizukuStatus),
+                available = shizukuOk,
+                onRequest = if (shizukuNeedsPermission) {
                     { ShizukuBridge.request() }
                 } else null,
             )
@@ -1079,7 +1010,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                "О программе",
+                AppText.t("О программе"),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -1110,7 +1041,7 @@ private fun chatTimeLabel(ts: Long): String {
         .atZone(java.time.ZoneId.systemDefault())
     return when (dayBucket(ts)) {
         0 -> java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(zdt)
-        1 -> "Вчера"
+        1 -> AppText.t("Вчера")
         else -> java.time.format.DateTimeFormatter.ofPattern("dd.MM.yy").format(zdt)
     }
 }
@@ -1129,16 +1060,18 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     }
 
     menuFor?.let { target ->
-        var name by remember(target.id) { mutableStateOf(target.title.ifBlank { "Новый чат" }) }
+        var name by remember(target.id) {
+            mutableStateOf(target.title.ifBlank { AppText.t("Новый чат") })
+        }
         AlertDialog(
             onDismissRequest = { menuFor = null },
-            title = { Text("Чат") },
+            title = { Text(AppText.t("Чат")) },
             text = {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     singleLine = true,
-                    label = { Text("Название") },
+                    label = { Text(AppText.t("Название")) },
                 )
             },
             confirmButton = {
@@ -1147,7 +1080,7 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                         AgentSession.renameChat(target.id, name)
                         menuFor = null
                     },
-                ) { Text("Сохранить") }
+                ) { Text(AppText.t("Сохранить")) }
             },
             dismissButton = {
                 Row {
@@ -1158,13 +1091,20 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                             } else {
                                 android.widget.Toast.makeText(
                                     ctx,
-                                    "Нельзя удалить во время работы",
+                                    AppText.t("Нельзя удалить во время работы"),
                                     android.widget.Toast.LENGTH_SHORT,
                                 ).show()
                             }
                         },
-                    ) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
-                    TextButton(onClick = { menuFor = null }) { Text("Отмена") }
+                    ) {
+                        Text(
+                            AppText.t("Удалить"),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    TextButton(onClick = { menuFor = null }) {
+                        Text(AppText.t("Отмена"))
+                    }
                 }
             },
         )
@@ -1174,12 +1114,12 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("Чаты") },
+                title = { Text(AppText.t("Чаты")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = AppText.t("Назад"),
                             modifier = Modifier.size(28.dp),
                         )
                     }
@@ -1188,7 +1128,7 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                     IconButton(onClick = onSettings) {
                         Icon(
                             Icons.Default.Settings,
-                            contentDescription = "Settings",
+                            contentDescription = AppText.t("Настройки"),
                             modifier = Modifier.size(28.dp),
                         )
                     }
@@ -1206,7 +1146,7 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                     if (!AgentSession.newChat()) {
                         android.widget.Toast.makeText(
                             ctx,
-                            "Дождитесь завершения задачи",
+                            AppText.t("Дождитесь завершения задачи"),
                             android.widget.Toast.LENGTH_SHORT,
                         ).show()
                     } else {
@@ -1217,12 +1157,12 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Text("Новый чат")
+                Text(AppText.t("Новый чат"))
             }
 
             if (chats.isEmpty()) {
                 Text(
-                    "Пока нет чатов",
+                    AppText.t("Пока нет чатов"),
                     modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1245,9 +1185,9 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                         ChatRow(
                             key = "h_${meta.id}",
                             header = when (bucket) {
-                                0 -> "Сегодня"
-                                1 -> "Вчера"
-                                else -> "Ранее"
+                                0 -> AppText.t("Сегодня")
+                                1 -> AppText.t("Вчера")
+                                else -> AppText.t("Ранее")
                             },
                             meta = null,
                         ),
@@ -1279,7 +1219,7 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                                         } else {
                                             android.widget.Toast.makeText(
                                                 ctx,
-                                                "Дождитесь завершения задачи",
+                                                AppText.t("Дождитесь завершения задачи"),
                                                 android.widget.Toast.LENGTH_SHORT,
                                             ).show()
                                         }
@@ -1289,7 +1229,7 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                         ) {
                             Text(
-                                text = meta.title.ifBlank { "Новый чат" },
+                                text = meta.title.ifBlank { AppText.t("Новый чат") },
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = if (meta.id == currentId) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
                                 ),

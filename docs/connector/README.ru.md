@@ -1,0 +1,133 @@
+# Коннектор LLDroid для внешних агентов
+
+Коннектор превращает LLDroid в исполнителя команд для любого внешнего агента:
+оркестратор подключается к устройству по WebSocket, получает структурированный
+снимок экрана и управляет им через JSON-RPC 2.0. Планирование, LLM и API-ключи
+остаются на стороне внешнего агента.
+
+```text
+Внешний агент
+      |
+      | Python SDK / CLI
+      v
+ConnectorHost (reference SDK)  <--- исходящий WSS ---  LLDroid на телефоне
+      |                                                   |
+      +--- ui.snapshot / screen.capture                   +--- AccessibilityService
+      +--- input.* / app.*                                +--- ActionExecutor
+      +--- shell.exec (по разрешению)                     +--- локальная политика и аудит
+```
+
+Устройство само открывает исходящее соединение на адрес, указанный пользователем,
+поэтому коннектор работает за NAT и не требует входящих портов на телефоне.
+
+## Что входит в v1
+
+- Foreground-сервис на Android с постоянным уведомлением и локальной остановкой.
+- Pairing по одноразовому коду и device token в Android Keystore.
+- JSON-RPC 2.0 поверх WSS, обработка ошибок и событий.
+- Структурированный `ui.snapshot` с редактированием парольных полей.
+- Скриншоты как артефакты с SHA-256 и чтением по чанкам.
+- Tap, long press, swipe, ввод текста, системные клавиши.
+- Запуск приложений и текущий foreground package.
+- `shell.exec` с отдельным разрешением, без root/Shizuku и с deny-листом.
+- Аудит действий с редактированием секретных параметров.
+- Python SDK (host adapter), CLI и тесты с mock-устройством.
+
+## Быстрый старт
+
+### 1. Android
+
+1. Соберите и установите APK (см. корневой README).
+2. Включите службу доступности LLDroid.
+3. Откройте меню → Настройки → Коннектор.
+4. Укажите адрес хоста:
+   - `wss://host.example/connector` для TLS-хоста;
+   - `ws://127.0.0.1:8765` для локальной отладки через `adb reverse`.
+5. Включите «Разрешить управление» (для `input.*` и `app.launch`).
+6. При необходимости включите «Разрешить shell».
+7. Нажмите «Новый код» и включите коннектор.
+
+### 2. Хост
+
+```bash
+cd connector/python
+python -m venv .venv
+.venv/Scripts/activate            # Windows
+# source .venv/bin/activate       # Linux / macOS
+pip install -e .
+
+# Сопряжение (код с телефона)
+lldroid-connector pair --port 8765 --pairing-code 123456
+
+# Проверка
+lldroid-connector probe --port 8765
+```
+
+Токен сохраняется в `~/.lldroid/connector.json` с правами `0600`.
+Дальше код не нужен: хост предъявляет токен при каждом подключении.
+
+### 3. Локальная отладка по USB
+
+```bash
+adb reverse tcp:8765 tcp:8765
+lldroid-connector serve --bind 127.0.0.1 --port 8765
+```
+
+В настройках телефона укажите `ws://127.0.0.1:8765`. Cleartext разрешён только
+для localhost; для удалённого хоста используйте `wss://`.
+
+## Методы
+
+| Метод | Назначение |
+|-------|------------|
+| `connector.hello` | Handshake, pairing или проверка токена |
+| `connector.ping` | Проверка соединения и uptime |
+| `connector.getCapabilities` | Повторный запрос возможностей |
+| `connector.stop` | Завершить сессию |
+| `device.info` | Модель, Android, экран, блокировка, версия приложения |
+| `accessibility.status` | Доступность службы и разрешений |
+| `ui.snapshot` | Структурированное дерево интерфейса |
+| `screen.capture` | PNG-скриншот как артефакт |
+| `input.tap` | Тап по координатам |
+| `input.longPress` | Долгое нажатие |
+| `input.swipe` | Свайп |
+| `input.text` | Ввод текста |
+| `input.key` | BACK / HOME / ENTER / RECENTS |
+| `app.launch` | Запуск приложения по package name |
+| `app.current` | Текущий foreground package |
+| `shell.exec` | Shell без root (по разрешению) |
+| `artifact.read` | Чтение артефакта по чанкам |
+
+Подробные параметры, результаты и коды ошибок —
+[protocol.md](protocol.md).
+
+## Безопасность
+
+- Pairing-код одноразовый, действует 5 минут.
+- Device token хранится в Android Keystore (AES/GCM), не в открытых prefs.
+- TLS-сертификат хоста проверяется системным trust store.
+- `input.*` и `shell.exec` включаются отдельно; shell по умолчанию выключен.
+- Shell всегда работает от UID приложения: без `su`, Shizuku и записи в систему.
+- Парольные поля (`isPassword`) редактируются в снимке.
+- Все действия пишутся в аудит; текст, команды и токены не попадают в лог.
+- Локальная остановка в уведомлении немедленно закрывает сессию.
+
+Подробнее — [security.md](security.md). Pairing — [pairing.md](pairing.md).
+
+## Ограничения v1
+
+- Нет MCP-адаптера (планируется отдельным слоем).
+- Нет облачного pairing-сервиса: хост запускает пользователь.
+- Один активный агент на устройство.
+- Нет root/Shizuku shell через коннектор.
+- Нет автоматической установки APK и полного file manager.
+- `input.key ENTER` реализован через дописывание перевода строки в focused
+  editable-узел; в некоторых приложениях он не отправляет форму.
+
+## Тесты
+
+```bash
+pytest connector/python/tests -q
+ruff check connector/python
+mypy connector/python/lldroid_connector
+```

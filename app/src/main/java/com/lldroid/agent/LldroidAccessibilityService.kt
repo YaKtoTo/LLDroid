@@ -27,8 +27,6 @@ import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class LldroidAccessibilityService : AccessibilityService() {
 
@@ -81,33 +79,9 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
 
     fun getUiSummary(): String {
-            return when (SettingsManager.visionMode) {
-                VisionMode.TESSERACT -> ocrSummary() ?: a11ySummary("(OCR недоступен — A11Y фолбек)")
-                VisionMode.SHIZUKU -> a11ySummary("(Shizuku не реализован — A11Y фолбек)")
-                VisionMode.VISION_LLM -> a11ySummary("(VisionLLM не реализован — A11Y фолбек)")
-                VisionMode.A11Y -> a11ySummary(null)
-            }
-        }
+        return a11ySummary(null)
+    }
 
-        private fun ocrSummary(): String? {
-            val srv = instance ?: return null
-            TesseractVisionProvider.init(srv.applicationContext)
-            if (!TesseractVisionProvider.isReady) return null
-            var bmp: Bitmap? = null
-            val latch = CountDownLatch(1)
-            srv.takeScreenshotBitmap { b -> bmp = b; latch.countDown() }
-            latch.await(4, TimeUnit.SECONDS)
-            val bitmap = bmp
-            if (bitmap == null) {
-                Log.w("LLDroid", "ocrSummary: no bitmap from system screenshot")
-                return null
-            }
-            return try {
-                TesseractVisionProvider.getUiSummary(bitmap, srv.cacheDir)
-            } finally {
-                bitmap.recycle()
-            }
-        }
 
         private fun a11ySummary(note: String?): String {
             val srv = instance ?: return "(no service)"
@@ -288,7 +262,9 @@ class LldroidAccessibilityService : AccessibilityService() {
             showBubble()
             agentJob = serviceScope.launch {
                 try {
-                    startForegroundNotification("Выполняется: ${task.take(60)}")
+                    startForegroundNotification(
+                        AppText.f("Выполняется: {0}", task.take(60)),
+                    )
                 } catch (e: Exception) {
                     Log.w("LLDroid", "startForeground failed: ${e.message}")
                 }
@@ -299,7 +275,7 @@ class LldroidAccessibilityService : AccessibilityService() {
                     launch(Dispatchers.Main) { finishOk(agentId, result) }
                 } catch (e: Exception) {
                     launch(Dispatchers.Main) {
-                        finishOk(agentId, "Error: ${e.message}")
+                        finishOk(agentId, AppText.f("Ошибка: {0}", e.message ?: "?"))
                     }
                 } finally {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -325,7 +301,7 @@ class LldroidAccessibilityService : AccessibilityService() {
     private fun finishOk(agentId: Long, result: String) {
         AgentSession.finishRun(agentId, result)
         setBubbleRunning(false)
-        Toast.makeText(this, "Готово", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, AppText.t("Готово"), Toast.LENGTH_SHORT).show()
         vibrateShort()
         scheduleBubbleHide(8000L)
     }
@@ -333,9 +309,9 @@ class LldroidAccessibilityService : AccessibilityService() {
     fun stopAgent() {
         val wasRunning = AgentSession.isRunning
         agentJob?.cancel()
-        AgentSession.markStopped("Остановлено пользователем")
+        AgentSession.markStopped(AppText.t("Остановлено пользователем"))
         if (wasRunning) {
-            Toast.makeText(this, "Агент остановлен", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, AppText.t("Агент остановлен"), Toast.LENGTH_SHORT).show()
         }
         setBubbleRunning(false)
         scheduleBubbleHide(4000L)
@@ -357,7 +333,7 @@ class LldroidAccessibilityService : AccessibilityService() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(openPi)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Стоп", stopPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, AppText.t("Стоп"), stopPi)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -439,7 +415,11 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
         if (!bubbleHintShown) {
             bubbleHintShown = true
-            Toast.makeText(this, "Тап — чат, долгое нажатие — стоп", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                AppText.t("Тап — чат, долгое нажатие — стоп"),
+                Toast.LENGTH_LONG,
+            ).show()
         }
         setBubbleRunning(true)
     }
@@ -483,7 +463,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         agentJob?.cancel()
         serviceScope.cancel()
         TesseractVisionProvider.close()
-        AgentSession.forceIdle("Сервис остановлен")
+        AgentSession.forceIdle(AppText.t("Сервис остановлен"))
         AgentSession.flush()
         hideBubble()
         instance = null

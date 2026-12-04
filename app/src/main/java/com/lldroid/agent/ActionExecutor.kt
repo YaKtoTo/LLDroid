@@ -182,6 +182,8 @@ object ActionExecutor {
         val stderr: String,
         val exitCode: Int,
         val backend: String = "plain",
+        val stdoutTruncated: Boolean = false,
+        val stderrTruncated: Boolean = false,
     )
 
     private val SHELL_DENY_RE = listOf(
@@ -245,17 +247,37 @@ object ActionExecutor {
         return "plain"
     }
 
-    fun shell(command: String, timeoutMs: Long = 15000L, maxChars: Int = 4000): ShellResult {
+    fun shell(
+        command: String,
+        timeoutMs: Long = 15000L,
+        maxChars: Int = 4000,
+        cwd: String? = null,
+        privileged: Boolean = false,
+    ): ShellResult {
         val srv = a11y ?: return ShellResult("", "service unavailable", 1)
         if (command.isBlank()) return ShellResult("", "empty command", 1)
         if (isBlocked(command)) {
             Log.w("LLDroid", "shell blocked by policy: ${command.take(120)}")
             return ShellResult("", "blocked by policy: ${command.take(120)}", 126)
         }
-        val backend = pickBackend(command)
+        val backend = if (privileged) {
+            when {
+                SettingsManager.useRoot && rootAvailable() -> "root"
+                SettingsManager.useShizuku && ShizukuBridge.granted() -> "shizuku"
+                else -> return ShellResult(
+                    "",
+                    "privileged shell is not enabled in Settings (root/Shizuku)",
+                    126,
+                )
+            }
+        } else {
+            pickBackend(command)
+        }
+        val workDir = resolveWorkDir(srv, cwd)
+            ?: return ShellResult("", "cwd is not allowed or does not exist: ${cwd ?: "?"}", 126)
         if (backend == "shizuku") {
-            // workDir = null: приватный filesDir недоступен процессу с UID shell.
-            val r = ShizukuBridge.exec(command, null)
+            val shizukuWorkDir = if (cwd.isNullOrBlank()) null else workDir.absolutePath
+            val r = ShizukuBridge.exec(command, shizukuWorkDir)
             if (r != null && !(r.exitCode != 0 && r.err.contains("not bound"))) {
                 return ShellResult(r.out.take(maxChars), r.err.take(maxChars), r.exitCode, "shizuku")
             }
@@ -264,12 +286,15 @@ object ActionExecutor {
         val effectiveBackend = if (backend == "shizuku") "plain" else backend
         return try {
             val proc = when (effectiveBackend) {
-                "root" -> ProcessBuilder("su", "-c", command)
-                    .directory(srv.filesDir)
+                "root" -> ProcessBuilder(
+                    "su",
+                    "-c",
+                    "cd ${shQuote(workDir.absolutePath)} && $command",
+                )
                     .redirectErrorStream(false)
                     .start()
                 else -> ProcessBuilder("sh", "-c", command)
-                    .directory(srv.filesDir)
+                    .directory(workDir)
                     .redirectErrorStream(false)
                     .start()
             }
@@ -323,12 +348,106 @@ object ActionExecutor {
         }
     }
 
+    private fun resolveWorkDir(srv: LldroidAccessibilityService, cwd: String?): File? {
+        val candidate = if (cwd.isNullOrBlank()) srv.filesDir else File(cwd)
+        val canonical = try {
+            candidate.canonicalFile
+        } catch (_: Exception) {
+            return null
+        }
+        if (!canonical.isDirectory) return null
+        val roots = listOf(
+            srv.filesDir.canonicalFile,
+            Environment.getExternalStorageDirectory().canonicalFile,
+            File("/storage/emulated/0").canonicalFile,
+        )
+        val allowed = roots.any { root ->
+            canonical == root || canonical.path.startsWith(root.path + File.separator)
+        }
+        return if (allowed) canonical else null
+    }
+
+    private fun shQuote(value: String): String =
+        "'" + value.replace("'", "'\\''") + "'"
+
     /**
-     * Пиксельный скриншот текущего экрана в PNG. Работает при любом режиме зрения.
-     * Возвращает абсолютный путь или "" при ошибке.
+     * Shell без root/Shizuku: всегда app UID. Используется коннектором,
+     * которому запрещена автоматическая эскалация привилегий.
      */
-    fun saveScreenshot(explicitPath: String): String {
-        val srv = a11y ?: return ""
+    fun shellPlain(
+        command: String,
+        timeoutMs: Long = 15000L,
+        maxChars: Int = 16000,
+    ): ShellResult {
+        if (command.isBlank()) return ShellResult("", "empty command", 1)
+        if (isBlocked(command)) {
+            Log.w("LLDroid", "connector shell blocked: ${command.take(120)}")
+            return ShellResult("", "blocked by policy", 126)
+        }
+        val dir = a11y?.filesDir
+        return try {
+            val builder = ProcessBuilder("sh", "-c", command).redirectErrorStream(false)
+            if (dir != null) builder.directory(dir)
+            val proc = builder.start()
+            val out = StringBuilder()
+            val err = StringBuilder()
+            var outTruncated = false
+            var errTruncated = false
+
+            fun drain(
+                stream: java.io.InputStream,
+                sb: StringBuilder,
+                mark: (Boolean) -> Unit,
+            ): Thread = Thread {
+                try {
+                    stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
+                        synchronized(sb) {
+                            if (sb.length < maxChars) {
+                                sb.appendLine(line)
+                                if (sb.length >= maxChars) mark(true)
+                            } else {
+                                mark(true)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { stream.close() } catch (_: Exception) {}
+                }
+            }
+
+            val t1 = drain(proc.inputStream, out) { outTruncated = it }
+            val t2 = drain(proc.errorStream, err) { errTruncated = it }
+            t1.start()
+            t2.start()
+            if (!proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                proc.destroyForcibly()
+                try { proc.inputStream.close() } catch (_: Exception) {}
+                try { proc.errorStream.close() } catch (_: Exception) {}
+                t1.join(2000)
+                t2.join(2000)
+                val note = "timed out after ${timeoutMs}ms"
+                val errText = (err.toString().trim() + "\n" + note).trim()
+                return ShellResult(out.toString(), errText, 124, "plain", outTruncated, true)
+            }
+            t1.join()
+            t2.join()
+            ShellResult(
+                out.toString().take(maxChars),
+                err.toString().take(maxChars),
+                proc.exitValue(),
+                "plain",
+                outTruncated,
+                errTruncated,
+            )
+        } catch (e: Exception) {
+            ShellResult("", "exec error: ${e.message}", 1)
+        }
+    }
+
+    /** Снимок экрана в Bitmap. Вызывающий обязан recycle(). */
+    fun captureScreenshotBitmap(timeoutMs: Long = 4000L): Bitmap? {
+        val srv = a11y ?: return null
         var bmp: Bitmap? = null
         val latch = CountDownLatch(1)
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -340,10 +459,18 @@ object ActionExecutor {
             bmp = b
             latch.countDown()
         }
-        val ok = latch.await(4, TimeUnit.SECONDS)
+        val ok = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         timedOut.set(true)
-        if (!ok) return ""
-        val bitmap = bmp ?: return ""
+        return if (ok) bmp else null
+    }
+
+    /**
+     * Пиксельный скриншот текущего экрана в PNG.
+     * Возвращает абсолютный путь или "" при ошибке.
+     */
+    fun saveScreenshot(explicitPath: String): String {
+        val srv = a11y ?: return ""
+        val bitmap = captureScreenshotBitmap() ?: return ""
         return try {
             val ts = System.currentTimeMillis()
             val hasAllFiles = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&

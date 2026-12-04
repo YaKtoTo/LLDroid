@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=flat-square" alt="Kotlin 1.9.24">
     <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square" alt="Jetpack Compose">
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
+    <a href="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml"><img src="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/YaKtoTo/LLDroid/releases/latest"><img src="https://img.shields.io/github/v/release/YaKtoTo/LLDroid?style=flat-square&label=release" alt="Release"></a>
   </p>
 
@@ -28,7 +29,8 @@ The project consists of two independent parts.
 | Part | Runs on | What it does |
 |------|---------|--------------|
 | **Android app** | Phone | Full agent loop without a PC: chat, vision, actions, conversation history |
-| **Python core** | PC or Termux | CLI and HTTP server, phone control over ADB, pluggable LLM providers |
+| **Python core** | PC or Termux | CLI for the autonomous agent, phone control over ADB, pluggable LLM providers |
+| **Connector SDK** | PC or server | Host adapter for external agents: outgoing WSS, JSON-RPC 2.0, typed device commands |
 
 ## Features
 
@@ -38,21 +40,27 @@ The project consists of two independent parts.
 - Per-task step limit (10–500) and a deny-list of dangerous shell commands.
 - Does not control its own chat UI — the chat stays under user control.
 - Provider picker: Gemini, Claude, OpenAI, or DeepSeek, each with its own API key and editable model.
+- Remote connector for external agents: WSS, JSON-RPC 2.0 and a typed command set, independent of the LLM chat.
 - Stop from the chat, the notification, or a long press on the floating badge.
 
 ### Interface
 
 - OpenCode-style chat: thoughts and tool calls in chronological order.
+- Markdown in agent replies: GFM headings, lists, task lists, tables, blockquotes, links, inline styles and fenced code with a copy button. Images are shown as links; raw HTML stays text.
 - Steps between two answers collapse into one line: «12 calls · 3 thoughts — Tap ×5, Shell ×2».
 - Conversation history: Today / Yesterday / Earlier groups, auto titles, rename and delete.
+- In-app language switch: Russian and English; chat labels, settings, notifications and the agent's replies follow it. Existing messages keep their original language.
 - Material Expressive 3, predictive back, smooth screen transitions.
 - Floating status bubble over other apps: spinner while running, done when finished.
 
-### Vision and actions
+### Observation and actions
 
-- Accessibility tree: text, classes, resource IDs, bounds.
-- Screenshots and on-device OCR (Tesseract, rus+eng).
-- Taps, swipes, text input, system keys, app launches, file access.
+- Default observation: a compact accessibility tree with text, classes, resource IDs and bounds.
+- The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, or a multimodal `see` call for image-capable providers.
+- File tools: list, read, write, move, copy and mkdir inside the app storage and `/sdcard`.
+- Web tools: `web_search` through the provider configured in Settings — DeepSeek Search API (reuses the DeepSeek key), local SearXNG, or Exa, Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts.
+- Shell: `cwd` under the app dir or `/sdcard`, timeout up to 120 s, optional `privileged` root/Shizuku when enabled, separate stdout/stderr.
+- Screenshots as artifacts, taps, swipes, text input, system keys, app launches, file access.
 - Shell with three backends: plain, root (`su`), and Shizuku (shell UID). Privileges escalate automatically for `logcat`.
 
 ### Privacy
@@ -96,7 +104,7 @@ Python core:
 
 ```mermaid
 flowchart LR
-    CLI["CLI or HTTP server"] --> L["Agent Loop"]
+    CLI["CLI"] --> L["Agent Loop"]
     L --> M["LLM provider"]
     L --> ENV["Environment"]
     ENV --> MOCK["Mock"]
@@ -104,6 +112,14 @@ flowchart LR
     ENV --> TM["Termux"]
     L --> LOG["Audit and checkpoints"]
 ```
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/assets/screenshots/chat-markdown.png" width="32%" alt="Markdown in the chat">
+  <img src="docs/assets/screenshots/chat-markdown-code.png" width="32%" alt="Tables, code blocks and quotes">
+  <img src="docs/assets/screenshots/settings-search.png" width="32%" alt="Web search provider settings">
+</p>
 
 ## Quick start: Android
 
@@ -174,11 +190,23 @@ adb devices
 python -m src.main --task "Open Chrome"
 ```
 
-HTTP server for app integration:
+### Remote connector
 
-```powershell
-python -m src.main --server --port 8765
+The connector exposes LLDroid device control to external agents over the
+LLDroid Agent Connector Protocol (LACP 0.1): outgoing WSS, JSON-RPC 2.0, typed
+UI snapshots and opt-in input/shell permissions. It is separate from the chat
+agent and never uses an LLM key.
+
+```bash
+cd connector/python
+pip install -e .
+lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector probe --port 8765
 ```
+
+Docs: [overview](docs/connector/README.ru.md), [protocol](docs/connector/protocol.md),
+[security](docs/connector/security.md), [pairing](docs/connector/pairing.md).
+SDK: [connector/README.md](connector/README.md).
 
 Checks before committing:
 
@@ -202,12 +230,19 @@ LLDroid/
 │       ├── AgentSession.kt           chat state and persistence
 │       ├── ConversationStore.kt      conversation history in JSON
 │       ├── ChatBlocks.kt             step grouping
+│       ├── MarkdownMessage.kt        GFM renderer for agent replies
+│       ├── MarkdownParser.kt         CommonMark/GFM parser to blocks
+│       ├── FileTools.kt              file list/read/write/move/copy
+│       ├── WebTools.kt               web search and page fetch
+│       ├── SearchProvider.kt         search provider list
+│       ├── WebSearchSettingsSection.kt   search provider settings
 │       ├── TesseractVisionProvider.kt       on-device OCR
 │       ├── ShizukuBridge.kt          shell via Shizuku
 │       └── ui/theme/                 Material Expressive 3
 ├── src/                              Python core: planner, executor, guard, environments
+├── connector/                        external-agent host SDK, protocol schema, examples
 ├── tests/                            Python core tests
-├── docs/                             status, specification, roadmap
+├── docs/                             status, specification, roadmap, connector
 └── scripts/                          debug and service scripts
 ```
 
@@ -218,16 +253,23 @@ LLDroid/
 | [docs/technical-specification.md](docs/technical-specification.md) | Technical specification and architecture |
 | [docs/STATUS.md](docs/STATUS.md) | Current state and on-device verification |
 | [docs/roadmap.md](docs/roadmap.md) | Roadmap |
-| [docs/vision-options.md](docs/vision-options.md) | Vision options |
+| [docs/vision-options.md](docs/vision-options.md) | Vision tools chosen by the agent |
 | [docs/ocr-handoff.md](docs/ocr-handoff.md) | OCR notes |
+| [docs/connector/README.ru.md](docs/connector/README.ru.md) | Remote connector overview |
+| [docs/connector/protocol.md](docs/connector/protocol.md) | LACP 0.1 method reference |
+| [docs/connector/security.md](docs/connector/security.md) | Connector threat model and policy |
+| [docs/connector/pairing.md](docs/connector/pairing.md) | Pairing and token lifecycle |
+| [docs/TODO.md](docs/TODO.md) | Unfinished and unverified work |
 | [AGENTS.md](AGENTS.md) | Development rules for people and AI agents |
 
 ## Limitations
 
-- Some LLM APIs do not accept images, so OCR runs on-device.
-- Tesseract OCR is experimental; Accessibility is the primary vision mode.
-- Shizuku and Vision LLM modes are disabled in settings until implemented.
+- The `see` tool works only with image-capable providers; DeepSeek falls back to OCR or the UI tree.
+- The default observation is the accessibility tree; OCR and the full tree are opt-in tools chosen by the agent.
+- Web search follows the provider selected in Settings; a local SearXNG needs `search.formats: [html, json]`. `webfetch` blocks local/private hosts.
+- Privileged shell needs root or Shizuku enabled in Settings; destructive commands stay blocked.
 - The Python core and the Android app are independent control paths.
+- The remote connector is opt-in; input and shell permissions are separate, shell is off by default.
 
 ## Contributing
 

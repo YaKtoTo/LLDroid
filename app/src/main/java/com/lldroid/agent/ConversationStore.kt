@@ -20,6 +20,7 @@ object ConversationStore {
     private const val MAX_TEXT = 4000
     private const val MAX_THINKING = 1200
     private const val MAX_CONVERSATIONS = 50
+    private const val TMP_MAX_AGE_MS = 60 * 60 * 1000L
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "conversations")
 
@@ -40,6 +41,10 @@ object ConversationStore {
     fun list(ctx: Context): List<ConvMeta> {
         migrateLegacy(ctx)
         val d = dir(ctx)
+        val now = System.currentTimeMillis()
+        d.listFiles { f -> f.extension == "tmp" }?.forEach { f ->
+            if (now - f.lastModified() > TMP_MAX_AGE_MS) f.delete()
+        }
         val metas = mutableListOf<ConvMeta>()
         d.listFiles { f -> f.extension == "json" }?.forEach { f ->
             try {
@@ -54,7 +59,11 @@ object ConversationStore {
                         }
                     } ?: false
                 }
-                if (!hasUser) return@forEach
+                if (!hasUser) {
+                    // Пустой черновик без сообщений пользователя: чистим старые хвосты.
+                    f.delete()
+                    return@forEach
+                }
                 metas.add(
                     ConvMeta(
                         id = o.optString("id", f.nameWithoutExtension),
@@ -201,7 +210,7 @@ object ConversationStore {
             }
             if (msgs.isEmpty()) return
             val firstUser = msgs.firstOrNull { it.role == ChatRole.USER }
-            val title = firstUser?.plainText()?.take(48).orEmpty().ifBlank { "Первый чат" }
+            val title = firstUser?.plainText()?.take(48).orEmpty().ifBlank { AppText.t("Первый чат") }
             val ok = save(
                 ctx,
                 Conversation(

@@ -84,54 +84,21 @@ fun buildChatBlocks(msg: ChatMessage): List<ChatBlock> {
     return out
 }
 
-fun pluralRu(n: Int, one: String, few: String, many: String): String {
-    val d = n % 10
-    val dd = n % 100
-    return when {
-        d == 1 && dd != 11 -> one
-        d in 2..4 && dd !in 12..14 -> few
-        else -> many
-    }
-}
+fun callsLabel(n: Int): String = AppText.calls(n)
 
-fun callsLabel(n: Int): String = "$n ${pluralRu(n, "вызов", "вызова", "вызовов")}"
+fun thoughtsLabel(n: Int): String = AppText.thoughts(n)
 
-fun thoughtsLabel(n: Int): String = "$n ${pluralRu(n, "мысль", "мысли", "мыслей")}"
-
-fun toolKind(title: String): String {
-    val base = title.substringBefore("(").trim()
-    return when (base) {
-        "tap" -> "Тап"
-        "swipe" -> "Свайп"
-        "shell" -> "Оболочка"
-        "screenshot" -> "Скриншот"
-        "launch_app" -> "Запуск"
-        "input_text" -> "Ввод"
-        "press_key" -> "Клавиша"
-        "press_recents", "Недавние" -> "Недавние"
-        "wait", "Пауза" -> "Пауза"
-        "done" -> "Завершение"
-        else -> base.ifBlank { "Действие" }
-    }
-}
+fun toolKind(title: String): String = AppText.toolKind(title)
 
 fun activityLabel(block: ActivityBlock): String {
-    val clauses = buildList {
-        if (block.tools.isNotEmpty()) {
-            val n = block.tools.size
-            val verb = if (n % 10 == 1 && n % 100 != 11) "Использован" else "Использовано"
-            add("$verb ${callsLabel(n)}")
-        }
-        if (block.thoughtCount > 0) add(thoughtsLabel(block.thoughtCount))
-    }
-    val head = clauses.joinToString(" · ")
-    val kinds = block.tools.groupingBy { toolKind(it.title) }.eachCount()
+    val head = AppText.activityHead(block.tools.size, block.thoughtCount)
+    val kinds = block.tools.groupingBy { AppText.toolKind(it.title) }.eachCount()
     if (kinds.size <= 1) return head
     val sorted = kinds.entries.sortedWith(
         compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key },
     )
     val shown = sorted.take(4).joinToString(", ") { "${it.key} ×${it.value}" }
     val rest = sorted.drop(4).sumOf { it.value }
-    val detail = if (rest > 0) "$shown, прочее ×$rest" else shown
+    val detail = if (rest > 0) "$shown, ${AppText.f("прочее ×{0}", rest)}" else shown
     return "$head — $detail"
 }

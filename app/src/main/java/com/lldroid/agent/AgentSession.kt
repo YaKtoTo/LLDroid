@@ -59,7 +59,11 @@ object AgentSession {
             id = 0L,
             role = ChatRole.AGENT,
             parts = listOf(
-                ChatPart.Text("LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг."),
+                ChatPart.Text(
+                    AppText.t(
+                        "LLDroid готов. Опишите задачу — буду действовать и показывать каждый шаг.",
+                    ),
+                ),
             ),
         )
 
