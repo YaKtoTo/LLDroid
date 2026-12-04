@@ -793,12 +793,34 @@ fun SettingsScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            var provider by remember { mutableStateOf(SettingsManager.llmProvider) }
+            var providers by remember { mutableStateOf(SettingsManager.providers()) }
+            var provider by remember { mutableStateOf(SettingsManager.activeProvider()) }
             var providerMenu by remember { mutableStateOf(false) }
-            var keyInput by remember(provider) { mutableStateOf(SettingsManager.apiKey(provider)) }
-            var modelInput by remember(provider) { mutableStateOf(SettingsManager.model(provider)) }
-            var savedKey by remember(provider) { mutableStateOf(SettingsManager.apiKey(provider)) }
-            var savedModel by remember(provider) { mutableStateOf(SettingsManager.model(provider)) }
+            var keyInput by remember(provider.id) { mutableStateOf(SettingsManager.apiKey(provider)) }
+            var modelInput by remember(provider.id) { mutableStateOf(SettingsManager.model(provider)) }
+            var savedKey by remember(provider.id) { mutableStateOf(SettingsManager.apiKey(provider)) }
+            var savedModel by remember(provider.id) { mutableStateOf(SettingsManager.model(provider)) }
+            var modelMenu by remember { mutableStateOf(false) }
+            var modelOptions by remember(provider.id) {
+                mutableStateOf(SettingsManager.models(provider.id))
+            }
+            var modelsLoading by remember(provider.id) { mutableStateOf(false) }
+            var modelsError by remember(provider.id) { mutableStateOf<String?>(null) }
+            var providerDialog by remember { mutableStateOf(false) }
+            var editingProvider by remember { mutableStateOf<ProviderConfig?>(null) }
+            var deleteProvider by remember { mutableStateOf<ProviderConfig?>(null) }
+
+            fun selectProvider(next: ProviderConfig) {
+                provider = next
+                SettingsManager.providerId = next.id
+                keyInput = SettingsManager.apiKey(next)
+                modelInput = SettingsManager.model(next)
+                savedKey = keyInput
+                savedModel = modelInput
+                modelMenu = false
+            }
+
+            val settingsScope = rememberCoroutineScope()
 
             Box(modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
@@ -816,15 +838,56 @@ fun SettingsScreen(onBack: () -> Unit) {
                     expanded = providerMenu,
                     onDismissRequest = { providerMenu = false },
                 ) {
-                    LlmProvider.entries.forEach { p ->
+                    providers.forEach { p ->
                         DropdownMenuItem(
-                            text = { Text(p.label) },
+                            text = {
+                                Column {
+                                    Text(p.label)
+                                    if (!p.builtIn) {
+                                        Text(
+                                            AppText.t("OpenAI-совместимый"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            },
                             onClick = {
-                                provider = p
-                                SettingsManager.llmProvider = p
+                                selectProvider(p)
                                 providerMenu = false
                             },
                         )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(AppText.t("Добавить провайдера…")) },
+                        onClick = {
+                            editingProvider = null
+                            providerDialog = true
+                            providerMenu = false
+                        },
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        editingProvider = null
+                        providerDialog = true
+                    },
+                ) {
+                    Text(AppText.t("Добавить провайдера"))
+                }
+                if (!provider.builtIn) {
+                    TextButton(
+                        onClick = {
+                            editingProvider = provider
+                            providerDialog = true
+                        },
+                    ) {
+                        Text(AppText.t("Изменить"))
+                    }
+                    TextButton(onClick = { deleteProvider = provider }) {
+                        Text(AppText.t("Удалить"))
                     }
                 }
             }
@@ -838,14 +901,120 @@ fun SettingsScreen(onBack: () -> Unit) {
                 visualTransformation =
                     androidx.compose.ui.text.input.PasswordVisualTransformation(),
             )
+            val effectiveModel = modelInput.trim()
             OutlinedTextField(
                 value = modelInput,
                 onValueChange = { modelInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(AppText.t("Модель")) },
-                placeholder = { Text(provider.defaultModel) },
+                label = { Text(AppText.t("Модель (ID)")) },
+                placeholder = {
+                    Text(AppText.t("Загрузите модели или введите ID вручную"))
+                },
                 singleLine = true,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = {
+                        settingsScope.launch {
+                            modelsLoading = true
+                            modelsError = null
+                            try {
+                                val ids = LlmApi.listModels(provider, keyInput)
+                                SettingsManager.setModels(provider.id, ids)
+                                modelOptions = ids
+                                if (modelInput.isBlank()) {
+                                    modelInput = ids.firstOrNull().orEmpty()
+                                }
+                                if (ids.isEmpty()) {
+                                    modelsError = AppText.t("Провайдер не вернул моделей")
+                                }
+                            } catch (e: Exception) {
+                                modelsError = e.message
+                                    ?: AppText.t("Не удалось загрузить модели")
+                            } finally {
+                                modelsLoading = false
+                            }
+                        }
+                    },
+                    enabled = !modelsLoading && (keyInput.isNotBlank() || !provider.builtIn),
+                ) {
+                    if (modelsLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text(AppText.t("Загрузить модели"))
+                    }
+                }
+                if (modelOptions.isNotEmpty()) {
+                    Box {
+                        TextButton(onClick = { modelMenu = true }) {
+                            Text(
+                                AppText.f(
+                                    "Выбрать из загруженных ({0})",
+                                    modelOptions.size,
+                                ),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = modelMenu,
+                            onDismissRequest = { modelMenu = false },
+                        ) {
+                            modelOptions.forEach { id ->
+                                DropdownMenuItem(
+                                    text = { Text(id) },
+                                    onClick = {
+                                        modelInput = id
+                                        modelMenu = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            modelsError?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (effectiveModel.isBlank()) {
+                Text(
+                    text = AppText.t("Модель не выбрана — загрузите список или введите ID."),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = AppText.f("ID: {0}", effectiveModel),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val vision = ModelSupport.supportsVision(provider, effectiveModel)
+                Text(
+                    text = AppText.t(
+                        if (vision) {
+                            "Модель поддерживает изображения — see доступен"
+                        } else {
+                            "Модель без зрения — see будет недоступен"
+                        },
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (vision) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -878,6 +1047,50 @@ fun SettingsScreen(onBack: () -> Unit) {
                 ) {
                     Text(AppText.t("Сохранить"))
                 }
+            }
+
+            if (providerDialog) {
+                ProviderDialog(
+                    initial = editingProvider,
+                    onDismiss = { providerDialog = false },
+                    onSaved = { config ->
+                        providers = SettingsManager.providers()
+                        selectProvider(config)
+                        modelOptions = SettingsManager.models(config.id)
+                        providerDialog = false
+                    },
+                )
+            }
+            deleteProvider?.let { target ->
+                AlertDialog(
+                    onDismissRequest = { deleteProvider = null },
+                    title = { Text(AppText.t("Удалить провайдера?")) },
+                    text = {
+                        Text(
+                            AppText.f(
+                                "Провайдер {0} и его ключ будут удалены.",
+                                target.label,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                SettingsManager.removeCustomProvider(target.id)
+                                providers = SettingsManager.providers()
+                                selectProvider(SettingsManager.activeProvider())
+                                deleteProvider = null
+                            },
+                        ) {
+                            Text(AppText.t("Удалить"))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { deleteProvider = null }) {
+                            Text(AppText.t("Отмена"))
+                        }
+                    },
+                )
             }
 
             WebSearchSettingsSection()
@@ -1248,3 +1461,4 @@ fun ChatsScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         }
     }
 }
+

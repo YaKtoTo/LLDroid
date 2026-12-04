@@ -28,9 +28,8 @@ object AgentCore {
     }
 
     private fun systemPrompt(): String {
-        val language = AppText.responseLanguage()
         return """
-You are LLDroid, an agent controlling an Android phone. The user's interface language is $language; reply and write the final summary in $language.
+You are LLDroid, an agent controlling an Android phone.
 
 You have these tools — reply with ONE tool call per message:
 - tap {"x":int,"y":int} — tap at screen coordinates
@@ -59,12 +58,12 @@ You have these tools — reply with ONE tool call per message:
 By default every step includes a compact accessibility tree. Use the extra observation tools (ocr, ui_tree, see) only when that tree is not enough.
 
 Rules:
-- If the goal is a question, explanation or chit-chat, use reply (in $language). NEVER operate the phone for conversation.
+- If the goal is a question, explanation or chit-chat, use reply. NEVER operate the phone for conversation.
 - Observation tool results (ocr, ui_tree, see) are delivered to you, not posted as chat messages. Do not try to make them visible in your own UI; answer the user with reply/done and include the relevant text.
 - You live inside the LLDroid app (package com.lldroid.agent). NEVER tap or type into your own window (no tap/input_text on com.lldroid.agent) — your answers reach the user ONLY through reply/done, never through input_text.
 - Ignore your own status bubble: a small LLDroid indicator may float in a screen corner (package com.lldroid.agent). It is YOURS — never tap it, never mention it. It does not block touches outside its tiny area.
 - You execute tasks on the device. Do NOT diagnose, debug or "repair" the LLDroid app itself, its permissions, vision or settings — that is the developer's job. If something in the app looks broken, just tell the user via reply.
-- Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user (in $language, via reply) to grant it instead of retrying blindly. Prefer file_* tools for list/read/write/move/copy; use shell for find/grep, pipelines and multi-step scripts. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
+- Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user via reply to grant it instead of retrying blindly. Prefer file_* tools for list/read/write/move/copy; use shell for find/grep, pipelines and multi-step scripts. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
 - Web: use web_search for current information and webfetch to read a result page; cite the URL in your answer. Do not fetch localhost/private hosts. Do not paste huge pages — summarize.
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" @ (x,y). Use exact coordinates from the snapshot. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
@@ -463,9 +462,9 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
         } finally {
             bitmap.recycle()
         }
-        val provider = SettingsManager.llmProvider
+        val provider = SettingsManager.activeProvider()
         val apiKey = SettingsManager.apiKey(provider)
-        if (apiKey.isBlank()) {
+        if (apiKey.isBlank() && provider.builtIn) {
             return false to AppText.f(
                 "API-ключ {0} не задан. Откройте Настройки → API, выберите провайдера и " +
                     "сохраните ключ.",
@@ -473,8 +472,20 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
             )
         }
         val model = SettingsManager.model(provider)
+        if (model.isBlank()) {
+            return false to AppText.t(
+                "Модель не выбрана. Откройте Настройки → API и выберите модель.",
+            )
+        }
+        if (!ModelSupport.supportsVision(provider, model)) {
+            return false to AppText.f(
+                "Модель {0} не поддерживает изображения. Выберите модель со зрением " +
+                    "в Настройках → API (например, deepseek-flash).",
+                model,
+            )
+        }
         return try {
-            true to LlmApi.describeImage(provider, apiKey, model, question, png, 512)
+            true to LlmApi.describeImage(provider, apiKey, model, question, png, 2048)
         } catch (e: Exception) {
             false to AppText.f(
                 "Зрение недоступно: {0}. Используйте OCR или дерево UI.",
@@ -607,9 +618,9 @@ Is the goal fully achieved, considering both the current screen and the tool evi
     }
 
     private suspend fun callLLM(messages: JSONArray, maxTokens: Int): String {
-        val provider = SettingsManager.llmProvider
+        val provider = SettingsManager.activeProvider()
         val apiKey = SettingsManager.apiKey(provider)
-        if (apiKey.isBlank()) {
+        if (apiKey.isBlank() && provider.builtIn) {
             throw IllegalStateException(
                 AppText.f(
                     "API-ключ {0} не задан. Откройте Настройки → API, выберите провайдера и " +
@@ -619,6 +630,12 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             )
         }
         val model = SettingsManager.model(provider)
+        if (model.isBlank()) {
+            throw IllegalStateException(
+                AppText.t("Модель не выбрана. Откройте Настройки → API и выберите модель."),
+            )
+        }
         return LlmApi.complete(provider, apiKey, model, messages, maxTokens)
     }
 }
+

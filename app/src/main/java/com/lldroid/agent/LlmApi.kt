@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -27,54 +28,163 @@ object LlmApi {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun complete(
-        provider: LlmProvider,
+        provider: ProviderConfig,
         apiKey: String,
         model: String,
         messages: JSONArray,
         maxTokens: Int,
     ): String {
-        val request = when (provider) {
-            LlmProvider.OPENAI -> openAiCompatible(
-                "https://api.openai.com/v1/chat/completions",
+        val request = when (provider.kind) {
+            ProviderKind.OPENAI,
+            ProviderKind.DEEPSEEK,
+            ProviderKind.CUSTOM_OPENAI,
+            -> openAiCompatible(
+                chatUrl(provider),
                 apiKey, model, messages, maxTokens,
             )
-            LlmProvider.DEEPSEEK -> openAiCompatible(
-                "https://api.deepseek.com/chat/completions",
-                apiKey, model, messages, maxTokens,
-            )
-            LlmProvider.CLAUDE -> claude(apiKey, model, messages, maxTokens)
-            LlmProvider.GEMINI -> gemini(apiKey, model, messages, maxTokens)
+            ProviderKind.CLAUDE -> claude(apiKey, model, messages, maxTokens)
+            ProviderKind.GEMINI -> gemini(apiKey, model, messages, maxTokens)
         }
         return send(provider, request)
     }
 
     suspend fun describeImage(
-        provider: LlmProvider,
+        provider: ProviderConfig,
         apiKey: String,
         model: String,
         prompt: String,
         png: ByteArray,
         maxTokens: Int = 512,
     ): String {
-        if (provider == LlmProvider.DEEPSEEK) {
-            throw Exception(
-                AppText.f(
-                    "Провайдер {0} не поддерживает изображения. Используйте OCR или дерево UI.",
-                    provider.label,
-                ),
-            )
-        }
         val base64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
-        val request = when (provider) {
-            LlmProvider.OPENAI -> openAiVision(apiKey, model, prompt, base64, maxTokens)
-            LlmProvider.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
-            LlmProvider.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
-            LlmProvider.DEEPSEEK -> error("unreachable")
+        val request = when (provider.kind) {
+            ProviderKind.OPENAI,
+            ProviderKind.DEEPSEEK,
+            ProviderKind.CUSTOM_OPENAI,
+            -> openAiVision(
+                chatUrl(provider),
+                apiKey, model, prompt, base64, maxTokens,
+            )
+            ProviderKind.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
+            ProviderKind.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
         }
         return send(provider, request)
     }
 
-    private suspend fun send(provider: LlmProvider, request: Request): String {
+    suspend fun listModels(provider: ProviderConfig, apiKey: String): List<String> =
+        when (provider.kind) {
+            ProviderKind.OPENAI -> modelsOpenAi(
+                "https://api.openai.com/v1/models",
+                apiKey,
+            )
+            ProviderKind.DEEPSEEK -> modelsOpenAi(
+                "https://api.deepseek.com/models",
+                apiKey,
+            )
+            ProviderKind.CUSTOM_OPENAI -> listCustomModels(provider.baseUrl, apiKey)
+            ProviderKind.CLAUDE -> modelsClaude(apiKey)
+            ProviderKind.GEMINI -> modelsGemini(apiKey)
+        }
+
+    suspend fun listCustomModels(baseUrl: String, apiKey: String): List<String> =
+        modelsOpenAi(modelsUrl(baseUrl), apiKey)
+
+    private suspend fun modelsOpenAi(url: String, apiKey: String): List<String> {
+        val headers = buildMap {
+            if (apiKey.isNotBlank()) put("Authorization", "Bearer ${apiKey.trim()}")
+        }
+        val data = getJson(url, headers).optJSONArray("data") ?: return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until data.length()) {
+            val id = data.optJSONObject(i)?.optString("id").orEmpty().trim()
+            if (id.isNotEmpty()) out += id
+        }
+        return out
+    }
+
+    private suspend fun modelsClaude(apiKey: String): List<String> {
+        val json = getJson(
+            "https://api.anthropic.com/v1/models?limit=100",
+            mapOf(
+                "x-api-key" to apiKey,
+                "anthropic-version" to "2023-06-01",
+            ),
+        )
+        val data = json.optJSONArray("data") ?: return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until data.length()) {
+            val id = data.optJSONObject(i)?.optString("id").orEmpty().trim()
+            if (id.isNotEmpty()) out += id
+        }
+        return out
+    }
+
+    private suspend fun modelsGemini(apiKey: String): List<String> {
+        val url = "https://generativelanguage.googleapis.com/v1beta/models" +
+            "?pageSize=1000&key=" + URLEncoder.encode(apiKey, "UTF-8")
+        val models = getJson(url, emptyMap()).optJSONArray("models") ?: return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until models.length()) {
+            val item = models.optJSONObject(i) ?: continue
+            val name = item.optString("name").removePrefix("models/").trim()
+            val methods = item.optJSONArray("supportedGenerationMethods")
+            val canGenerate = methods == null ||
+                (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+            if (name.isNotEmpty() && canGenerate) out += name
+            if (out.size >= 200) break
+        }
+        return out
+    }
+
+    private suspend fun getJson(
+        url: String,
+        headers: Map<String, String>,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val parsed = url.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid URL")
+        if (parsed.scheme != "http" && parsed.scheme != "https") {
+            throw IllegalArgumentException("Only http/https URLs are allowed")
+        }
+        val builder = Request.Builder()
+            .url(parsed)
+            .header("Accept", "application/json")
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        val (code, body) = client.newCall(builder.build()).execute().use { response ->
+            response.code to (response.body?.string() ?: "")
+        }
+        if (code !in 200..299) {
+            throw Exception("HTTP $code — ${errorText(body)}")
+        }
+        JSONObject(body)
+    }
+
+    private fun chatUrl(provider: ProviderConfig): String = when (provider.kind) {
+        ProviderKind.OPENAI -> "https://api.openai.com/v1/chat/completions"
+        ProviderKind.DEEPSEEK -> "https://api.deepseek.com/chat/completions"
+        ProviderKind.CUSTOM_OPENAI -> normalizeChatUrl(provider.baseUrl)
+        else -> error("Provider is not OpenAI-compatible")
+    }
+
+    private fun normalizeChatUrl(baseUrl: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+        return when {
+            base.endsWith("/chat/completions") -> base
+            base.endsWith("/v1") -> "$base/chat/completions"
+            else -> "$base/v1/chat/completions"
+        }
+    }
+
+    private fun modelsUrl(baseUrl: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+        return when {
+            base.endsWith("/chat/completions") ->
+                base.removeSuffix("/chat/completions") + "/models"
+            base.endsWith("/v1") -> "$base/models"
+            else -> "$base/v1/models"
+        }
+    }
+
+    private suspend fun send(provider: ProviderConfig, request: Request): String {
         Log.d("LLDroid", "LLM request: ${provider.id}")
         val (code, body) = withContext(Dispatchers.IO) {
             client.newCall(request).execute().use { response ->
@@ -84,10 +194,13 @@ object LlmApi {
         if (code !in 200..299) {
             throw Exception("${provider.label}: HTTP $code — ${errorText(body)}")
         }
-        val text = when (provider) {
-            LlmProvider.OPENAI, LlmProvider.DEEPSEEK -> parseOpenAi(body)
-            LlmProvider.CLAUDE -> parseClaude(body)
-            LlmProvider.GEMINI -> parseGemini(body)
+        val text = when (provider.kind) {
+            ProviderKind.OPENAI,
+            ProviderKind.DEEPSEEK,
+            ProviderKind.CUSTOM_OPENAI,
+            -> parseOpenAi(body)
+            ProviderKind.CLAUDE -> parseClaude(body)
+            ProviderKind.GEMINI -> parseGemini(body)
         }
         if (text.isBlank()) {
             throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
@@ -96,6 +209,7 @@ object LlmApi {
     }
 
     private fun openAiVision(
+        url: String,
         apiKey: String,
         model: String,
         prompt: String,
@@ -114,7 +228,7 @@ object LlmApi {
             JSONObject().put("role", "user").put("content", content),
         )
         return openAiCompatible(
-            "https://api.openai.com/v1/chat/completions",
+            url,
             apiKey,
             model,
             messages,
@@ -206,11 +320,12 @@ object LlmApi {
             put("messages", messages)
             put("max_tokens", maxTokens)
         }.toString().toRequestBody(jsonMediaType)
-        return Request.Builder().url(url)
-            .addHeader("Authorization", "Bearer $apiKey")
+        val builder = Request.Builder().url(url)
             .addHeader("Content-Type", "application/json")
-            .post(body)
-            .build()
+        if (apiKey.isNotBlank()) {
+            builder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+        }
+        return builder.post(body).build()
     }
 
     private fun claude(
@@ -409,3 +524,4 @@ object LlmApi {
         }
     }
 }
+

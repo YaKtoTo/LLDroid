@@ -39,7 +39,7 @@ The project consists of two independent parts.
 - Runs the conversation itself: plan, tool calls, verification against a fresh screen.
 - Per-task step limit (10–500) and a deny-list of dangerous shell commands.
 - Does not control its own chat UI — the chat stays under user control.
-- Provider picker: Gemini, Claude, OpenAI, or DeepSeek, each with its own API key and editable model.
+- Provider picker: Gemini, Claude, OpenAI or DeepSeek, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded.
 - Remote connector for external agents: WSS, JSON-RPC 2.0 and a typed command set, independent of the LLM chat.
 - Stop from the chat, the notification, or a long press on the floating badge.
 
@@ -49,7 +49,7 @@ The project consists of two independent parts.
 - Markdown in agent replies: GFM headings, lists, task lists, tables, blockquotes, links, inline styles and fenced code with syntax highlighting and a copy button. Images are loaded inline; raw HTML stays text.
 - Steps between two answers collapse into one line: «12 calls · 3 thoughts — Tap ×5, Shell ×2».
 - Conversation history: Today / Yesterday / Earlier groups, auto titles, rename and delete.
-- In-app language switch: Russian and English; chat labels, settings, notifications and the agent's replies follow it. Existing messages keep their original language.
+- In-app language switch: Russian and English for the interface, labels, settings and notifications. The agent replies in the user's language; existing messages keep their original language.
 - Material Expressive 3, predictive back, smooth screen transitions.
 - Floating status bubble over other apps: spinner while running, done when finished.
 
@@ -80,6 +80,8 @@ The app and the Python core support the same providers. Configure a key wherever
 | DeepSeek | Settings → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
 
 Each provider has its own model field in the app, so changing one does not affect the others.
+
+Custom providers: add any OpenAI-compatible API with a name, base URL and key. The app loads model IDs from the provider's `/models` endpoint (manual ID entry is available) and keeps models, keys and the vision flag per provider.
 
 ## How it works
 
@@ -233,6 +235,9 @@ LLDroid/
 │       ├── MarkdownMessage.kt        GFM renderer for agent replies
 │       ├── MarkdownParser.kt         CommonMark/GFM parser to blocks
 │       ├── CodeHighlighter.kt        fenced-code tokenizer
+│       ├── ProviderConfig.kt         built-in and custom providers
+│       ├── ProviderDialog.kt         add/edit OpenAI-compatible provider
+│       ├── ModelSupport.kt           vision heuristics and migration
 │       ├── FileTools.kt              file list/read/write/move/copy
 │       ├── WebTools.kt               web search and page fetch
 │       ├── SearchProvider.kt         search provider list
@@ -265,7 +270,7 @@ LLDroid/
 
 ## Limitations
 
-- The `see` tool works only with image-capable providers; DeepSeek falls back to OCR or the UI tree.
+- The `see` tool needs a vision model: DeepSeek V4.1 Flash accepts images, V4 Pro does not. Settings marks the selected model as vision-capable or not.
 - The default observation is the accessibility tree; OCR and the full tree are opt-in tools chosen by the agent.
 - Web search follows the provider selected in Settings; a local SearXNG needs `search.formats: [html, json]`. `webfetch` blocks local/private hosts.
 - Privileged shell needs root or Shizuku enabled in Settings; destructive commands stay blocked.

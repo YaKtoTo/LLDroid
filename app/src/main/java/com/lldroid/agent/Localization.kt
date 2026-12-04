@@ -30,8 +30,6 @@ object AppText {
 
     val isRu: Boolean get() = language == AppLanguage.RU
 
-    fun responseLanguage(): String = if (isRu) "Russian" else "English"
-
     fun t(ru: String): String = if (isRu) ru else EN[ru] ?: ru
 
     fun f(ruTemplate: String, vararg args: Any): String {
@@ -171,6 +169,45 @@ object AppText {
         "Выбрать провайдера" to "Choose provider",
         "API-ключ {0}" to "{0} API key",
         "Модель" to "Model",
+        "Другая модель" to "Custom model",
+        "Другая модель…" to "Custom model…",
+        "Выбрать модель" to "Choose model",
+        "Модель (ID)" to "Model (ID)",
+        "ID: {0}" to "ID: {0}",
+        "со зрением" to "vision",
+        "без зрения" to "no vision",
+        "Модель поддерживает изображения — see доступен" to
+            "Model supports images — see is available",
+        "Модель без зрения — see будет недоступен" to
+            "No vision — see is unavailable",
+        "Загрузите модели или введите ID вручную" to
+            "Load models or enter an ID manually",
+        "Загрузить модели" to "Load models",
+        "Провайдер не вернул моделей" to "The provider returned no models",
+        "Не удалось загрузить модели" to "Could not load models",
+        "Выбрать из загруженных ({0})" to "Choose from loaded ({0})",
+        "Модель не выбрана — загрузите список или введите ID." to
+            "No model selected — load the list or enter an ID.",
+        "Модель не выбрана. Откройте Настройки → API и выберите модель." to
+            "No model selected. Open Settings → API and choose a model.",
+        "Добавить провайдера" to "Add provider",
+        "Добавить провайдера…" to "Add provider…",
+        "Изменить провайдера" to "Edit provider",
+        "Изменить" to "Edit",
+        "Удалить провайдера?" to "Delete provider?",
+        "Провайдер {0} и его ключ будут удалены." to
+            "Provider {0} and its key will be deleted.",
+        "Любой OpenAI-совместимый API. Укажите base URL с /v1, ключ и модель." to
+            "Any OpenAI-compatible API. Enter the base URL with /v1, the key and a model.",
+        "Base URL" to "Base URL",
+        "API-ключ" to "API key",
+        "например, openai/gpt-4o-mini" to "for example, openai/gpt-4o-mini",
+        "Сервер не вернул моделей" to "The server returned no models",
+        "{0} моделей" to "{0} models",
+        "Выбрать из загруженных" to "Choose from loaded",
+        "Модель поддерживает изображения" to "Model supports images",
+        "Нужно для инструмента see." to "Required for the see tool.",
+        "OpenAI-совместимый" to "OpenAI-compatible",
         "Ключ не задан" to "No key set",
         "Ключ сохранён" to "Key saved",
         "Сохранено: {0}" to "Saved: {0}",
@@ -239,6 +276,10 @@ object AppText {
             "Vision is unavailable: {0}. Use OCR or the UI tree.",
         "Провайдер {0} не поддерживает изображения. Используйте OCR или дерево UI." to
             "{0} does not support images. Use OCR or the UI tree.",
+        "Модель {0} не поддерживает изображения. Выберите модель со зрением " +
+            "в Настройках → API (например, deepseek-flash)." to
+            "Model {0} does not support images. Choose a vision model in " +
+            "Settings → API (for example, deepseek-flash).",
         "API-ключ {0} не задан. Откройте Настройки → API, выберите провайдера и " +
             "сохраните ключ." to
             "{0} API key is not set. Open Settings → API, choose a provider and save the key.",
@@ -306,3 +347,4 @@ object AppText {
             "Plain shell without root/Shizuku. Dangerous commands are blocked.",
     )
 }
+
