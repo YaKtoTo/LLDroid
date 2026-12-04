@@ -7,6 +7,7 @@ name = "lldroid-connector"
 version = "0.1.0"
 description = "Reference host adapter for the LLDroid Agent Connector Protocol"
 requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
 dependencies = [
     "websockets>=13.0",
 ]
