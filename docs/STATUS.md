@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Релиз 0.5.0 опубликован: динамический выбор моделей через API, кастомные OpenAI-совместимые провайдеры, DeepSeek Flash vision, Shizuku 13.5.4 и ответы на языке пользователя
+Релиз 0.5.0 + legal: LICENSE/NOTICE и THIRD_PARTY_NOTICES.txt внутри APK, экран «Лицензии», CI-проверка ассетов
 
 ## Что работает сейчас
 
@@ -30,6 +30,7 @@
 | **Android App** | Чат-UI (OpenCode-стиль): история диалога, стриминг шагов агента, автопрокрутка; история диалога передаётся в промпты planner/executor | `app/.../MainActivity.kt`, `ChatModels.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Markdown в ответах агента: CommonMark + GFM (commonmark-java: tables, strikethrough, task list, autolink) — заголовки, списки, task list, таблицы (адаптивные колонки + скролл), цитаты, ссылки (открываются в браузере), инлайн-стили и код, блоки кода с языком, подсветкой синтаксиса и копированием, встроенные изображения; HTML — текстом | `MarkdownMessage.kt`, `MarkdownParser.kt`, `CodeHighlighter.kt`, `MainActivity.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | JVM-тесты Markdown: 17 тестов на парсер (заголовки, списки, таблицы, task list, код, картинки, reference-ссылки) и токенайзер подсветки; CI запускает `testDebugUnitTest` | `app/src/test/java/com/lldroid/agent/` | ✅ |
+| **Android App** | Legal: Apache-2.0 `LICENSE` и `NOTICE` в `assets/legal/`, `THIRD_PARTY_NOTICES.txt` со всеми runtime-зависимостями и текстами Apache/MIT/BSD/JSON/IJG/libpng, экран «Лицензии» из настроек, офлайн-просмотр | `LicensesScreen.kt`, `assets/legal/`, `scripts/check_legal_assets.py`, `.github/workflows/ci.yml` | ✅ |
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM; DeepSeek Flash принимает изображения, V4 Pro — нет); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |

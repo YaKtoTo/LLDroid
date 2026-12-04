@@ -229,6 +229,14 @@ object AppText {
         "Shell-права ADB без root. Нужно приложение Shizuku." to
             "ADB shell rights without root. Requires the Shizuku app.",
         "О программе" to "About",
+        "Лицензии" to "Licenses",
+        "Лицензия LLDroid" to "LLDroid license",
+        "Сторонние библиотеки" to "Third-party libraries",
+        "LLDroid распространяется по Apache License 2.0. Здесь собраны " +
+            "тексты лицензий самого приложения и сторонних библиотек." to
+            "LLDroid is licensed under Apache License 2.0. This screen contains " +
+            "the license texts for the app and its third-party libraries.",
+        "Не удалось загрузить лицензии: {0}" to "Failed to load licenses: {0}",
 
         // Chat activity
         "Тап" to "Tap",

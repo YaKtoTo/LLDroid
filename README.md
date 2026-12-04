@@ -239,6 +239,7 @@ LLDroid/
 │       ├── CodeHighlighter.kt        fenced-code tokenizer
 │       ├── ProviderConfig.kt         built-in and custom providers
 │       ├── ProviderDialog.kt         add/edit OpenAI-compatible provider
+│       ├── LicensesScreen.kt         offline license viewer
 │       ├── ModelSupport.kt           vision heuristics and migration
 │       ├── FileTools.kt              file list/read/write/move/copy
 │       ├── WebTools.kt               web search and page fetch
@@ -286,3 +287,7 @@ Issues and pull requests are welcome. Before opening a PR, run `ruff`, `mypy`, a
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE). Copyright notice is in [NOTICE](NOTICE).
+
+The APK also bundles the license texts and notices of its third-party dependencies in
+`app/src/main/assets/legal/`; they are available offline in the app under
+**Settings → About → Licenses**.
