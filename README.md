@@ -275,3 +275,7 @@ LLDroid/
 ## Contributing
 
 Issues and pull requests are welcome. Before opening a PR, run `ruff`, `mypy`, and `pytest`; for the Android part, make sure the project builds with JDK 17. The project is maintained in Russian.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). Copyright notice is in [NOTICE](NOTICE).
