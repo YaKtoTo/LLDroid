@@ -345,6 +345,29 @@ object AppText {
         "Разрешить shell" to "Allow shell",
         "Обычный shell без root/Shizuku. Опасные команды блокируются." to
             "Plain shell without root/Shizuku. Dangerous commands are blocked.",
+        "Подтверждать опасные действия" to "Confirm dangerous actions",
+        "Shell и запуск приложений требуют подтверждения в уведомлении " +
+            "или диалоге. Можно разрешить на 5 минут." to
+            "Shell and app launches require confirmation in a notification " +
+            "or dialog. You can allow them for 5 minutes.",
+        "Подтверждение действий коннектора" to "Connector action confirmation",
+        "Запросы внешнего агента на опасные действия" to
+            "External agent requests for dangerous actions",
+        "Внешний агент просит выполнить shell-команду" to
+            "The external agent asks to run a shell command",
+        "Внешний агент просит запустить приложение" to
+            "The external agent asks to launch an app",
+        "Внешний агент просит выполнить действие" to
+            "The external agent asks to perform an action",
+        "Запуск приложения: {0}" to "Launch app: {0}",
+        "Shell-команда: {0}" to "Shell command: {0}",
+        "Разрешить" to "Allow",
+        "На 5 минут" to "For 5 minutes",
+        "Запретить" to "Deny",
+        "Подтверждение необходимо для shell и запуска приложений. " +
+            "Если не ответить за 20 секунд, запрос будет отклонён." to
+            "Confirmation is required for shell and app launches. " +
+            "If you do not answer within 20 seconds, the request is denied.",
     )
 }
 

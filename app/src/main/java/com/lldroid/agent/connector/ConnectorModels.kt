@@ -8,7 +8,7 @@ object ConnectorProtocol {
     const val MAX_FRAME_BYTES = 4 * 1024 * 1024
     const val MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
     const val MAX_ARTIFACT_CHUNK = 1024 * 1024
-    const val REQUEST_TIMEOUT_MS = 30_000
+    const val REQUEST_TIMEOUT_MS = 60_000
 }
 
 class ConnectorException(

@@ -196,8 +196,10 @@ python -m src.main --task "Open Chrome"
 
 The connector exposes LLDroid device control to external agents over the
 LLDroid Agent Connector Protocol (LACP 0.1): outgoing WSS, JSON-RPC 2.0, typed
-UI snapshots and opt-in input/shell permissions. It is separate from the chat
-agent and never uses an LLM key.
+UI snapshots and opt-in input/shell permissions. One command runs at a time
+(`BUSY`), long-running commands can be cancelled, and shell/app launches require
+a local confirmation. It is separate from the chat agent and never uses an LLM
+key.
 
 ```bash
 cd connector/python
@@ -275,7 +277,7 @@ LLDroid/
 - Web search follows the provider selected in Settings; a local SearXNG needs `search.formats: [html, json]`. `webfetch` blocks local/private hosts.
 - Privileged shell needs root or Shizuku enabled in Settings; destructive commands stay blocked.
 - The Python core and the Android app are independent control paths.
-- The remote connector is opt-in; input and shell permissions are separate, shell is off by default.
+- The remote connector is opt-in; input and shell permissions are separate, shell is off by default. Shell and app launches require a local confirmation.
 
 ## Contributing
 

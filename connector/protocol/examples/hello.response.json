@@ -24,7 +24,7 @@
     "limits": {
       "maxFrameBytes": 4194304,
       "maxScreenshotBytes": 8388608,
-      "requestTimeoutMs": 30000
+      "requestTimeoutMs": 60000
     },
     "deviceToken": "bnfkdCPrcGqlJTbCW0xoly2Mli3_ITkd8qttlVs8v1g"
   }

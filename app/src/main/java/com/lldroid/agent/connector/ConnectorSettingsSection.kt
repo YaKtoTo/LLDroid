@@ -44,6 +44,7 @@ fun ConnectorSettingsSection() {
     var enabled by remember { mutableStateOf(ConnectorSettings.enabled) }
     var allowInput by remember { mutableStateOf(ConnectorSettings.allowInput) }
     var allowShell by remember { mutableStateOf(ConnectorSettings.allowShell) }
+    var requireApproval by remember { mutableStateOf(ConnectorSettings.requireApproval) }
     var pairingCode by remember { mutableStateOf(ConnectorSettings.currentPairingCode()) }
     var hasToken by remember { mutableStateOf(ConnectorSettings.hasToken) }
 
@@ -224,6 +225,18 @@ fun ConnectorSettingsSection() {
         onCheckedChange = {
             allowShell = it
             ConnectorSettings.allowShell = it
+        },
+    )
+    SwitchRow(
+        title = AppText.t("Подтверждать опасные действия"),
+        description = AppText.t(
+            "Shell и запуск приложений требуют подтверждения в уведомлении " +
+                "или диалоге. Можно разрешить на 5 минут.",
+        ),
+        checked = requireApproval,
+        onCheckedChange = {
+            requireApproval = it
+            ConnectorSettings.requireApproval = it
         },
     )
 
