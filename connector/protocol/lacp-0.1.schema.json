@@ -137,6 +137,31 @@
       },
       "additionalProperties": false
     },
+    "cancelParams": {
+      "type": "object",
+      "required": ["requestId"],
+      "properties": {
+        "requestId": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }
+      },
+      "additionalProperties": false
+    },
+    "cancelResult": {
+      "type": "object",
+      "required": ["cancelled", "requestId"],
+      "properties": {
+        "cancelled": { "type": "boolean" },
+        "requestId": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }
+      },
+      "additionalProperties": false
+    },
+    "permissionChangedEvent": {
+      "type": "object",
+      "required": ["permissions"],
+      "properties": {
+        "permissions": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
     "bounds": {
       "type": "object",
       "required": ["left", "top", "right", "bottom"],

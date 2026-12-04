@@ -72,5 +72,9 @@
                 android:value="Remote device control connector for external agents" />
         </service>
 
+        <receiver
+            android:name="com.lldroid.agent.connector.ConnectorApprovalReceiver"
+            android:exported="false" />
+
     </application>
 </manifest>

@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": "cancel-1",
+  "method": "connector.cancel",
+  "params": {
+    "requestId": "l-7"
+  }
+}

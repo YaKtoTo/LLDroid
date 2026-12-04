@@ -123,7 +123,18 @@ asyncio.run(main())
 `ConnectorHost` accepts `token_file`, `pairing_code`, `ssl_context`,
 `event_handler` and `client_name`. `DeviceSession` exposes typed methods for
 `ui.snapshot`, `screen.capture`, `input.*`, `app.*`, `shell.exec`,
-`artifact.read` and `connector.stop`.
+`artifact.read`, `connector.cancel` and `connector.stop`.
+
+Every request has a JSON-RPC id. To cancel a long-running command, pass an
+explicit id and call `cancel`:
+
+```python
+task = asyncio.create_task(
+    session.request("input.tap", {"snapshotId": 7, "x": 540, "y": 1200},
+                    request_id="tap-1"),
+)
+await session.cancel("tap-1")
+```
 
 ## TLS
 
@@ -143,15 +154,20 @@ localhost or debug builds.
 - Device tokens are stored in Android Keystore (AES/GCM), not plain preferences.
 - The host stores the token with `0600` permissions; there is no default token.
 - `input.*` and `shell.exec` are separate device-side permissions, off by default.
+- `shell.exec` and `app.launch` require a local confirmation (notification or
+  in-app dialog) with allow-once, allow-for-5-minutes and deny actions.
 - `shell.exec` is plain app UID only: no root, no Shizuku, dangerous commands blocked.
 - `ui.snapshot` redacts `isPassword` fields and includes a `protected` flag.
+- One command runs at a time; parallel commands get `BUSY` and can be cancelled.
 - Requests are rate-limited; responses are not replayed; a new session gets a fresh cache.
 - Every action is written to a local JSON-lines audit log with sensitive parameters redacted.
 - Local stop in the notification closes the session immediately.
 
 ## Tests
 
-The host adapter is covered by unit and integration tests with a mock device:
+The host adapter is covered by unit and integration tests with a mock device
+(12 tests: pairing, wrong device, revoked token, BUSY, cancel, stale snapshot,
+oversized artifact, reconnect, events, redaction):
 
 ```bash
 pytest connector/python/tests -q

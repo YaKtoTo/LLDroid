@@ -46,6 +46,25 @@ object ConnectorAudit {
         }
     }
 
+    /** Решение пользователя по подтверждению shell/app launch. */
+    @Synchronized
+    fun logApproval(method: String, decision: String, durationMs: Long) {
+        val target = file ?: return
+        try {
+            rotateIfNeeded(target)
+            val entry = JSONObject().apply {
+                put("at", Instant.now().toString())
+                put("type", "approval")
+                put("method", method)
+                put("decision", decision)
+                put("durationMs", durationMs)
+            }
+            target.appendText(entry.toString() + "\n")
+        } catch (_: Exception) {
+            // Аудит не должен ломать обработку запроса.
+        }
+    }
+
     private fun redact(params: JSONObject): JSONObject {
         val copy = JSONObject()
         val keys = params.keys()

@@ -83,6 +83,7 @@ lldroid-connector serve --bind 127.0.0.1 --port 8765
 | `connector.hello` | Handshake, pairing или проверка токена |
 | `connector.ping` | Проверка соединения и uptime |
 | `connector.getCapabilities` | Повторный запрос возможностей |
+| `connector.cancel` | Отменить выполняющуюся команду по `requestId` |
 | `connector.stop` | Завершить сессию |
 | `device.info` | Модель, Android, экран, блокировка, версия приложения |
 | `accessibility.status` | Доступность службы и разрешений |
@@ -107,10 +108,16 @@ lldroid-connector serve --bind 127.0.0.1 --port 8765
 - Device token хранится в Android Keystore (AES/GCM), не в открытых prefs.
 - TLS-сертификат хоста проверяется системным trust store.
 - `input.*` и `shell.exec` включаются отдельно; shell по умолчанию выключен.
+- `shell.exec` и `app.launch` требуют локального подтверждения в уведомлении
+  или диалоге: «Разрешить», «На 5 минут», «Запретить».
 - Shell всегда работает от UID приложения: без `su`, Shizuku и записи в систему.
 - Парольные поля (`isPassword`) редактируются в снимке.
-- Все действия пишутся в аудит; текст, команды и токены не попадают в лог.
-- Локальная остановка в уведомлении немедленно закрывает сессию.
+- Одна команда выполняется за раз; параллельные получают `BUSY` и могут быть
+  отменены через `connector.cancel`.
+- Все действия пишутся в аудит; текст, команды, токены и решения по
+  подтверждениям не раскрывают секретов.
+- Локальная остановка в уведомлении немедленно закрывает сессию и отменяет
+  текущую команду.
 
 Подробнее — [security.md](security.md). Pairing — [pairing.md](pairing.md).
 
@@ -131,3 +138,7 @@ pytest connector/python/tests -q
 ruff check connector/python
 mypy connector/python/lldroid_connector
 ```
+
+12 integration-тестов с mock-устройством: pairing, чужое устройство,
+отозванный токен, `BUSY`, отмена, устаревший snapshot, превышение размера
+артефакта, reconnect, события и redaction.

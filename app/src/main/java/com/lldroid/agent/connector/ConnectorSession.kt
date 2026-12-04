@@ -9,10 +9,13 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import android.util.Log
 import com.lldroid.agent.ActionExecutor
+import com.lldroid.agent.AppText
 import com.lldroid.agent.BuildConfig
 import com.lldroid.agent.LldroidAccessibilityService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,6 +51,7 @@ class ConnectorSession(
 
     private val actionMutex = Mutex()
     private val startedAt = android.os.SystemClock.elapsedRealtime()
+    private var tokenVersion: Int = -1
 
     fun helloResult(deviceToken: String? = null): JSONObject = JSONObject().apply {
         put("protocolVersion", ConnectorProtocol.VERSION)
@@ -102,6 +106,7 @@ class ConnectorSession(
         if (deviceToken.isNotBlank()) {
             if (!ConnectorSettings.tokenMatches(deviceToken)) throw unauthorized()
             authorized = true
+            tokenVersion = ConnectorSettings.tokenVersion
             clientName = params.optString("clientName", "")
             return null
         }
@@ -119,6 +124,7 @@ class ConnectorSession(
             }
             ConnectorSettings.clearPairingCode()
             authorized = true
+            tokenVersion = ConnectorSettings.tokenVersion
             clientName = params.optString("clientName", "")
             return token
         }
@@ -126,7 +132,9 @@ class ConnectorSession(
     }
 
     suspend fun handle(method: String, params: JSONObject): JSONObject {
-        if (!authorized) throw unauthorized()
+        if (!authorized || tokenVersion != ConnectorSettings.tokenVersion) {
+            throw unauthorized()
+        }
         return when (method) {
             "connector.ping" -> ping()
             "connector.getCapabilities" -> JSONObject().apply {
@@ -231,6 +239,7 @@ class ConnectorSession(
 
     private suspend fun inputTap(params: JSONObject): JSONObject {
         requireInput()
+        requireUnlocked()
         requireSnapshot(params)
         val x = params.optInt("x", -1)
         val y = params.optInt("y", -1)
@@ -243,6 +252,7 @@ class ConnectorSession(
 
     private suspend fun inputLongPress(params: JSONObject): JSONObject {
         requireInput()
+        requireUnlocked()
         requireSnapshot(params)
         val x = params.optInt("x", -1)
         val y = params.optInt("y", -1)
@@ -256,6 +266,7 @@ class ConnectorSession(
 
     private suspend fun inputSwipe(params: JSONObject): JSONObject {
         requireInput()
+        requireUnlocked()
         requireSnapshot(params)
         val fromX = params.optInt("fromX", -1)
         val fromY = params.optInt("fromY", -1)
@@ -272,6 +283,7 @@ class ConnectorSession(
 
     private suspend fun inputText(params: JSONObject): JSONObject {
         requireInput()
+        requireUnlocked()
         requireSnapshot(params)
         val text = params.optString("text", "")
         if (text.length > 5000) {
@@ -291,6 +303,7 @@ class ConnectorSession(
 
     private suspend fun inputKey(params: JSONObject): JSONObject {
         requireInput()
+        requireUnlocked()
         val key = params.optString("key", "").uppercase()
         val ok = actionMutex.withLock {
             when (key) {
@@ -312,6 +325,7 @@ class ConnectorSession(
 
     private suspend fun appLaunch(params: JSONObject): JSONObject {
         requireInput()
+        requireUnlocked()
         requireSnapshot(params)
         val pkg = params.optString("package", "").trim()
         ConnectorPolicy.validatePackageName(pkg)
@@ -321,6 +335,7 @@ class ConnectorSession(
                 "No launcher activity for $pkg",
             )
         }
+        approve("app.launch", AppText.t("Запуск приложения: {0}").replace("{0}", pkg))
         val ok = actionMutex.withLock {
             runAction { cb -> ActionExecutor.launchApp(context, pkg, cb) }
         }
@@ -346,8 +361,23 @@ class ConnectorSession(
         val command = params.optString("command", "")
         ConnectorPolicy.validateShellCommand(command)
         val timeout = params.optLong("timeoutMs", 15000L).coerceIn(1000L, 25000L)
-        val result = withContext(Dispatchers.IO) {
-            ActionExecutor.shellPlain(command, timeout, maxChars = 16000)
+        approve(
+            "shell.exec",
+            AppText.t("Shell-команда: {0}").replace("{0}", command.take(200)),
+        )
+        var process: Process? = null
+        val result = try {
+            runInterruptible(Dispatchers.IO) {
+                ActionExecutor.shellPlain(
+                    command,
+                    timeout,
+                    maxChars = 16000,
+                    onStart = { process = it },
+                )
+            }
+        } catch (e: CancellationException) {
+            process?.destroyForcibly()
+            throw e
         }
         return JSONObject().apply {
             put("stdout", result.stdout)
@@ -396,6 +426,45 @@ class ConnectorSession(
             )
         }
         ConnectorSnapshot.requireFresh(params.optLong("snapshotId", -1))
+    }
+
+    private fun requireUnlocked() {
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard?.isKeyguardLocked == true) {
+            throw ConnectorException(
+                ConnectorErrors.DEVICE_LOCKED,
+                "Device is locked; unlock it before sending input",
+                retryable = true,
+            )
+        }
+    }
+
+    private suspend fun approve(method: String, detail: String) {
+        if (!ConnectorSettings.requireApproval) return
+        val started = System.currentTimeMillis()
+        val decision = ConnectorApprovals.request(context, method, detail)
+        ConnectorAudit.logApproval(
+            method,
+            decision,
+            System.currentTimeMillis() - started,
+        )
+        when (decision) {
+            ConnectorApprovals.ALLOW, ConnectorApprovals.ALLOW_SESSION -> Unit
+            ConnectorApprovals.DENY -> throw ConnectorException(
+                ConnectorErrors.FORBIDDEN,
+                "Denied by the device user",
+            )
+            ConnectorApprovals.CANCEL -> throw ConnectorException(
+                ConnectorErrors.CANCELLED,
+                "Approval cancelled",
+                retryable = true,
+            )
+            else -> throw ConnectorException(
+                ConnectorErrors.TIMEOUT,
+                "Approval timed out",
+                retryable = true,
+            )
+        }
     }
 
     private fun checkPoint(x: Int, y: Int) {

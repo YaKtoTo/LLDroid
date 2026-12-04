@@ -137,7 +137,8 @@ class DeviceSession:
         method: str,
         params: dict[str, Any] | None = None,
         *,
-        timeout: float = 30.0,
+        timeout: float = 60.0,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         if self._closed:
             raise ConnectorError(
@@ -146,8 +147,13 @@ class DeviceSession:
                 retryable=True,
             )
         async with self._send_lock:
-            self._next_id += 1
-            request_id = f"l-{self._next_id}"
+            if request_id is None:
+                self._next_id += 1
+                request_id = f"l-{self._next_id}"
+            else:
+                request_id = str(request_id)
+                if request_id in self._pending:
+                    raise ValueError(f"Request id is already pending: {request_id}")
             loop = asyncio.get_running_loop()
             future: asyncio.Future[dict[str, Any]] = loop.create_future()
             self._pending[request_id] = future
@@ -168,6 +174,10 @@ class DeviceSession:
                 ) from exc
         try:
             return await asyncio.wait_for(future, timeout)
+        except ConnectorError as exc:
+            if exc.code == "UNAUTHORIZED":
+                self._store.clear()
+            raise
         except TimeoutError as exc:
             raise ConnectorError(
                 "TIMEOUT",
@@ -187,8 +197,9 @@ class DeviceSession:
                 if not isinstance(message, dict):
                     continue
                 request_id = message.get("id")
-                if request_id is not None and request_id in self._pending:
-                    future = self._pending[request_id]
+                key = str(request_id) if request_id is not None else None
+                if key is not None and key in self._pending:
+                    future = self._pending[key]
                     if future.done():
                         continue
                     if "error" in message:
@@ -242,6 +253,15 @@ class DeviceSession:
         if timeout is None:
             return await self._events.get()
         return await asyncio.wait_for(self._events.get(), timeout)
+
+    async def cancel(self, request_id: str) -> bool:
+        """Cancel an in-flight command by its JSON-RPC id."""
+        result = await self.request(
+            "connector.cancel",
+            {"requestId": str(request_id)},
+            timeout=5.0,
+        )
+        return bool(result.get("cancelled", False))
 
     async def ping(self) -> dict[str, Any]:
         return await self.request("connector.ping")
@@ -450,7 +470,7 @@ class DeviceSession:
                 "timeoutMs": timeout_ms,
                 "reason": reason,
             },
-            timeout=max(30.0, timeout_ms / 1000 + 5),
+            timeout=max(60.0, timeout_ms / 1000 + 30.0),
         )
         return ShellResult.from_dict(result)
 
@@ -556,8 +576,19 @@ class ConnectorHost:
         try:
             if self.pairing_code:
                 await session.hello(pairing_code=self.pairing_code)
+                # Pairing code is one-time: the token is used from now on.
+                self.pairing_code = None
             elif stored.get("token"):
                 await session.hello(token=str(stored["token"]))
+                expected_device = stored.get("device_id")
+                if (
+                    expected_device
+                    and session.info is not None
+                    and session.info.device_id != expected_device
+                ):
+                    await session.close()
+                    await websocket.close(4003, "unauthorized")
+                    return
             else:
                 raise PairingRequiredError(
                     "No stored token: pass a pairing code from the device settings",

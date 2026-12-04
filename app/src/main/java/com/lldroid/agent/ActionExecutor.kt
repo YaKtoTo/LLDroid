@@ -378,6 +378,7 @@ object ActionExecutor {
         command: String,
         timeoutMs: Long = 15000L,
         maxChars: Int = 16000,
+        onStart: ((Process) -> Unit)? = null,
     ): ShellResult {
         if (command.isBlank()) return ShellResult("", "empty command", 1)
         if (isBlocked(command)) {
@@ -389,6 +390,7 @@ object ActionExecutor {
             val builder = ProcessBuilder("sh", "-c", command).redirectErrorStream(false)
             if (dir != null) builder.directory(dir)
             val proc = builder.start()
+            onStart?.invoke(proc)
             val out = StringBuilder()
             val err = StringBuilder()
             var outTruncated = false

@@ -25,7 +25,9 @@ object ConnectorSettings {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_ALLOW_INPUT = "allow_input"
     private const val KEY_ALLOW_SHELL = "allow_shell"
+    private const val KEY_REQUIRE_APPROVAL = "require_approval"
     private const val KEY_TOKEN = "device_token_enc"
+    private const val KEY_TOKEN_VERSION = "token_version"
     private const val KEY_PAIRING = "pairing_code"
     private const val KEY_PAIRING_UNTIL = "pairing_until"
     private const val KEY_DEVICE_ID = "device_id"
@@ -69,6 +71,13 @@ object ConnectorSettings {
         get() = prefs.getBoolean(KEY_ALLOW_SHELL, false)
         set(value) {
             prefs.edit().putBoolean(KEY_ALLOW_SHELL, value).apply()
+        }
+
+    /** Подтверждать shell и запуск приложений локально (по умолчанию включено). */
+    var requireApproval: Boolean
+        get() = prefs.getBoolean(KEY_REQUIRE_APPROVAL, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_REQUIRE_APPROVAL, value).apply()
         }
 
     val deviceId: String
@@ -117,6 +126,9 @@ object ConnectorSettings {
 
     val hasToken: Boolean get() = token.isNotBlank()
 
+    /** Растёт при выпуске и отзыве токена: активная сессия сразу видит отзыв. */
+    val tokenVersion: Int get() = prefs.getInt(KEY_TOKEN_VERSION, 0)
+
     var token: String
         get() {
             val envelope = prefs.getString(KEY_TOKEN, "") ?: ""
@@ -129,10 +141,17 @@ object ConnectorSettings {
             }
         }
         set(value) {
+            val nextVersion = tokenVersion + 1
             if (value.isBlank()) {
-                prefs.edit().remove(KEY_TOKEN).apply()
+                prefs.edit()
+                    .remove(KEY_TOKEN)
+                    .putInt(KEY_TOKEN_VERSION, nextVersion)
+                    .apply()
             } else {
-                prefs.edit().putString(KEY_TOKEN, encrypt(value)).apply()
+                prefs.edit()
+                    .putString(KEY_TOKEN, encrypt(value))
+                    .putInt(KEY_TOKEN_VERSION, nextVersion)
+                    .apply()
             }
         }
 
@@ -150,7 +169,11 @@ object ConnectorSettings {
 
     fun revoke() {
         clearPairingCode()
-        prefs.edit().remove(KEY_TOKEN).putBoolean(KEY_ENABLED, false).apply()
+        prefs.edit()
+            .remove(KEY_TOKEN)
+            .putInt(KEY_TOKEN_VERSION, tokenVersion + 1)
+            .putBoolean(KEY_ENABLED, false)
+            .apply()
     }
 
     private fun encrypt(value: String): String {

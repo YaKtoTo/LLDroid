@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import com.lldroid.agent.ui.theme.LldroidTheme
+import com.lldroid.agent.connector.ConnectorApprovalDialog
 import com.lldroid.agent.connector.ConnectorSettingsSection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
@@ -231,6 +232,9 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                     )
                 }
             }
+
+            // Подтверждение shell/app launch поверх любого экрана.
+            ConnectorApprovalDialog()
         }
     }
 }
