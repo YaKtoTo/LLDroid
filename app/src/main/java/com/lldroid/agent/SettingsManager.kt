@@ -11,11 +11,13 @@ object SettingsManager {
     private const val KEY_LLM_PROVIDER = "llm_provider"
     private const val KEY_API_KEY_PREFIX = "api_key_"
     private const val KEY_MODEL_PREFIX = "model_"
+    private const val KEY_MODELS_PREFIX = "models_"
     private const val KEY_LEGACY_API_KEY = "api_key"
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_SEARCH_PROVIDER = "search_provider"
     private const val KEY_SEARCH_ENDPOINT = "search_endpoint"
     private const val KEY_SEARCH_API_KEY = "search_api_key"
+    private const val KEY_CUSTOM_PROVIDERS = "custom_providers"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -27,6 +29,7 @@ object SettingsManager {
         if (!::prefs.isInitialized) {
             prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             migrateLegacyApiKey()
+            migrateDeepSeekModel()
         }
     }
 
@@ -140,57 +143,152 @@ object SettingsManager {
         else -> true
     }
 
-    var llmProvider: LlmProvider
+    var providerId: String
         get() {
             try {
-                if (!isInitialized) return LlmProvider.DEEPSEEK
-                return LlmProvider.fromId(prefs.getString(KEY_LLM_PROVIDER, null))
+                if (!isInitialized) return LlmProvider.DEEPSEEK.id
+                return prefs.getString(KEY_LLM_PROVIDER, null) ?: LlmProvider.DEEPSEEK.id
             } catch (_: Exception) {
-                return LlmProvider.DEEPSEEK
+                return LlmProvider.DEEPSEEK.id
             }
         }
         set(value) {
             if (!isInitialized) return
-            prefs.edit().putString(KEY_LLM_PROVIDER, value.id).apply()
+            prefs.edit().putString(KEY_LLM_PROVIDER, value).apply()
         }
 
-    fun apiKey(provider: LlmProvider): String {
+    fun providers(): List<ProviderConfig> =
+        LlmProvider.entries.map { ProviderConfig.builtIn(it) } + customProviders()
+
+    fun provider(id: String = providerId): ProviderConfig =
+        providers().firstOrNull { it.id == id } ?: ProviderConfig.builtIn(LlmProvider.DEEPSEEK)
+
+    fun activeProvider(): ProviderConfig = provider(providerId)
+
+    fun customProviders(): List<ProviderConfig> {
+        try {
+            if (!isInitialized) return emptyList()
+            val raw = prefs.getString(KEY_CUSTOM_PROVIDERS, null) ?: return emptyList()
+            val array = org.json.JSONArray(raw)
+            val out = mutableListOf<ProviderConfig>()
+            for (i in 0 until array.length()) {
+                array.optJSONObject(i)?.let { o ->
+                    ProviderConfig.fromJson(o)?.let { out += it }
+                }
+            }
+            return out
+        } catch (_: Exception) {
+            return emptyList()
+        }
+    }
+
+    fun saveCustomProvider(provider: ProviderConfig) {
+        if (!isInitialized || provider.builtIn) return
+        val list = customProviders().filter { it.id != provider.id } + provider
+        val array = org.json.JSONArray()
+        list.forEach { array.put(it.toJson()) }
+        prefs.edit().putString(KEY_CUSTOM_PROVIDERS, array.toString()).apply()
+    }
+
+    fun removeCustomProvider(id: String) {
+        if (!isInitialized) return
+        val list = customProviders().filter { it.id != id }
+        val array = org.json.JSONArray()
+        list.forEach { array.put(it.toJson()) }
+        val editor = prefs.edit()
+            .putString(KEY_CUSTOM_PROVIDERS, array.toString())
+            .remove(KEY_API_KEY_PREFIX + id)
+            .remove(KEY_MODEL_PREFIX + id)
+            .remove(KEY_MODELS_PREFIX + id)
+        if (providerId == id) {
+            editor.putString(KEY_LLM_PROVIDER, LlmProvider.DEEPSEEK.id)
+        }
+        editor.apply()
+    }
+
+    fun models(providerId: String): List<String> {
+        try {
+            if (!isInitialized) return emptyList()
+            val raw = prefs.getString(KEY_MODELS_PREFIX + providerId, null)
+                ?: return emptyList()
+            val array = org.json.JSONArray(raw)
+            val out = ArrayList<String>()
+            for (i in 0 until array.length()) {
+                val id = array.optString(i).trim()
+                if (id.isNotEmpty()) out += id
+            }
+            return out
+        } catch (_: Exception) {
+            return emptyList()
+        }
+    }
+
+    fun setModels(providerId: String, models: List<String>) {
+        if (!isInitialized) return
+        val array = org.json.JSONArray()
+        models.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach {
+            array.put(it)
+        }
+        prefs.edit().putString(KEY_MODELS_PREFIX + providerId, array.toString()).apply()
+    }
+
+    fun apiKey(provider: ProviderConfig): String = apiKey(provider.id)
+
+    fun apiKey(provider: LlmProvider): String = apiKey(provider.id)
+
+    fun apiKey(id: String): String {
         try {
             if (!isInitialized) return ""
-            return prefs.getString(KEY_API_KEY_PREFIX + provider.id, "") ?: ""
+            return prefs.getString(KEY_API_KEY_PREFIX + id, "") ?: ""
         } catch (_: Exception) {
             return ""
         }
     }
 
-    fun setApiKey(provider: LlmProvider, value: String) {
+    fun setApiKey(provider: ProviderConfig, value: String) = setApiKey(provider.id, value)
+
+    fun setApiKey(provider: LlmProvider, value: String) = setApiKey(provider.id, value)
+
+    fun setApiKey(id: String, value: String) {
         if (!isInitialized) return
-        prefs.edit().putString(KEY_API_KEY_PREFIX + provider.id, value.trim()).apply()
+        prefs.edit().putString(KEY_API_KEY_PREFIX + id, value.trim()).apply()
     }
 
-    fun model(provider: LlmProvider): String {
+    fun model(provider: ProviderConfig): String = model(provider.id)
+
+    fun model(provider: LlmProvider): String = model(provider.id)
+
+    fun model(id: String, fallback: String = ""): String {
         try {
-            if (!isInitialized) return provider.defaultModel
-            val saved = prefs.getString(KEY_MODEL_PREFIX + provider.id, "") ?: ""
-            return saved.ifBlank { provider.defaultModel }
+            if (!isInitialized) return fallback
+            val saved = prefs.getString(KEY_MODEL_PREFIX + id, "") ?: ""
+            return saved.ifBlank { fallback }
         } catch (_: Exception) {
-            return provider.defaultModel
+            return fallback
         }
     }
 
-    fun setModel(provider: LlmProvider, value: String) {
+    fun setModel(provider: ProviderConfig, value: String) = setModel(provider.id, value)
+
+    fun setModel(provider: LlmProvider, value: String) = setModel(provider.id, value)
+
+    fun setModel(id: String, value: String) {
         if (!isInitialized) return
         val trimmed = value.trim()
         val editor = prefs.edit()
         if (trimmed.isBlank()) {
-            editor.remove(KEY_MODEL_PREFIX + provider.id)
+            editor.remove(KEY_MODEL_PREFIX + id)
         } else {
-            editor.putString(KEY_MODEL_PREFIX + provider.id, trimmed)
+            editor.putString(KEY_MODEL_PREFIX + id, trimmed)
         }
         editor.apply()
     }
 
+    fun hasApiKey(provider: ProviderConfig): Boolean = apiKey(provider).isNotBlank()
+
     fun hasApiKey(provider: LlmProvider): Boolean = apiKey(provider).isNotBlank()
+
+    fun hasApiKey(id: String): Boolean = apiKey(id).isNotBlank()
 
     /** Переносит ключ из старой версии настроек в слот DeepSeek. */
     private fun migrateLegacyApiKey() {
@@ -208,4 +306,19 @@ object SettingsManager {
             // Битые prefs не должны ронять приложение.
         }
     }
+
+    /** Переводит устаревшие ID DeepSeek на актуальный Flash с поддержкой зрения. */
+    private fun migrateDeepSeekModel() {
+        try {
+            val key = KEY_MODEL_PREFIX + LlmProvider.DEEPSEEK.id
+            val current = prefs.getString(key, null) ?: return
+            val migrated = ModelSupport.migrateDeepSeek(current)
+            if (migrated != current) {
+                prefs.edit().putString(key, migrated).apply()
+            }
+        } catch (_: Exception) {
+            // Миграция не должна ронять запуск.
+        }
+    }
 }
+

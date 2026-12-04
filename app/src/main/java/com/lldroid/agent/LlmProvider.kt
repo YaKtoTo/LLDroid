@@ -9,12 +9,11 @@ package com.lldroid.agent
 enum class LlmProvider(
     val id: String,
     val label: String,
-    val defaultModel: String,
 ) {
-    GEMINI("gemini", "Gemini", "gemini-2.5-flash"),
-    CLAUDE("claude", "Claude", "claude-sonnet-4-5"),
-    OPENAI("openai", "OpenAI", "gpt-4o-mini"),
-    DEEPSEEK("deepseek", "DeepSeek", "deepseek-chat"),
+    GEMINI("gemini", "Gemini"),
+    CLAUDE("claude", "Claude"),
+    OPENAI("openai", "OpenAI"),
+    DEEPSEEK("deepseek", "DeepSeek"),
     ;
 
     companion object {
@@ -22,3 +21,4 @@ enum class LlmProvider(
             entries.firstOrNull { it.id == id } ?: DEEPSEEK
     }
 }
+

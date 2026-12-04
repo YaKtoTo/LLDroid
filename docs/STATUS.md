@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Релиз 0.4.0: подсветка синтаксиса и встроенные изображения в Markdown, JVM-тесты парсера, живой SearXNG, see-fallback
+Релиз 0.5.0: динамический выбор моделей через API, кастомные OpenAI-совместимые провайдеры, DeepSeek Flash vision, Shizuku 13.5.4 и ответы на языке пользователя
 
 ## Что работает сейчас
 
@@ -32,7 +32,7 @@
 | **Android App** | JVM-тесты Markdown: 17 тестов на парсер (заголовки, списки, таблицы, task list, код, картинки, reference-ссылки) и токенайзер подсветки; CI запускает `testDebugUnitTest` | `app/src/test/java/com/lldroid/agent/` | ✅ |
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
-| **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM, если провайдер поддерживает изображения); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM; DeepSeek Flash принимает изображения, V4 Pro — нет); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Файловые инструменты: `file_list` (с recursive), `file_read`, `file_write`, `file_move`, `file_copy`, `file_mkdir`; только app filesDir и `/sdcard`/`/storage/emulated/0` | `FileTools.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Веб-поиск: `web_search` через провайдера из настроек — DeepSeek Search API (ключ DeepSeek из раздела API), SearXNG (локальный JSON API), Exa, Tavily, Brave, Serper; DuckDuckGo/Bing — fallback без ключа. `webfetch` (text/HTML, лимиты, блок localhost/private). Выбор провайдера, endpoint и ключ — в Settings | `WebTools.kt`, `SearchProvider.kt`, `WebSearchSettingsSection.kt`, `AgentCore.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Shell: `cwd` в app dir или `/sdcard`, `timeout_ms` до 120 с, `privileged` root/Shizuku при включении, раздельные stdout/stderr и truncated-флаги; verify получает tool evidence, а не только экран | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
@@ -44,7 +44,7 @@
 | **Android App** | Инструмент `shell` (джейл, таймаут 15с, кап вывода) + `MANAGE_EXTERNAL_STORAGE` с баннером; поле ввода поднимается с клавиатурой (`imePadding`) | `ActionExecutor.kt`, `AgentCore.kt`, `AndroidManifest.xml`, `MainActivity.kt` | ✅ |
 | **Android App** | История чата переживает сворачивание и убийство процесса (`ConversationStore`, JSON в filesDir) | `ConversationStore.kt`, `AgentSession.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Бабл-оверлей (`TYPE_ACCESSIBILITY_OVERLAY`, без лишних разрешений): спиннер/готово, тап — чат, лонгпресс — стоп; из дерева для модели вырезан; Стоп в уведомлении, тост+вибрация | `LldroidAccessibilityService.kt`, `AgentSession.kt`, `AgentManager.kt` | ✅ |
-| **Android App** | Shell-бэкенды: root (`su -c`) и Shizuku (UserService с UID shell) с авточейнингом для `logcat`; честные тоглы в настройках; deny-лист почищен (`am start`, пайпы, `>/dev/` больше не режутся); инструмент `screenshot` (PNG при любом зрении) | `ShizukuBridge.kt`, `ShellService.kt`, `IShellService.aidl`, `ActionExecutor.kt`, `AgentCore.kt`, `MainActivity.kt` | ✅ |
+| **Android App** | Shell-бэкенды: root (`su -c`) и Shizuku (UserService с UID shell) с авточейнингом для `logcat`; честные тоглы в настройках; `privileged=true` проверен на Shizuku 13.5.4 (UID 2000). Shizuku 13.6.0 падает в UserService на MediaTek/Android 16 — использовать 13.5.4 или патч | `ShizukuBridge.kt`, `ShellService.kt`, `IShellService.aidl`, `ActionExecutor.kt`, `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Shizuku-фолбек на plain при сбое биндинга (logcat не «отваливается»); из промпта убрана подсказка про самодиагностику и добавлен запрет чинить/дебажить само приложение | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Навигация: системный «назад» на настройках возвращает в чат (`BackHandler`), убрана белая вспышка перехода (тёмная тема окна + `Surface`-фон) | `MainActivity.kt`, `themes.xml` | ✅ |
 | **Android App** | Предиктивный back: настройки едут за пальцем (`PredictiveBackHandler` + `Animatable`), отмена плавно возвращает, чат остаётся смонтированным (не теряет скролл) | `MainActivity.kt`, `AndroidManifest.xml` | ✅ |
@@ -55,13 +55,13 @@
 | **Android App** | Аудит-фиксы: стек оверлеев (настройки поверх чатов), направления анимаций, navJob, graphicsLayer (draw-only), автоскролл по near-bottom, consumeWindowInsets, бейджи вместо фейк-чипов, RU-унификация, эмодзи из итогов, values-night | `MainActivity.kt`, `AgentCore.kt`, `themes.xml`, `values-night/` | ✅ |
 | **Инфра** | SDK переехал на C:\Dev\android (local.properties + buildToolsVersion 35), лицензии приняты | `local.properties`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Фиксы по аудиту 30.11: снимок при debounce-сохранении и flush (не теряем хвост/чужой чат), hasUser-флаг и атомарные записи с уникальным tmp, сила стека (snapTo(0) после pop, скрим между слоями), автоскролл к низу по stickToBottom, ToolCard/группы на rememberSaveable, фиксы inputText/Shizuku workDir/root-кэш, POST_NOTIFICATIONS, ключ API вне исходников | `AgentSession.kt`, `ConversationStore.kt`, `MainActivity.kt`, `ActionExecutor.kt`, `ShizukuBridge.kt`, `LldroidAccessibilityService.kt`, `app/build.gradle.kts` | ✅ |
-| **Android App** | Мультипровайдерный API: выбор Gemini/Claude/OpenAI/DeepSeek, отдельный ключ и модель для каждого, миграция старого ключа в слот DeepSeek; клиент `LlmApi` с разными форматами запросов и разбором ответов; `.env` по умолчанию `deepseek` | `LlmProvider.kt`, `LlmApi.kt`, `AgentCore.kt`, `SettingsManager.kt`, `MainActivity.kt`, `.env.example`, `src/config.py` | ✅ |
+| **Android App** | Мультипровайдерный API: 4 встроенных провайдера + кастомные OpenAI-совместимые (имя, base URL, ключ, флаг зрения); ID моделей грузятся из `/models` провайдера и кэшируются в prefs; у каждого провайдера свой ключ и модель | `LlmProvider.kt`, `ProviderConfig.kt`, `ProviderDialog.kt`, `ModelSupport.kt`, `LlmApi.kt`, `AgentCore.kt`, `SettingsManager.kt`, `MainActivity.kt` | ✅ |
 | **Инфра** | GitHub Actions CI: Python core (ruff/mypy/pytest), connector SDK (ruff/mypy/pytest), Android `assembleDebug` на JDK 17 + artifact APK; badge в README | `.github/workflows/ci.yml` | ✅ |
-| **Android App** | Локализация RU/EN: переключатель в настройках, строковый каталог `AppText`, перевод всего UI, чат-лейблов, ошибок, тостов и уведомлений; ответы агента и финальные итоги следуют выбранному языку; выбор сохраняется в prefs | `Localization.kt`, `MainActivity.kt`, `AgentCore.kt`, `ChatBlocks.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `connector/` | ✅ |
+| **Android App** | Локализация RU/EN: переключатель в настройках, строковый каталог `AppText`, перевод всего UI, чат-лейблов, ошибок, тостов и уведомлений; ответы агента больше не привязаны к языку интерфейса — модель отвечает на языке пользователя; выбор сохраняется в prefs | `Localization.kt`, `MainActivity.kt`, `AgentCore.kt`, `ChatBlocks.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `connector/` | ✅ |
 | **Android App** | Коннектор LACP 0.1: foreground-сервис, исходящий WSS, JSON-RPC 2.0, pairing-код 5 мин, device token в Android Keystore, `ui.snapshot` с redaction, screenshot-артефакты с SHA-256, tap/longPress/swipe/text/key/launch, plain shell по разрешению, события, rate limit, аудит, локальный стоп | `connector/ConnectorService.kt`, `ConnectorSession.kt`, `ConnectorSnapshot.kt`, `ConnectorSettings.kt`, `ConnectorPolicy.kt`, `ConnectorArtifacts.kt`, `ConnectorAudit.kt`, `ConnectorModels.kt`, `ConnectorSettingsSection.kt`, `AndroidManifest.xml` | ✅ |
 | **Connector SDK** | Python host adapter: WebSocket-сервер, typed models, token store 0600, CLI (pair/probe/snapshot/capture/tap/shell/serve), 6 integration-тестов с mock-устройством; проверено на телефоне через adb reverse (pairing, snapshot, tap, PNG+SHA-256, shell getprop) | `connector/python/`, `connector/protocol/` | ✅ |
 | **Инфра** | Старый HTTP-сервер (`src/main.py --server`) и `scripts/start_server.sh` удалены; коннектор заменяет его как единственный удалённый интерфейс | `src/main.py`, `scripts/` | ✅ |
-| **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.4.0 с debug APK и двуязычными заметками, скриншоты чата и настроек, лицензия Apache-2.0 | `README.md`, `README.ru.md`, `LICENSE`, `docs/assets/screenshots/` | ✅ |
+| **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.5.0 с debug APK и двуязычными заметками, скриншоты чата и настроек, лицензия Apache-2.0 | `README.md`, `README.ru.md`, `LICENSE`, `docs/assets/screenshots/` | ✅ |
 | **Android App** | Настройки доступа: Root/Shizuku-тоглы активны только при реально доступном бэкенде (иначе выключены и показывают статус); API-ключ вводится в приложении (Настройки → API, SharedPreferences) и не хранится в коде/APK; поле ввода многострочное — Enter переносит строку, отправка только кнопкой; баннер службы доступности реактивный | `SettingsManager.kt`, `MainActivity.kt`, `AgentCore.kt`, `LldroidAccessibilityService.kt` | ✅ |
 | **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ConversationStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
@@ -78,10 +78,12 @@
 
 ## Доступные DeepSeek модели
 
-| Модель | Тип |
-|--------|-----|
-| `deepseek-v4-flash` | Быстрая |
-| `deepseek-v4-pro` | Основная |
+Модели не зашиты в приложение: список загружается из `GET https://api.deepseek.com/models`.
+
+| Модель | Версия | Зрение |
+|--------|--------|--------|
+| `deepseek-flash` | DeepSeek-V4.1-Flash-1017 | ✅ |
+| `deepseek-v4-pro` | DeepSeek-V4-Pro-0813 | ❌ |
 
 ## Производительность (Xiaomi, PCADB)
 
@@ -128,7 +130,7 @@
 - **6 integration-тестов коннектора** (`pytest connector/python/tests -q`)
 - **ruff**: ошибок нет (ядро и коннектор)
 - **mypy**: ошибок нет (ядро и коннектор)
-- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `ui_tree` вернул XML и пакет `com.lldroid.agent`; `web_search` вернул погоду с источником; SearXNG-провайдер проверен на устройстве через mock JSON-сервер (`127.0.0.1:18080` + `adb reverse`) и на настоящем SearXNG в Docker (`127.0.0.1:8888`); DeepSeek Search API проверен вживую — агент получил свежие публикации с датами и источниками; Markdown проверен на устройстве: H1–H3, списки, task list, таблица, вложенная цитата, код с подсветкой и копированием, ссылки, инлайн-стили и встроенная картинка; `see` на DeepSeek вернул «провайдер не поддерживает изображения», агент перешёл на дерево UI; `file_mkdir`/`file_copy`/`file_move`/`file_list` проверены через `adb`; `webfetch` вернул заголовок и текст `example.com`; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
+- **Android**: `assembleDebug` проходит; 22 JVM-теста Markdown/моделей; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN UI проверен, английский запрос → английский ответ (языковая директива убрана из промпта); `ocr` вызван агентом и вернул текст; `ui_tree` вернул XML и пакет `com.lldroid.agent`; `web_search` вернул погоду с источником; SearXNG-провайдер проверен через mock JSON-сервер и настоящий SearXNG в Docker; DeepSeek Search API проверен вживую; `/models` DeepSeek вернул `deepseek-flash` и `deepseek-v4-pro`, загрузка и выбор модели проверены; `see` на `deepseek-flash` описала экран, `see` на V4 Pro даёт понятный отказ; кастомный OpenAI-совместимый провайдер добавлен и проверен на mock API (`mock-model` → `pong from custom provider`); Markdown проверен на устройстве: H1–H3, списки, task list, таблица, вложенная цитата, код с подсветкой и копированием, ссылки, инлайн-стили и встроенная картинка; `file_mkdir`/`file_copy`/`file_move`/`file_list` проверены через `adb`; `webfetch` вернул заголовок и текст `example.com`; shell `cwd=/sdcard` и `timeout_ms=60000` проверены; `privileged=true` через Shizuku 13.5.4 вернул UID 2000.
 
 ## Ближайшие шаги по роадмапу
 
