@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class OverlayScreen { SETTINGS, CHATS }
+enum class OverlayScreen { SETTINGS, CHATS, LICENSES }
 
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
@@ -207,11 +207,15 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                         },
                 ) {
                     when (screen) {
-                        OverlayScreen.SETTINGS -> SettingsScreen(onBack = { pop() })
+                        OverlayScreen.SETTINGS -> SettingsScreen(
+                            onBack = { pop() },
+                            onLicenses = { push(OverlayScreen.LICENSES) },
+                        )
                         OverlayScreen.CHATS -> ChatsScreen(
                             onBack = { pop() },
                             onSettings = { push(OverlayScreen.SETTINGS) },
                         )
+                        OverlayScreen.LICENSES -> LicensesScreen(onBack = { pop() })
                     }
                 }
                 if (!isTop) {
@@ -733,7 +737,7 @@ fun ChatBubble(msg: ChatMessage) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -1231,6 +1235,15 @@ fun SettingsScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onLicenses,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(AppText.t("Лицензии"))
+            }
         }
     }
 }
