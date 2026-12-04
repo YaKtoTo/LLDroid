@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Веб-поиск через провайдеров (DeepSeek Search, SearXNG, Exa, Tavily, Brave, Serper), webfetch и Markdown в чате; файловые инструменты; shell: cwd, timeout до 120 с, privileged, раздельные stdout/stderr; verify учитывает tool evidence
+Релиз 0.3.0: коннектор LACP, локализация RU/EN, инструменты зрения, файлы/веб/поиск, Markdown в чате, Apache-2.0
 
 ## Что работает сейчас
 
@@ -60,7 +60,7 @@
 | **Android App** | Коннектор LACP 0.1: foreground-сервис, исходящий WSS, JSON-RPC 2.0, pairing-код 5 мин, device token в Android Keystore, `ui.snapshot` с redaction, screenshot-артефакты с SHA-256, tap/longPress/swipe/text/key/launch, plain shell по разрешению, события, rate limit, аудит, локальный стоп | `connector/ConnectorService.kt`, `ConnectorSession.kt`, `ConnectorSnapshot.kt`, `ConnectorSettings.kt`, `ConnectorPolicy.kt`, `ConnectorArtifacts.kt`, `ConnectorAudit.kt`, `ConnectorModels.kt`, `ConnectorSettingsSection.kt`, `AndroidManifest.xml` | ✅ |
 | **Connector SDK** | Python host adapter: WebSocket-сервер, typed models, token store 0600, CLI (pair/probe/snapshot/capture/tap/shell/serve), 6 integration-тестов с mock-устройством; проверено на телефоне через adb reverse (pairing, snapshot, tap, PNG+SHA-256, shell getprop) | `connector/python/`, `connector/protocol/` | ✅ |
 | **Инфра** | Старый HTTP-сервер (`src/main.py --server`) и `scripts/start_server.sh` удалены; коннектор заменяет его как единственный удалённый интерфейс | `src/main.py`, `scripts/` | ✅ |
-| **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.2.0 с debug APK и двуязычными заметками, таблица провайдеров | `README.md`, `README.ru.md`, `docs/assets/logo.png` | ✅ |
+| **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.3.0 с debug APK и двуязычными заметками, скриншоты чата и настроек, лицензия Apache-2.0 | `README.md`, `README.ru.md`, `LICENSE`, `docs/assets/screenshots/` | ✅ |
 | **Android App** | Настройки доступа: Root/Shizuku-тоглы активны только при реально доступном бэкенде (иначе выключены и показывают статус); API-ключ вводится в приложении (Настройки → API, SharedPreferences) и не хранится в коде/APK; поле ввода многострочное — Enter переносит строку, отправка только кнопкой; баннер службы доступности реактивный | `SettingsManager.kt`, `MainActivity.kt`, `AgentCore.kt`, `LldroidAccessibilityService.kt` | ✅ |
 | **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ConversationStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
