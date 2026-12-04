@@ -5,7 +5,7 @@
 | Stack | Language | Entry | Build | Tests |
 |-------|----------|-------|-------|-------|
 | **Python core** | Python 3.11+ | `src/main.py` | `pip install -r requirements.txt` | `pytest tests/` |
-| **Android app** | Kotlin 1.9.24 | `app/src/main/java/.../AgentCore.kt` | Android Studio or `./gradlew assembleDebug` | — |
+| **Android app** | Kotlin 1.9.24 | `app/src/main/java/.../AgentCore.kt` | Android Studio or `./gradlew assembleDebug` | `./gradlew testDebugUnitTest` |
 | **Connector SDK** | Python 3.11+ | `connector/python/lldroid_connector/` | `pip install -e connector/python` | `pytest connector/python/tests -q` |
 
 These are **independent**. The Android app has its own agent loop in Kotlin (`AgentCore.kt`) that calls DeepSeek API directly — it does NOT depend on the Python core. The Python core has a CLI for PC-based control. The connector SDK is a separate host adapter for external agents; it talks to the Android connector over WSS/JSON-RPC and never uses an LLM key.
@@ -88,14 +88,14 @@ PCADB mode requires `adb devices` showing a connected phone.
 - All commits in Russian (project language)
 - `docs/STATUS.md` updated before each push
 - Python: `ruff` → `mypy` → `pytest` before commit
-- Android: compile before commit (no automated JVM tests yet)
+- Android: compile and run `testDebugUnitTest` before commit (JVM tests for Markdown parser and code highlighter live in `app/src/test`).
 
 ## Design conventions (Android app)
 
 - **UI framework:** Material Expressive 3 (dynamic color on Android 12+, expressive shapes with large rounded corners — `LldroidTheme` in `app/src/main/java/com/lldroid/agent/ui/theme/Theme.kt`).
 - **Motion:** flexible paths — screen transitions use `AnimatedContent` with slide+fade; avoid abrupt state switches.
 - **Icons:** only `material-icons-core` (small). Do NOT add `material-icons-extended` — it is ~5000 icons and causes Gradle `OutOfMemoryError` with default heap.
-- **Markdown:** agent replies render through `MarkdownMessage.kt` (commonmark-java with GFM extensions: headings, lists, task lists, tables, quotes, links, code with copy). User messages stay plain text. Do not add another Markdown/Compose renderer dependency.
+- **Markdown:** agent replies render through `MarkdownMessage.kt` (commonmark-java with GFM extensions: headings, lists, task lists, tables, quotes, links, code with syntax highlighting and copy, inline images). User messages stay plain text. Do not add another Markdown/Compose renderer dependency.
 - **Navigation:** simple in-memory state toggle between `MainScreen` and `SettingsScreen` in `MainActivity.kt` (no Navigation Compose dependency).
 - **Overlay:** status bubble via `TYPE_ACCESSIBILITY_OVERLAY` from the service (no `SYSTEM_ALERT_WINDOW` needed). No big panels — bubble only; its rect is cut from trees fed to the model (`overlayRect`), screenshots keep a 56dp icon. Chat state lives in `AgentSession` singleton (service writes, UI reads).
 - **Shell backends:** plain (app UID) by default; `logcat*` auto-escalates to root (`su -c`) or Shizuku (UserService with UID shell) when enabled in Settings (`useRoot`/`useShizuku`). Shizuku integration is custom (`ShizukuBridge` + `ShellService` + `IShellService.aidl`) because `Shizuku.newProcess` is private and the api-AAR does not export its aidl — our aidl declares local transaction codes (exit=16777113, destroy=16777114, exec=16777112). Do not "fix" these codes back to 16777114/15: new aidl caps ids at 16777114 and the server never calls destroy/exit unless we unbind (we don't).

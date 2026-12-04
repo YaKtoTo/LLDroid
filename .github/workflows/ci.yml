@@ -72,11 +72,11 @@ jobs:
       - name: Configure local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build debug APK
+      - name: Build and test
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug testDebugUnitTest --no-daemon
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

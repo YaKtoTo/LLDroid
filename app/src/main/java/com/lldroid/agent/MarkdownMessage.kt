@@ -1,7 +1,9 @@
 package com.lldroid.agent
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,8 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -50,7 +58,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import android.graphics.BitmapFactory
+import android.util.LruCache
 
 /**
  * Markdown (GFM) renderer for agent messages: headings, lists, tables,
@@ -116,6 +128,7 @@ private fun MarkdownBlockView(block: MdBlock) {
         }
         is MdBlock.Code -> MarkdownCodeView(block)
         is MdBlock.Table -> MarkdownTableView(block)
+        is MdBlock.Image -> MarkdownImageView(block)
         MdBlock.Rule -> HorizontalDivider(
             modifier = Modifier.padding(vertical = 2.dp),
             color = MaterialTheme.colorScheme.outlineVariant,
@@ -195,7 +208,7 @@ private fun MarkdownCodeView(block: MdBlock.Code) {
                 }
             }
             Text(
-                text = block.code,
+                text = markdownCode(block.code, block.language),
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontFamily = FontFamily.Monospace,
                     lineHeight = 17.sp,
@@ -375,6 +388,138 @@ private fun AnnotatedString.Builder.appendInlineList(
     }
 }
 
+@Composable
+private fun markdownCode(code: String, language: String): AnnotatedString {
+    val spans = remember(code, language) { CodeHighlighter.spans(code, language) }
+    val scheme = MaterialTheme.colorScheme
+    return remember(spans, code, scheme.primary, scheme.tertiary, scheme.secondary) {
+        buildAnnotatedString {
+            append(code)
+            for (span in spans) {
+                val style = when (span.kind) {
+                    CodeTokenKind.KEYWORD -> SpanStyle(
+                        color = scheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    CodeTokenKind.STRING, CodeTokenKind.VARIABLE -> SpanStyle(
+                        color = scheme.tertiary,
+                    )
+                    CodeTokenKind.COMMENT -> SpanStyle(
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        fontStyle = FontStyle.Italic,
+                    )
+                    CodeTokenKind.NUMBER, CodeTokenKind.ANNOTATION,
+                    CodeTokenKind.PROPERTY -> SpanStyle(color = scheme.secondary)
+                }
+                addStyle(
+                    style,
+                    span.start.coerceIn(0, code.length),
+                    span.end.coerceIn(0, code.length),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownImageView(image: MdBlock.Image) {
+    val uriHandler = LocalUriHandler.current
+    val url = normalizeUrl(image.url)
+    if (url == null) {
+        Text(
+            text = image.alt.ifBlank { image.url },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        return
+    }
+    val cache = MarkdownImageCache.cache
+    var bitmap by remember(url) { mutableStateOf(cache.get(url)) }
+    var failed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        if (bitmap != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.Default) {
+            val bytes = runCatching { WebTools.fetchImage(url) }.getOrNull()
+                ?: return@withContext null
+            decodeImage(bytes)
+        }
+        if (loaded == null) {
+            failed = true
+        } else {
+            cache.put(url, loaded)
+            bitmap = loaded
+        }
+    }
+    val current = bitmap
+    when {
+        current != null -> Column {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val ratio = current.width.toFloat() / current.height.coerceAtLeast(1)
+                val height = (maxWidth / ratio).coerceAtMost(360.dp)
+                Image(
+                    bitmap = current,
+                    contentDescription = image.alt.ifBlank { null },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(height)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            runCatching { uriHandler.openUri(url) }
+                        },
+                )
+            }
+            if (image.alt.isNotBlank()) {
+                Text(
+                    text = image.alt,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        failed -> Text(
+            text = markdownAnnotated(
+                listOf(
+                    MdInline.Link(
+                        children = listOf(MdInline.Text(image.alt.ifBlank { url })),
+                        url = url,
+                    ),
+                ),
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        else -> Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.width(22.dp),
+                strokeWidth = 2.dp,
+            )
+        }
+    }
+}
+
+private fun decodeImage(bytes: ByteArray): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    if (bounds.outWidth > 12000 || bounds.outHeight > 12000) return null
+    var sample = 1
+    while (bounds.outWidth / sample > 1200 || bounds.outHeight / sample > 1200) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}
+
+private object MarkdownImageCache {
+    val cache = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            value.width * value.height * 4
+    }
+}
+
 private fun normalizeUrl(url: String): String? {
     val value = url.trim()
     if (value.isEmpty()) return null
@@ -401,6 +546,7 @@ internal sealed interface MdBlock {
     ) : MdBlock
     data object Rule : MdBlock
     data class Html(val text: String) : MdBlock
+    data class Image(val alt: String, val url: String) : MdBlock
 }
 
 internal data class MdItem(

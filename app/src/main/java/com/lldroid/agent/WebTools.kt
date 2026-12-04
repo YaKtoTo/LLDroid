@@ -264,6 +264,37 @@ object WebTools {
         return out
     }
 
+    suspend fun fetchImage(url: String, maxBytes: Int = 5_000_000): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val parsed = url.trim().toHttpUrlOrNull() ?: return@withContext null
+            if (parsed.scheme != "http" && parsed.scheme != "https") {
+                return@withContext null
+            }
+            if (isPrivateHost(parsed.host)) return@withContext null
+            val request = Request.Builder()
+                .url(parsed)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "image/*")
+                .build()
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext null
+                    if (isPrivateHost(response.request.url.host)) return@withContext null
+                    val type = response.header("Content-Type").orEmpty()
+                    if (!type.startsWith("image/", ignoreCase = true)) {
+                        return@withContext null
+                    }
+                    val body = response.body ?: return@withContext null
+                    if (body.contentLength() > maxBytes) return@withContext null
+                    val bytes = readLimited(body.byteStream(), maxBytes)
+                    if (bytes.size > maxBytes) return@withContext null
+                    bytes
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
     private fun execute(request: Request): Pair<Int, String> {
         return client.newCall(request).execute().use { response ->
             response.code to (response.body?.string() ?: "")
