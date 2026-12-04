@@ -150,7 +150,7 @@ notifications.
   "densityDpi": 480,
   "locked": false,
   "deviceName": "Xiaomi 2311DRK48G",
-  "appVersion": "0.5.0"
+  "appVersion": "0.5.1"
 }
 ```
 
