@@ -20,7 +20,7 @@ ConnectorHost (this package)  <--- outgoing WSS ---  LLDroid Android app
 
 - Python 3.11+
 - `websockets>=13`
-- LLDroid 0.2.0+ with the connector enabled
+- LLDroid 0.3.0+ with the connector enabled
 
 ## Install
 
