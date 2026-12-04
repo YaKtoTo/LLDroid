@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Релиз 0.3.0 опубликован: коннектор LACP, локализация RU/EN, инструменты зрения, файлы/веб/поиск, Markdown в чате, Apache-2.0
+Релиз 0.4.0: подсветка синтаксиса и встроенные изображения в Markdown, JVM-тесты парсера, живой SearXNG, see-fallback
 
 ## Что работает сейчас
 
@@ -28,7 +28,8 @@
 | **Метрики** | Счётчики задач/шагов/экшенов, Prometheus-экспорт | `src/metrics.py` | ✅ |
 | **Vision** | Аннотирование скриншотов: bounding boxes + нумерация элементов | `src/vision.py` | ✅ |
 | **Android App** | Чат-UI (OpenCode-стиль): история диалога, стриминг шагов агента, автопрокрутка; история диалога передаётся в промпты planner/executor | `app/.../MainActivity.kt`, `ChatModels.kt`, `AgentCore.kt` | ✅ |
-| **Android App** | Markdown в ответах агента: CommonMark + GFM (commonmark-java: tables, strikethrough, task list, autolink) — заголовки, списки, task list, таблицы (адаптивные колонки + скролл), цитаты, ссылки (открываются в браузере), инлайн-стили и код, блоки кода с языком и копированием; изображения — ссылками, HTML — текстом | `MarkdownMessage.kt`, `MarkdownParser.kt`, `MainActivity.kt`, `app/build.gradle.kts` | ✅ |
+| **Android App** | Markdown в ответах агента: CommonMark + GFM (commonmark-java: tables, strikethrough, task list, autolink) — заголовки, списки, task list, таблицы (адаптивные колонки + скролл), цитаты, ссылки (открываются в браузере), инлайн-стили и код, блоки кода с языком, подсветкой синтаксиса и копированием, встроенные изображения; HTML — текстом | `MarkdownMessage.kt`, `MarkdownParser.kt`, `CodeHighlighter.kt`, `MainActivity.kt`, `app/build.gradle.kts` | ✅ |
+| **Android App** | JVM-тесты Markdown: 17 тестов на парсер (заголовки, списки, таблицы, task list, код, картинки, reference-ссылки) и токенайзер подсветки; CI запускает `testDebugUnitTest` | `app/src/test/java/com/lldroid/agent/` | ✅ |
 | **Android App** | Чистый вывод агента: типизированные `AgentEvent` (план/шаги/✓/✗) вместо дампа внутреннего лога; короткий итог `✅/⚠️` | `AgentCore.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Архитектура OpenCode: модель ведёт (сообщения system/user/assistant), инструменты исполняют; `done` только после verify по свежему экрану; tool-карточки в чате | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |
 | **Android App** | Инструменты зрения вместо режимов: по умолчанию компактное A11Y-дерево; агент сам вызывает `ocr` (Tesseract rus+eng), `ui_tree` (полное XML-дерево) или `see` (скриншот → мультимодальная LLM, если провайдер поддерживает изображения); `screenshot` остаётся артефактом | `AgentCore.kt`, `LldroidAccessibilityService.kt`, `TesseractVisionProvider.kt`, `LlmApi.kt`, `MainActivity.kt` | ✅ |
@@ -60,7 +61,7 @@
 | **Android App** | Коннектор LACP 0.1: foreground-сервис, исходящий WSS, JSON-RPC 2.0, pairing-код 5 мин, device token в Android Keystore, `ui.snapshot` с redaction, screenshot-артефакты с SHA-256, tap/longPress/swipe/text/key/launch, plain shell по разрешению, события, rate limit, аудит, локальный стоп | `connector/ConnectorService.kt`, `ConnectorSession.kt`, `ConnectorSnapshot.kt`, `ConnectorSettings.kt`, `ConnectorPolicy.kt`, `ConnectorArtifacts.kt`, `ConnectorAudit.kt`, `ConnectorModels.kt`, `ConnectorSettingsSection.kt`, `AndroidManifest.xml` | ✅ |
 | **Connector SDK** | Python host adapter: WebSocket-сервер, typed models, token store 0600, CLI (pair/probe/snapshot/capture/tap/shell/serve), 6 integration-тестов с mock-устройством; проверено на телефоне через adb reverse (pairing, snapshot, tap, PNG+SHA-256, shell getprop) | `connector/python/`, `connector/protocol/` | ✅ |
 | **Инфра** | Старый HTTP-сервер (`src/main.py --server`) и `scripts/start_server.sh` удалены; коннектор заменяет его как единственный удалённый интерфейс | `src/main.py`, `scripts/` | ✅ |
-| **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.3.0 с debug APK и двуязычными заметками, скриншоты чата и настроек, лицензия Apache-2.0 | `README.md`, `README.ru.md`, `LICENSE`, `docs/assets/screenshots/` | ✅ |
+| **Инфра** | Публичный репозиторий: README на английском (основной) и `README.ru.md` с кнопкой переключения языка, релиз 0.4.0 с debug APK и двуязычными заметками, скриншоты чата и настроек, лицензия Apache-2.0 | `README.md`, `README.ru.md`, `LICENSE`, `docs/assets/screenshots/` | ✅ |
 | **Android App** | Настройки доступа: Root/Shizuku-тоглы активны только при реально доступном бэкенде (иначе выключены и показывают статус); API-ключ вводится в приложении (Настройки → API, SharedPreferences) и не хранится в коде/APK; поле ввода многострочное — Enter переносит строку, отправка только кнопкой; баннер службы доступности реактивный | `SettingsManager.kt`, `MainActivity.kt`, `AgentCore.kt`, `LldroidAccessibilityService.kt` | ✅ |
 | **Android App** | Аудит субагентов: FGS-subtype в манифесте, выкинут `input`-фолбек, `press_key RECENTS`, честный `hb.close()`, атомарные записи, инвалидация OCR-кэша в verify, `ConversationStore` на IO | все `app/` | ✅ |
 | **Android App** | Починка запуска приложений: `<queries>` в манифесте, живой только intent-путь (мёртвые monkey/am выкинуты), правило «только launch_app»; shell: оба потока, маркеры обрезки, exit 126, эхо команды | `AndroidManifest.xml`, `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
@@ -127,7 +128,7 @@
 - **6 integration-тестов коннектора** (`pytest connector/python/tests -q`)
 - **ruff**: ошибок нет (ядро и коннектор)
 - **mypy**: ошибок нет (ядро и коннектор)
-- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `ui_tree` вернул XML и пакет `com.lldroid.agent`; `web_search` вернул погоду с источником; SearXNG-провайдер проверен на устройстве через mock JSON-сервер (`127.0.0.1:18080` + `adb reverse`), агент показал mock-заголовки; DeepSeek Search API проверен вживую — агент получил свежие публикации с датами и источниками; Markdown проверен на устройстве: H1–H3, списки, task list, таблица, вложенная цитата, код с копированием, ссылки и инлайн-стили; `file_mkdir`/`file_copy`/`file_move`/`file_list` проверены через `adb`; `webfetch` вернул заголовок и текст `example.com`; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
+- **Android**: `assembleDebug` проходит; коннектор проверен на устройстве (pairing, snapshot, tap, screenshot, shell); RU/EN переключение проверено, агент отвечает на выбранном языке; `ocr` вызван агентом и вернул текст; `ui_tree` вернул XML и пакет `com.lldroid.agent`; `web_search` вернул погоду с источником; SearXNG-провайдер проверен на устройстве через mock JSON-сервер (`127.0.0.1:18080` + `adb reverse`) и на настоящем SearXNG в Docker (`127.0.0.1:8888`); DeepSeek Search API проверен вживую — агент получил свежие публикации с датами и источниками; Markdown проверен на устройстве: H1–H3, списки, task list, таблица, вложенная цитата, код с подсветкой и копированием, ссылки, инлайн-стили и встроенная картинка; `see` на DeepSeek вернул «провайдер не поддерживает изображения», агент перешёл на дерево UI; `file_mkdir`/`file_copy`/`file_move`/`file_list` проверены через `adb`; `webfetch` вернул заголовок и текст `example.com`; shell `cwd=/sdcard` и `timeout_ms=60000` проверены.
 
 ## Ближайшие шаги по роадмапу
 

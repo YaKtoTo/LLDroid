@@ -46,7 +46,7 @@ The project consists of two independent parts.
 ### Interface
 
 - OpenCode-style chat: thoughts and tool calls in chronological order.
-- Markdown in agent replies: GFM headings, lists, task lists, tables, blockquotes, links, inline styles and fenced code with a copy button. Images are shown as links; raw HTML stays text.
+- Markdown in agent replies: GFM headings, lists, task lists, tables, blockquotes, links, inline styles and fenced code with syntax highlighting and a copy button. Images are loaded inline; raw HTML stays text.
 - Steps between two answers collapse into one line: «12 calls · 3 thoughts — Tap ×5, Shell ×2».
 - Conversation history: Today / Yesterday / Earlier groups, auto titles, rename and delete.
 - In-app language switch: Russian and English; chat labels, settings, notifications and the agent's replies follow it. Existing messages keep their original language.
@@ -232,6 +232,7 @@ LLDroid/
 │       ├── ChatBlocks.kt             step grouping
 │       ├── MarkdownMessage.kt        GFM renderer for agent replies
 │       ├── MarkdownParser.kt         CommonMark/GFM parser to blocks
+│       ├── CodeHighlighter.kt        fenced-code tokenizer
 │       ├── FileTools.kt              file list/read/write/move/copy
 │       ├── WebTools.kt               web search and page fetch
 │       ├── SearchProvider.kt         search provider list

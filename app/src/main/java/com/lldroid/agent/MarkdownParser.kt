@@ -72,7 +72,12 @@ internal object MarkdownBlocks {
         )
         is Paragraph -> {
             val items = trimTrailingBreaks(inlines(node))
-            if (items.isEmpty()) null else MdBlock.Paragraph(items)
+            val image = items.singleOrNull() as? MdInline.Image
+            when {
+                image != null -> MdBlock.Image(alt = image.alt, url = image.url)
+                items.isEmpty() -> null
+                else -> MdBlock.Paragraph(items)
+            }
         }
         is BulletList -> list(node, ordered = false, start = 1)
         is OrderedList -> list(node, ordered = true, start = node.markerStartNumber ?: 1)
