@@ -53,15 +53,52 @@ class ConnectorSession(
     private val startedAt = android.os.SystemClock.elapsedRealtime()
     private var tokenVersion: Int = -1
 
-    fun helloResult(deviceToken: String? = null): JSONObject = JSONObject().apply {
-        put("protocolVersion", ConnectorProtocol.VERSION)
-        put("deviceId", ConnectorSettings.deviceId)
-        put("deviceName", ConnectorSettings.deviceName)
-        put("capabilities", capabilities())
-        put("permissions", permissions())
-        put("limits", limits())
-        if (!deviceToken.isNullOrBlank()) put("deviceToken", deviceToken)
+    /**
+     * Ответ на host-challenge. Секрет (pairing code / token) уходит только
+     * в auth; хост не присылает секреты до проверки.
+     */
+    fun helloResult(params: JSONObject): JSONObject {
+        val nonce = params.optString("nonce", "").trim()
+        if (nonce.isBlank()) {
+            throw ConnectorException(
+                ConnectorErrors.UNSUPPORTED,
+                "Missing handshake nonce",
+            )
+        }
+        if (ConnectorAuthPayload.isLegacyHello(params)) {
+            throw ConnectorException(
+                ConnectorErrors.UNSUPPORTED,
+                "Insecure handshake; update the host",
+            )
+        }
+        clientName = params.optString("clientName", "")
+        val auth = ConnectorAuthPayload.buildAuth(
+            ConnectorSettings.currentPairingCode(),
+            ConnectorSettings.token,
+        )
+        return JSONObject().apply {
+            put("protocolVersion", ConnectorProtocol.VERSION)
+            put("deviceId", ConnectorSettings.deviceId)
+            put("deviceName", ConnectorSettings.deviceName)
+            put("capabilities", capabilities())
+            put("permissions", permissions())
+            put("limits", limits())
+            put("nonce", nonce)
+            put("auth", auth)
+        }
     }
+
+    fun markAuthorized() {
+        authorized = true
+        tokenVersion = ConnectorSettings.tokenVersion
+    }
+
+    fun onTokenUpdated() {
+        tokenVersion = ConnectorSettings.tokenVersion
+    }
+
+    private fun hasScope(scope: String): Boolean =
+        ConnectorAuthPayload.hasScope(ConnectorSettings.tokenScopes, scope)
 
     fun capabilities(): JSONArray {
         val list = mutableListOf(
@@ -73,7 +110,7 @@ class ConnectorSession(
             "connector.ping",
             "connector.getCapabilities",
         )
-        if (ConnectorSettings.allowInput) {
+        if (ConnectorSettings.allowInput && hasScope("input")) {
             list += listOf(
                 "input.tap",
                 "input.longPress",
@@ -83,14 +120,14 @@ class ConnectorSession(
                 "app.launch",
             )
         }
-        if (ConnectorSettings.allowShell) list += "shell.exec"
+        if (ConnectorSettings.allowShell && hasScope("shell")) list += "shell.exec"
         return JSONArray(list)
     }
 
     fun permissions(): JSONArray {
         val list = mutableListOf("accessibility.read")
-        if (ConnectorSettings.allowInput) list += "accessibility.actions"
-        if (ConnectorSettings.allowShell) list += "shell.exec"
+        if (ConnectorSettings.allowInput && hasScope("input")) list += "accessibility.actions"
+        if (ConnectorSettings.allowShell && hasScope("shell")) list += "shell.exec"
         return JSONArray(list)
     }
 
@@ -98,37 +135,6 @@ class ConnectorSession(
         put("maxFrameBytes", ConnectorProtocol.MAX_FRAME_BYTES)
         put("maxScreenshotBytes", ConnectorProtocol.MAX_SCREENSHOT_BYTES)
         put("requestTimeoutMs", ConnectorProtocol.REQUEST_TIMEOUT_MS)
-    }
-
-    fun authenticate(params: JSONObject): String? {
-        if (authorized) return null
-        val deviceToken = params.optString("deviceToken", "")
-        if (deviceToken.isNotBlank()) {
-            if (!ConnectorSettings.tokenMatches(deviceToken)) throw unauthorized()
-            authorized = true
-            tokenVersion = ConnectorSettings.tokenVersion
-            clientName = params.optString("clientName", "")
-            return null
-        }
-        val pairingCode = params.optString("pairingCode", "")
-        if (pairingCode.isNotBlank() && ConnectorSettings.pairingCodeValid(pairingCode)) {
-            val token = ConnectorSettings.newToken()
-            try {
-                ConnectorSettings.token = token
-            } catch (e: Exception) {
-                throw ConnectorException(
-                    ConnectorErrors.INTERNAL,
-                    "Failed to store the device token",
-                    retryable = true,
-                )
-            }
-            ConnectorSettings.clearPairingCode()
-            authorized = true
-            tokenVersion = ConnectorSettings.tokenVersion
-            clientName = params.optString("clientName", "")
-            return token
-        }
-        throw unauthorized()
     }
 
     suspend fun handle(method: String, params: JSONObject): JSONObject {
@@ -351,7 +357,7 @@ class ConnectorSession(
     }
 
     private suspend fun shellExec(params: JSONObject): JSONObject {
-        if (!ConnectorSettings.allowShell) {
+        if (!ConnectorSettings.allowShell || !hasScope("shell")) {
             throw ConnectorException(
                 ConnectorErrors.CAPABILITY_DISABLED,
                 "shell.exec is disabled on this device",
@@ -410,7 +416,7 @@ class ConnectorSession(
     }
 
     private fun requireInput() {
-        if (!ConnectorSettings.allowInput) {
+        if (!ConnectorSettings.allowInput || !hasScope("input")) {
             throw ConnectorException(
                 ConnectorErrors.CAPABILITY_DISABLED,
                 "Input control is disabled on this device",

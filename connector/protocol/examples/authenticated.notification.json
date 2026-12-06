@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "method": "connector.authenticated",
+  "params": {
+    "deviceId": "00000000-0000-4000-8000-000000000000",
+    "deviceToken": "<device-token>",
+    "expiresAt": "2027-01-05T00:00:00Z",
+    "scopes": [
+      "read",
+      "input",
+      "shell"
+    ]
+  }
+}

@@ -6,6 +6,6 @@
     "protocolVersion": "0.1",
     "clientName": "example-agent",
     "clientVersion": "1.0.0",
-    "pairingCode": "123456"
+    "nonce": "<handshake-nonce>"
   }
 }

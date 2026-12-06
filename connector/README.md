@@ -2,7 +2,11 @@
 
 Reference host adapter for the **LLDroid Agent Connector Protocol (LACP) 0.1**.
 
-The Android app opens an outgoing WebSocket to this host. The host authenticates the device with a one-time pairing code or a stored token, then exposes typed commands to an external agent. The device remains the executor: the host does not plan, does not call an LLM and does not need an LLM key.
+The Android app opens an outgoing WebSocket to this host. The host sends a
+one-time nonce; the device proves a pairing code or its host-issued token; only
+then does the host issue a scoped token and expose typed commands. Secrets are
+never sent by the host. The device remains the executor: the host does not plan,
+does not call an LLM and does not need an LLM key.
 
 ```text
 External agent
@@ -20,7 +24,7 @@ ConnectorHost (this package)  <--- outgoing WSS ---  LLDroid Android app
 
 - Python 3.11+
 - `websockets>=13`
-- LLDroid 0.3.0+ with the connector enabled
+- LLDroid with the challenge-response handshake (0.5.3+) and the connector enabled
 
 ## Install
 
@@ -121,9 +125,10 @@ asyncio.run(main())
 ```
 
 `ConnectorHost` accepts `token_file`, `pairing_code`, `ssl_context`,
-`event_handler` and `client_name`. `DeviceSession` exposes typed methods for
-`ui.snapshot`, `screen.capture`, `input.*`, `app.*`, `shell.exec`,
-`artifact.read`, `connector.cancel` and `connector.stop`.
+`event_handler`, `client_name` and `allowed_origins`. It binds to `127.0.0.1` by
+default and refuses to start without TLS outside loopback. `DeviceSession`
+exposes typed methods for `ui.snapshot`, `screen.capture`, `input.*`, `app.*`,
+`shell.exec`, `artifact.read`, `connector.cancel` and `connector.stop`.
 
 Every request has a JSON-RPC id. To cancel a long-running command, pass an
 explicit id and call `cancel`:
@@ -146,13 +151,20 @@ lldroid-connector serve --port 8765 --certfile cert.pem --keyfile key.pem
 
 The Android device verifies the certificate with the system trust store. For a
 private CA, install the CA on the device. `ws://` is accepted only for
-localhost or debug builds.
+localhost; the host refuses to bind a non-loopback address without TLS. mTLS and
+certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 
 ## Security model
 
-- Pairing codes are six digits, one-time, and expire after five minutes.
-- Device tokens are stored in Android Keystore (AES/GCM), not plain preferences.
-- The host stores the token with `0600` permissions; there is no default token.
+- Pairing codes are six digits, one-time, and expire after five minutes; the host
+  verifies the code and `deviceId` before issuing anything.
+- Tokens are host-issued with a TTL and `read`/`input`/`shell` scopes. The device
+  stores the token in Android Keystore (AES/GCM); the host stores only its SHA-256
+  hash with `0600` permissions.
+- The host sends only a nonce before authentication; it never sends the pairing
+  code or token. Failed handshakes are rate-limited and close immediately.
+- The host binds `127.0.0.1` by default and requires TLS off loopback. Browser
+  `Origin` headers are checked against an allowlist.
 - `input.*` and `shell.exec` are separate device-side permissions, off by default.
 - `shell.exec` and `app.launch` require a local confirmation (notification or
   in-app dialog) with allow-once, allow-for-5-minutes and deny actions.
@@ -166,8 +178,9 @@ localhost or debug builds.
 ## Tests
 
 The host adapter is covered by unit and integration tests with a mock device
-(12 tests: pairing, wrong device, revoked token, BUSY, cancel, stale snapshot,
-oversized artifact, reconnect, events, redaction):
+(24 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
+rotation, concurrent handshake, Origin/TLS, CLI redaction, host-issued token
+round-trip, BUSY, cancel, stale snapshot, oversized artifact, reconnect):
 
 ```bash
 pytest connector/python/tests -q

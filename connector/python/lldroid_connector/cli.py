@@ -27,7 +27,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--bind", default="0.0.0.0", help="Bind address")
+    common.add_argument("--bind", default="127.0.0.1", help="Bind address (loopback by default)")
     common.add_argument("--port", type=int, default=8765, help="Bind port")
     common.add_argument("--token-file", default=None, help="Device token file (0600)")
     common.add_argument("--pairing-code", default=None, help="One-time code from LLDroid")
@@ -71,7 +71,7 @@ def _ssl_context(args: argparse.Namespace) -> ssl.SSLContext | None:
 def _make_host(args: argparse.Namespace) -> ConnectorHost:
     if not args.pairing_code:
         stored = TokenStore(args.token_file).load()
-        if not stored.get("token"):
+        if not stored.get("token_hash"):
             raise SystemExit(
                 "No device token and no --pairing-code. Open LLDroid → Settings → "
                 "Connector, generate a code and pass it with --pairing-code.",

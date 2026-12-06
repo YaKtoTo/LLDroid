@@ -105,7 +105,7 @@ class ConnectorService : Service() {
             helloTimeoutJob?.cancel()
             helloTimeoutJob = scope.launch {
                 delay(10_000)
-                if (session == null) {
+                if (session?.authorized != true) {
                     Log.w("LLDroid", "connector: hello timeout")
                     webSocket.close(4001, "hello timeout")
                 }
@@ -142,6 +142,10 @@ class ConnectorService : Service() {
             }
             if (method == "connector.hello") {
                 handleHello(webSocket, id, params)
+                return
+            }
+            if (method == "connector.authenticated") {
+                handleAuthenticated(webSocket, params)
                 return
             }
             if (!rateLimiter.allow()) {
@@ -271,7 +275,7 @@ class ConnectorService : Service() {
                 return
             }
             val existing = session
-            if (existing != null && existing.authorized) {
+            if (existing != null) {
                 if (sessionSocket !== socket) {
                     sendError(
                         socket,
@@ -286,20 +290,73 @@ class ConnectorService : Service() {
                         delay(150)
                         socket.close(4009, "busy")
                     }
-                    return
+                } else {
+                    sendError(
+                        socket,
+                        id,
+                        ConnectorException(
+                            ConnectorErrors.BUSY,
+                            "Handshake already in progress",
+                            true,
+                        ),
+                    )
                 }
-                sendResult(socket, id, existing.helloResult())
                 return
             }
             val candidate = ConnectorSession(this)
-            val token = try {
-                candidate.authenticate(params)
+            val result = try {
+                candidate.helloResult(params)
             } catch (e: ConnectorException) {
                 sendError(socket, id, e)
                 scope.launch {
-                    delay(200)
+                    delay(100)
                     socket.close(4003, "unauthorized")
                 }
+                return
+            }
+            session = candidate
+            sessionSocket = socket
+            sendResult(socket, id, result)
+            ConnectorAudit.log(
+                "connector.hello",
+                id,
+                params,
+                true,
+                null,
+                0,
+            )
+        }
+    }
+
+    private fun handleAuthenticated(socket: WebSocket, params: JSONObject) {
+        synchronized(sessionLock) {
+            val current = session ?: return
+            if (sessionSocket !== socket) return
+            val wasAuthorized = current.authorized
+            val deviceId = params.optString("deviceId", "")
+            if (deviceId.isNotBlank() && deviceId != ConnectorSettings.deviceId) {
+                Log.w("LLDroid", "connector: authenticated for a different device")
+                socket.close(4003, "unauthorized")
+                return
+            }
+            val token = params.optString("deviceToken", "")
+            val expiresAt = params.optString("expiresAt", "")
+            val scopes = ConnectorAuthPayload.parseScopes(params.optJSONArray("scopes"))
+            try {
+                if (token.isNotBlank()) {
+                    ConnectorSettings.storeToken(token, expiresAt, scopes)
+                    ConnectorSettings.clearPairingCode()
+                } else {
+                    ConnectorSettings.updateTokenMeta(expiresAt, scopes)
+                }
+            } catch (e: Exception) {
+                Log.w("LLDroid", "connector: failed to store host token: ${e.message}")
+                socket.close(1011, "token store failed")
+                return
+            }
+            current.markAuthorized()
+            if (wasAuthorized) {
+                current.onTokenUpdated()
                 return
             }
             synchronized(inFlightLock) {
@@ -310,17 +367,14 @@ class ConnectorService : Service() {
             synchronized(responseCache) { responseCache.clear() }
             ConnectorArtifacts.clear()
             ConnectorSnapshot.reset()
-            session = candidate
-            sessionSocket = socket
             helloTimeoutJob?.cancel()
             state = ConnectorState.CONNECTED
             statusText = "Подключено"
             updateNotification()
-            sendResult(socket, id, candidate.helloResult(token))
             ConnectorAudit.log(
-                "connector.hello",
-                id,
-                params,
+                "connector.authenticated",
+                null,
+                JSONObject().put("deviceId", ConnectorSettings.deviceId),
                 true,
                 null,
                 0,

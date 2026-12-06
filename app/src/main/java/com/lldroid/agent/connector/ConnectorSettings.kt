@@ -8,7 +8,6 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import java.security.KeyStore
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Cipher
@@ -28,6 +27,8 @@ object ConnectorSettings {
     private const val KEY_REQUIRE_APPROVAL = "require_approval"
     private const val KEY_TOKEN = "device_token_enc"
     private const val KEY_TOKEN_VERSION = "token_version"
+    private const val KEY_TOKEN_EXPIRES = "token_expires_at"
+    private const val KEY_TOKEN_SCOPES = "token_scopes"
     private const val KEY_PAIRING = "pairing_code"
     private const val KEY_PAIRING_UNTIL = "pairing_until"
     private const val KEY_DEVICE_ID = "device_id"
@@ -107,17 +108,11 @@ object ConnectorSettings {
         val code = prefs.getString(KEY_PAIRING, "") ?: ""
         if (code.isBlank()) return ""
         val until = prefs.getLong(KEY_PAIRING_UNTIL, 0L)
-        if (until in 1..System.currentTimeMillis()) {
+        if (until <= System.currentTimeMillis()) {
             clearPairingCode()
             return ""
         }
         return code
-    }
-
-    fun pairingCodeValid(code: String): Boolean {
-        val current = currentPairingCode()
-        if (current.isBlank() || code.isBlank()) return false
-        return MessageDigest.isEqual(current.toByteArray(), code.trim().toByteArray())
     }
 
     fun clearPairingCode() {
@@ -128,6 +123,46 @@ object ConnectorSettings {
 
     /** Растёт при выпуске и отзыве токена: активная сессия сразу видит отзыв. */
     val tokenVersion: Int get() = prefs.getInt(KEY_TOKEN_VERSION, 0)
+
+    /** ISO-8601 срок действия host-issued токена; enforcement — на хосте. */
+    var tokenExpiresAt: String
+        get() = prefs.getString(KEY_TOKEN_EXPIRES, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_TOKEN_EXPIRES, value.trim()).apply()
+        }
+
+    /** Скоупы host-issued токена: read/input/shell. Пусто — обратная совместимость. */
+    var tokenScopes: Set<String>
+        get() = prefs.getStringSet(KEY_TOKEN_SCOPES, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_TOKEN_SCOPES, value).apply()
+        }
+
+    /** Атомарно сохранить host-issued токен и его метаданные. */
+    fun storeToken(token: String, expiresAt: String, scopes: Set<String>) {
+        if (token.isBlank()) {
+            prefs.edit()
+                .remove(KEY_TOKEN)
+                .remove(KEY_TOKEN_EXPIRES)
+                .remove(KEY_TOKEN_SCOPES)
+                .putInt(KEY_TOKEN_VERSION, tokenVersion + 1)
+                .apply()
+            return
+        }
+        prefs.edit()
+            .putString(KEY_TOKEN, encrypt(token))
+            .putString(KEY_TOKEN_EXPIRES, expiresAt.trim())
+            .putStringSet(KEY_TOKEN_SCOPES, scopes)
+            .putInt(KEY_TOKEN_VERSION, tokenVersion + 1)
+            .apply()
+    }
+
+    fun updateTokenMeta(expiresAt: String, scopes: Set<String>) {
+        prefs.edit()
+            .putString(KEY_TOKEN_EXPIRES, expiresAt.trim())
+            .putStringSet(KEY_TOKEN_SCOPES, scopes)
+            .apply()
+    }
 
     var token: String
         get() {
@@ -155,22 +190,12 @@ object ConnectorSettings {
             }
         }
 
-    fun newToken(): String {
-        val bytes = ByteArray(32)
-        random.nextBytes(bytes)
-        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    }
-
-    fun tokenMatches(candidate: String): Boolean {
-        val saved = token
-        if (saved.isBlank() || candidate.isBlank()) return false
-        return MessageDigest.isEqual(saved.toByteArray(), candidate.toByteArray())
-    }
-
     fun revoke() {
         clearPairingCode()
         prefs.edit()
             .remove(KEY_TOKEN)
+            .remove(KEY_TOKEN_EXPIRES)
+            .remove(KEY_TOKEN_SCOPES)
             .putInt(KEY_TOKEN_VERSION, tokenVersion + 1)
             .putBoolean(KEY_ENABLED, false)
             .apply()
