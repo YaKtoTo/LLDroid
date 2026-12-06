@@ -81,7 +81,7 @@ lldroid-connector capture --out screen.png
 # Tap after taking a fresh snapshot
 lldroid-connector tap --x 540 --y 1200
 
-# Plain shell, only if enabled on the device
+# Read-only shell allowlist, only if enabled on the device
 lldroid-connector shell --command "getprop ro.build.version.release"
 
 # Interactive session
@@ -132,6 +132,10 @@ asyncio.run(main())
 default and refuses to start without TLS outside loopback. `DeviceSession`
 exposes typed methods for `ui.snapshot`, `screen.capture`, `input.*`, `app.*`,
 `shell.exec`, `artifact.read`, `connector.cancel` and `connector.stop`.
+`shell.exec` runs an argv allowlist (no `sh -c`), and every call needs a local
+approval. Snapshots live 1500 ms and are invalidated after input/shell; take a
+fresh `ui.snapshot` before the next action. `ui.snapshot`, `screen.capture` and
+`shell.exec` return `DEVICE_LOCKED` unless allow-while-locked is enabled.
 
 Every request has a JSON-RPC id. To cancel a long-running command, pass an
 explicit id and call `cancel`:

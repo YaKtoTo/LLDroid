@@ -73,8 +73,9 @@ object ConnectorApprovals {
         method: String,
         detail: String,
         grantKey: String = method,
+        allowSession: Boolean = true,
     ): String {
-        if (grants.isGranted(grantKey)) return ALLOW
+        if (allowSession && grants.isGranted(grantKey)) return ALLOW
         val id = UUID.randomUUID().toString()
         Log.d("LLDroid", "connector: approval $id requested for $method")
         val waiter = CompletableDeferred<String>()
@@ -87,10 +88,10 @@ object ConnectorApprovals {
         )
         pending = approval
         val notificationId = synchronized(this) { nextNotificationId++ }
-        showNotification(context, notificationId, approval)
+        showNotification(context, notificationId, approval, allowSession)
         try {
             val decision = withTimeoutOrNull(TIMEOUT_MS) { waiter.await() }
-            if (decision == ALLOW_SESSION) {
+            if (decision == ALLOW_SESSION && allowSession) {
                 grants.grant(grantKey, GRANT_MS)
             }
             return decision ?: TIMEOUT
@@ -130,6 +131,7 @@ object ConnectorApprovals {
         context: Context,
         notificationId: Int,
         request: ConnectorApprovalRequest,
+        allowSession: Boolean,
     ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val open = PendingIntent.getActivity(
@@ -151,11 +153,15 @@ object ConnectorApprovals {
                 AppText.t("Разрешить"),
                 actionIntent(context, request.id, ALLOW, 1),
             )
-            .addAction(
-                0,
-                AppText.t("На 5 минут"),
-                actionIntent(context, request.id, ALLOW_SESSION, 2),
-            )
+            .apply {
+                if (allowSession) {
+                    addAction(
+                        0,
+                        AppText.t("На 5 минут"),
+                        actionIntent(context, request.id, ALLOW_SESSION, 2),
+                    )
+                }
+            }
             .addAction(
                 0,
                 AppText.t("Запретить"),

@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class ConnectorAuthPayloadTest {
     @Test
@@ -61,5 +62,14 @@ class ConnectorAuthPayloadTest {
         assertFalse(ConnectorAuthPayload.hasScope(emptySet(), "input"))
         assertTrue(ConnectorAuthPayload.hasScope(setOf("read", "input"), "input"))
         assertFalse(ConnectorAuthPayload.hasScope(setOf("read"), "input"))
+    }
+
+    @Test
+    fun tokenExpiryIsEnforced() {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        assertFalse(ConnectorAuthPayload.isExpired("", now))
+        assertFalse(ConnectorAuthPayload.isExpired("2026-01-01T00:00:01Z", now))
+        assertTrue(ConnectorAuthPayload.isExpired("2025-12-31T23:59:59Z", now))
+        assertTrue(ConnectorAuthPayload.isExpired("not-a-date", now))
     }
 }

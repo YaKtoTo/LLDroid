@@ -70,14 +70,13 @@ class ConnectorService : Service() {
     private var sessionSocket: WebSocket? = null
 
     private val rateLimiter = ConnectorRateLimiter()
-    private val responseCache = object : LinkedHashMap<String, String>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
-            size > 100
-    }
+    private val authLimiter = ConnectorAuthLimiter()
+    private val responseCache = ConnectorResponseCache()
 
     private data class InFlightRequest(
         val token: String,
-        val id: String?,
+        val requestId: String?,
+        val cacheKey: String?,
         val method: String,
         val job: Job,
     )
@@ -118,6 +117,8 @@ class ConnectorService : Service() {
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (generation != socketGeneration.get()) return
+            // OkHttp 4.12 не умеет maxWebSocketFrameSize: фрейм уже аллоцирован,
+            // поэтому проверяем размер до JSON-парсинга и закрываем соединение.
             if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) {
                 webSocket.close(1009, "frame too large")
                 return
@@ -134,6 +135,21 @@ class ConnectorService : Service() {
             val method = message.optString("method", "")
             val id = message.opt("id")
             val params = message.optJSONObject("params") ?: JSONObject()
+            if (authLimiter.isLocked()) {
+                ConnectorSettings.clearPairingCode()
+                sendError(
+                    webSocket,
+                    id,
+                    ConnectorException(
+                        ConnectorErrors.UNAUTHORIZED,
+                        "Authentication is temporarily locked",
+                        retryable = true,
+                        details = JSONObject().put("retryAfterMs", authLimiter.remainingMs()),
+                    ),
+                )
+                webSocket.close(4003, "unauthorized")
+                return
+            }
             if (method.isBlank()) {
                 if (id != null) {
                     sendRaw(
@@ -167,6 +183,18 @@ class ConnectorService : Service() {
                     id,
                     ConnectorException(ConnectorErrors.UNAUTHORIZED, "Authentication required"),
                 )
+                return
+            }
+            if (ConnectorAuthPayload.isExpired(ConnectorSettings.tokenExpiresAt)) {
+                sendError(
+                    webSocket,
+                    id,
+                    ConnectorException(
+                        ConnectorErrors.UNAUTHORIZED,
+                        "Device token has expired; pair again",
+                    ),
+                )
+                webSocket.close(4003, "unauthorized")
                 return
             }
             if (method == "connector.cancel") {
@@ -234,6 +262,9 @@ class ConnectorService : Service() {
             inFlight = null
         }
         ConnectorApprovals.cancelAll()
+        responseCache.clear()
+        ConnectorArtifacts.clear()
+        ConnectorSnapshot.reset()
         try {
             webSocket?.close(1000, "service destroyed")
         } catch (_: Exception) {
@@ -273,6 +304,7 @@ class ConnectorService : Service() {
         ConnectorApprovals.cancelAll()
         eventJob?.cancel()
         helloTimeoutJob?.cancel()
+        responseCache.clear()
         ConnectorArtifacts.clear()
         ConnectorSnapshot.reset()
         state = ConnectorState.CONNECTING
@@ -288,16 +320,36 @@ class ConnectorService : Service() {
         )
     }
 
+    private fun rejectAuth(
+        socket: WebSocket,
+        id: Any?,
+        params: JSONObject,
+        method: String,
+        message: String,
+        errorCode: String = ConnectorErrors.UNAUTHORIZED,
+    ) {
+        if (authLimiter.fail()) {
+            ConnectorSettings.clearPairingCode()
+        }
+        sendError(
+            socket,
+            id,
+            ConnectorException(errorCode, message, retryable = true),
+        )
+        ConnectorAudit.log(method, id, params, false, errorCode, 0)
+        socket.close(4003, "unauthorized")
+    }
+
     private fun handleHello(socket: WebSocket, id: Any?, params: JSONObject) {
         synchronized(sessionLock) {
             if (params.optString("protocolVersion") != ConnectorProtocol.VERSION) {
-                sendError(
+                rejectAuth(
                     socket,
                     id,
-                    ConnectorException(
-                        ConnectorErrors.UNSUPPORTED,
-                        "Unsupported protocol version; expected ${ConnectorProtocol.VERSION}",
-                    ),
+                    params,
+                    "connector.hello",
+                    "Unsupported protocol version; expected ${ConnectorProtocol.VERSION}",
+                    ConnectorErrors.UNSUPPORTED,
                 )
                 return
             }
@@ -334,11 +386,7 @@ class ConnectorService : Service() {
             val result = try {
                 candidate.helloResult(params)
             } catch (e: ConnectorException) {
-                sendError(socket, id, e)
-                scope.launch {
-                    delay(100)
-                    socket.close(4003, "unauthorized")
-                }
+                rejectAuth(socket, id, params, "connector.hello", e.message, e.code)
                 return
             }
             ConnectorApprovals.cancelAll()
@@ -369,33 +417,47 @@ class ConnectorService : Service() {
             val deviceId = params.optString("deviceId", "")
             if (deviceId.isNotBlank() && deviceId != ConnectorSettings.deviceId) {
                 Log.w("LLDroid", "connector: authenticated for a different device")
-                sendError(
+                rejectAuth(
                     socket,
                     id,
-                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Authentication failed"),
+                    params,
+                    "connector.authenticated",
+                    "Authentication failed",
                 )
-                socket.close(4003, "unauthorized")
                 return
             }
             val token = params.optString("deviceToken", "")
             val expiresAt = params.optString("expiresAt", "")
             val scopes = ConnectorAuthPayload.parseScopes(params.optJSONArray("scopes"))
             if (expiresAt.isBlank()) {
-                sendError(
+                rejectAuth(
                     socket,
                     id,
-                    ConnectorException(ConnectorErrors.INVALID_PARAMS, "expiresAt is required"),
+                    params,
+                    "connector.authenticated",
+                    "expiresAt is required",
+                    ConnectorErrors.INVALID_PARAMS,
                 )
-                socket.close(4003, "unauthorized")
+                return
+            }
+            if (ConnectorAuthPayload.isExpired(expiresAt)) {
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    "Device token has expired; pair again",
+                )
                 return
             }
             if (ConnectorAuthPayload.initialTokenRequired(wasAuthorized, hadToken, token)) {
-                sendError(
+                rejectAuth(
                     socket,
                     id,
-                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Token is required"),
+                    params,
+                    "connector.authenticated",
+                    "Token is required",
                 )
-                socket.close(4003, "unauthorized")
                 return
             }
             try {
@@ -417,6 +479,7 @@ class ConnectorService : Service() {
             }
             sendResult(socket, id, JSONObject().put("saved", true))
             current.markAuthorized()
+            authLimiter.success()
             if (wasAuthorized) {
                 current.onTokenUpdated()
                 return
@@ -426,7 +489,7 @@ class ConnectorService : Service() {
                 inFlight = null
             }
             ConnectorApprovals.cancelAll()
-            synchronized(responseCache) { responseCache.clear() }
+            responseCache.clear()
             ConnectorArtifacts.clear()
             ConnectorSnapshot.reset()
             helloTimeoutJob?.cancel()
@@ -454,22 +517,20 @@ class ConnectorService : Service() {
         method: String,
         params: JSONObject,
     ) {
-        val cacheKey = id?.toString()
+        val cacheKey = id?.let { "$method:$it" }
         if (cacheKey != null) {
-            synchronized(responseCache) {
-                responseCache[cacheKey]?.let {
-                    sendRaw(socket, it)
-                    return
-                }
+            responseCache.get(cacheKey)?.let {
+                sendRaw(socket, it)
+                return
             }
         }
         if (isGateBypassed(method)) {
-            scope.launch { handleRequest(socket, session, id, method, params, null) }
+            scope.launch { handleRequest(socket, session, id, method, params, null, null) }
             return
         }
         val gateToken = UUID.randomUUID().toString()
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            handleRequest(socket, session, id, method, params, gateToken)
+            handleRequest(socket, session, id, method, params, cacheKey, gateToken)
         }
         synchronized(inFlightLock) {
             val current = inFlight
@@ -487,7 +548,7 @@ class ConnectorService : Service() {
                 job.cancel()
                 return
             }
-            inFlight = InFlightRequest(gateToken, cacheKey, method, job)
+            inFlight = InFlightRequest(gateToken, id?.toString(), cacheKey, method, job)
         }
         job.start()
     }
@@ -509,7 +570,7 @@ class ConnectorService : Service() {
             return
         }
         val entry = synchronized(inFlightLock) {
-            inFlight?.takeIf { it.id == target }
+            inFlight?.takeIf { it.requestId == target }
         }
         if (entry != null) {
             synchronized(inFlightLock) {
@@ -535,9 +596,9 @@ class ConnectorService : Service() {
         id: Any?,
         method: String,
         params: JSONObject,
+        cacheKey: String?,
         gateToken: String?,
     ) {
-        val cacheKey = id?.toString()
         val started = System.currentTimeMillis()
         try {
             val result = withTimeout(ConnectorProtocol.REQUEST_TIMEOUT_MS.toLong()) {
@@ -562,7 +623,7 @@ class ConnectorService : Service() {
             if (session.stopAfterResponse) {
                 scope.launch {
                     delay(200)
-                    stopConnector(local = true)
+                    stopConnector(local = false)
                 }
             }
         } catch (e: TimeoutCancellationException) {
@@ -639,7 +700,7 @@ class ConnectorService : Service() {
         text: String,
     ) {
         if (gateToken != null && cacheKey != null) {
-            synchronized(responseCache) { responseCache[cacheKey] = text }
+            responseCache.put(cacheKey, text)
         }
         sendRaw(socket, text)
     }
@@ -662,7 +723,7 @@ class ConnectorService : Service() {
 
     private fun sendEvent(method: String, params: JSONObject) {
         val socket = webSocket ?: return
-        if (session?.authorized != true) return
+        if (session?.isCurrent() != true) return
         val text = ConnectorErrors.notification(method, params).toString()
         if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) return
         sendRaw(socket, text)
@@ -684,6 +745,7 @@ class ConnectorService : Service() {
         session = null
         sessionSocket = null
         webSocket = null
+        responseCache.clear()
         ConnectorArtifacts.clear()
         ConnectorSnapshot.reset()
         if (wasAuthorized) {
@@ -726,7 +788,7 @@ class ConnectorService : Service() {
             var lastHash = ""
             var lastAccessibility = true
             var lastPermissions = permissionsSignature()
-            while (isActive && session?.authorized == true) {
+            while (isActive && session?.isCurrent() == true) {
                 val permissions = permissionsSignature()
                 if (permissions != lastPermissions) {
                     lastPermissions = permissions
@@ -773,6 +835,9 @@ class ConnectorService : Service() {
                     }
                 }
                 delay(1500)
+            }
+            if (isActive && session?.authorized == true && session?.isCurrent() == false) {
+                webSocket?.close(4003, "unauthorized")
             }
         }
     }
@@ -847,8 +912,9 @@ class ConnectorService : Service() {
         if (local) {
             ConnectorSettings.enabled = false
         }
+        val reason = if (local) "local" else "host"
         if (session?.authorized == true) {
-            sendEvent("event.stopped", JSONObject().put("reason", "local"))
+            sendEvent("event.stopped", JSONObject().put("reason", reason))
         }
         shuttingDown = true
         reconnectJob?.cancel()
@@ -859,11 +925,22 @@ class ConnectorService : Service() {
             inFlight = null
         }
         ConnectorApprovals.cancelAll()
+        responseCache.clear()
+        ConnectorArtifacts.clear()
+        ConnectorSnapshot.reset()
         val socket = webSocket
         webSocket = null
         session = null
         sessionSocket = null
         socket?.close(1000, "stopped")
+        ConnectorAudit.log(
+            "connector.stop",
+            null,
+            JSONObject().put("reason", reason),
+            true,
+            null,
+            0,
+        )
         state = ConnectorState.OFF
         statusText = "Выключен"
         stopForeground(STOP_FOREGROUND_REMOVE)

@@ -12,10 +12,8 @@ import com.lldroid.agent.ActionExecutor
 import com.lldroid.agent.AppText
 import com.lldroid.agent.BuildConfig
 import com.lldroid.agent.LldroidAccessibilityService
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -93,6 +91,11 @@ class ConnectorSession(
         tokenVersion = ConnectorSettings.tokenVersion
     }
 
+    fun isCurrent(): Boolean =
+        authorized &&
+            tokenVersion == ConnectorSettings.tokenVersion &&
+            !ConnectorAuthPayload.isExpired(ConnectorSettings.tokenExpiresAt)
+
     fun onTokenUpdated() {
         tokenVersion = ConnectorSettings.tokenVersion
     }
@@ -150,6 +153,9 @@ class ConnectorSession(
 
     suspend fun handle(method: String, params: JSONObject): JSONObject {
         if (!authorized || tokenVersion != ConnectorSettings.tokenVersion) {
+            throw unauthorized()
+        }
+        if (ConnectorAuthPayload.isExpired(ConnectorSettings.tokenExpiresAt)) {
             throw unauthorized()
         }
         return when (method) {
@@ -224,6 +230,7 @@ class ConnectorSession(
 
     private fun uiSnapshot(params: JSONObject): JSONObject {
         requireRead()
+        requireUnlocked()
         val includeInvisible = params.optBoolean("includeInvisible", false)
         val maxNodes = params.optInt("maxNodes", 200)
         val focusedPackage = params.optString("focusedPackage", "").ifBlank { null }
@@ -232,12 +239,24 @@ class ConnectorSession(
 
     private suspend fun screenCapture(params: JSONObject): JSONObject {
         requireRead()
+        requireUnlocked()
+        val inline = params.optBoolean("inline", false)
         val png = capturePng()
         if (png.size > ConnectorProtocol.MAX_SCREENSHOT_BYTES) {
             throw ConnectorException(
                 ConnectorErrors.ARTIFACT_TOO_LARGE,
                 "Screenshot exceeds the 8 MiB limit",
                 details = JSONObject().put("sizeBytes", png.size),
+            )
+        }
+        if (inline && png.size > ConnectorProtocol.MAX_INLINE_SCREENSHOT_BYTES) {
+            throw ConnectorException(
+                ConnectorErrors.ARTIFACT_TOO_LARGE,
+                "Inline screenshot exceeds the 1 MiB limit; use artifact.read",
+                details = JSONObject().apply {
+                    put("sizeBytes", png.size)
+                    put("inlineLimitBytes", ConnectorProtocol.MAX_INLINE_SCREENSHOT_BYTES)
+                },
             )
         }
         val artifact = ConnectorArtifacts.put("image/png", png)
@@ -251,7 +270,7 @@ class ConnectorSession(
                 DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(artifact.createdAt)),
             )
             put("foregroundPackage", currentPackage())
-            if (params.optBoolean("inline", false)) {
+            if (inline) {
                 put("dataBase64", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP))
             }
         }
@@ -263,11 +282,23 @@ class ConnectorSession(
         requireSnapshot(params)
         val x = params.optInt("x", -1)
         val y = params.optInt("y", -1)
+        val duration = params.optLong("durationMs", 0L).coerceIn(0L, 5000L)
         checkPoint(x, y)
-        val ok = actionMutex.withLock {
-            runAction { cb -> ActionExecutor.tap(x, y, cb) }
+        val ok = try {
+            actionMutex.withLock {
+                if (duration > 0) {
+                    runAction { cb -> ActionExecutor.swipe(x, y, x, y, duration, cb) }
+                } else {
+                    runAction { cb -> ActionExecutor.tap(x, y, cb) }
+                }
+            }
+        } finally {
+            ConnectorSnapshot.invalidate()
         }
-        return JSONObject().put("ok", ok)
+        return JSONObject().apply {
+            put("ok", ok)
+            if (duration > 0) put("durationMs", duration)
+        }
     }
 
     private suspend fun inputLongPress(params: JSONObject): JSONObject {
@@ -278,8 +309,12 @@ class ConnectorSession(
         val y = params.optInt("y", -1)
         val duration = params.optLong("durationMs", 700L).coerceIn(500L, 5000L)
         checkPoint(x, y)
-        val ok = actionMutex.withLock {
-            runAction { cb -> ActionExecutor.swipe(x, y, x, y, duration, cb) }
+        val ok = try {
+            actionMutex.withLock {
+                runAction { cb -> ActionExecutor.swipe(x, y, x, y, duration, cb) }
+            }
+        } finally {
+            ConnectorSnapshot.invalidate()
         }
         return JSONObject().put("ok", ok)
     }
@@ -295,8 +330,12 @@ class ConnectorSession(
         val duration = params.optLong("durationMs", 300L).coerceIn(100L, 5000L)
         checkPoint(fromX, fromY)
         checkPoint(toX, toY)
-        val ok = actionMutex.withLock {
-            runAction { cb -> ActionExecutor.swipe(fromX, fromY, toX, toY, duration, cb) }
+        val ok = try {
+            actionMutex.withLock {
+                runAction { cb -> ActionExecutor.swipe(fromX, fromY, toX, toY, duration, cb) }
+            }
+        } finally {
+            ConnectorSnapshot.invalidate()
         }
         return JSONObject().put("ok", ok)
     }
@@ -306,36 +345,47 @@ class ConnectorSession(
         requireUnlocked()
         requireSnapshot(params)
         val text = params.optString("text", "")
+        val sensitive = params.optBoolean("sensitive", false)
         if (text.length > 5000) {
             throw ConnectorException(
                 ConnectorErrors.INVALID_PARAMS,
                 "text is limited to 5000 characters",
             )
         }
-        val ok = actionMutex.withLock {
-            runAction { cb -> ActionExecutor.inputText(text, cb) }
+        val ok = try {
+            actionMutex.withLock {
+                runAction { cb -> ActionExecutor.inputText(text, cb) }
+            }
+        } finally {
+            ConnectorSnapshot.invalidate()
         }
         return JSONObject().apply {
             put("ok", ok)
             put("length", text.length)
+            put("sensitive", sensitive)
         }
     }
 
     private suspend fun inputKey(params: JSONObject): JSONObject {
         requireInput()
         requireUnlocked()
+        requireSnapshot(params)
         val key = params.optString("key", "").uppercase()
-        val ok = actionMutex.withLock {
-            when (key) {
-                "BACK" -> runAction { cb -> ActionExecutor.pressBack(cb) }
-                "HOME" -> runAction { cb -> ActionExecutor.pressHome(cb) }
-                "RECENTS" -> runAction { cb -> ActionExecutor.pressRecents(cb) }
-                "ENTER" -> withContext(Dispatchers.Main) { pressEnter() }
-                else -> throw ConnectorException(
-                    ConnectorErrors.INVALID_PARAMS,
-                    "key must be BACK, HOME, RECENTS or ENTER",
-                )
+        val ok = try {
+            actionMutex.withLock {
+                when (key) {
+                    "BACK" -> runAction { cb -> ActionExecutor.pressBack(cb) }
+                    "HOME" -> runAction { cb -> ActionExecutor.pressHome(cb) }
+                    "RECENTS" -> runAction { cb -> ActionExecutor.pressRecents(cb) }
+                    "ENTER" -> withContext(Dispatchers.Main) { pressEnter() }
+                    else -> throw ConnectorException(
+                        ConnectorErrors.INVALID_PARAMS,
+                        "key must be BACK, HOME, RECENTS or ENTER",
+                    )
+                }
             }
+        } finally {
+            ConnectorSnapshot.invalidate()
         }
         return JSONObject().apply {
             put("ok", ok)
@@ -360,8 +410,12 @@ class ConnectorSession(
             AppText.t("Запуск приложения: {0}").replace("{0}", pkg),
             ConnectorAuthPayload.grantKey("app.launch", pkg),
         )
-        val ok = actionMutex.withLock {
-            runAction { cb -> ActionExecutor.launchApp(context, pkg, cb) }
+        val ok = try {
+            actionMutex.withLock {
+                runAction { cb -> ActionExecutor.launchApp(context, pkg, cb) }
+            }
+        } finally {
+            ConnectorSnapshot.invalidate()
         }
         return JSONObject().apply {
             put("ok", ok)
@@ -384,28 +438,24 @@ class ConnectorSession(
                 "shell.exec is disabled on this device",
             )
         }
+        requireUnlocked()
         requireSnapshot(params)
         val command = params.optString("command", "")
-        ConnectorPolicy.validateShellCommand(command)
+        val argv = ConnectorShell.parse(command)
+        ConnectorShell.validate(argv)
         val timeout = params.optLong("timeoutMs", 15000L).coerceIn(1000L, 25000L)
         approve(
             "shell.exec",
             AppText.t("Shell-команда: {0}").replace("{0}", command.take(200)),
             ConnectorAuthPayload.grantKey("shell.exec", command),
+            allowSession = false,
         )
-        var process: Process? = null
         val result = try {
-            runInterruptible(Dispatchers.IO) {
-                ActionExecutor.shellPlain(
-                    command,
-                    timeout,
-                    maxChars = 16000,
-                    onStart = { process = it },
-                )
+            withContext(Dispatchers.IO) {
+                ConnectorShell.exec(context.filesDir, argv, timeout)
             }
-        } catch (e: CancellationException) {
-            process?.destroyForcibly()
-            throw e
+        } finally {
+            ConnectorSnapshot.invalidate()
         }
         return JSONObject().apply {
             put("stdout", result.stdout)
@@ -454,6 +504,14 @@ class ConnectorSession(
                 "Input control is disabled on this device",
             )
         }
+        val pkg = currentPackage()
+        if (ConnectorInputPolicy.isBlocked(pkg, ConnectorSettings.inputBlockedPackages)) {
+            throw ConnectorException(
+                ConnectorErrors.FORBIDDEN,
+                "Input is blocked for package $pkg",
+                details = JSONObject().put("package", pkg),
+            )
+        }
     }
 
     private fun requireSnapshot(params: JSONObject) {
@@ -467,19 +525,25 @@ class ConnectorSession(
     }
 
     private fun requireUnlocked() {
+        if (ConnectorSettings.allowWhileLocked) return
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (keyguard?.isKeyguardLocked == true) {
             throw ConnectorException(
                 ConnectorErrors.DEVICE_LOCKED,
-                "Device is locked; unlock it before sending input",
+                "Device is locked; unlock it or enable allow-while-locked",
                 retryable = true,
             )
         }
     }
 
-    private suspend fun approve(method: String, detail: String, grantKey: String = method) {
+    private suspend fun approve(
+        method: String,
+        detail: String,
+        grantKey: String = method,
+        allowSession: Boolean = true,
+    ) {
         val started = System.currentTimeMillis()
-        val decision = ConnectorApprovals.request(context, method, detail, grantKey)
+        val decision = ConnectorApprovals.request(context, method, detail, grantKey, allowSession)
         ConnectorAudit.logApproval(
             method,
             decision,
@@ -525,6 +589,12 @@ class ConnectorSession(
     }
 
     private suspend fun capturePng(): ByteArray {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            throw ConnectorException(
+                ConnectorErrors.UNSUPPORTED,
+                "screen.capture requires Android 11 (API 30) or newer",
+            )
+        }
         val service = LldroidAccessibilityService.instance
             ?: throw ConnectorException(
                 ConnectorErrors.ACCESSIBILITY_UNAVAILABLE,

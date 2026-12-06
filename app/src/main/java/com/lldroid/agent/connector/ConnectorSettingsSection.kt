@@ -1,7 +1,5 @@
 package com.lldroid.agent.connector
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +42,10 @@ fun ConnectorSettingsSection() {
     var enabled by remember { mutableStateOf(ConnectorSettings.enabled) }
     var allowInput by remember { mutableStateOf(ConnectorSettings.allowInput) }
     var allowShell by remember { mutableStateOf(ConnectorSettings.allowShell) }
+    var allowWhileLocked by remember { mutableStateOf(ConnectorSettings.allowWhileLocked) }
+    var inputBlockedText by remember {
+        mutableStateOf(ConnectorSettings.inputBlockedPackages.joinToString(","))
+    }
     var pairingCode by remember { mutableStateOf(ConnectorSettings.currentPairingCode()) }
     var hasToken by remember { mutableStateOf(ConnectorSettings.hasToken) }
 
@@ -161,24 +163,6 @@ fun ConnectorSettingsSection() {
         ) {
             Text(AppText.t("Новый код"))
         }
-        if (pairingCode.isNotBlank()) {
-            TextButton(
-                onClick = {
-                    val clipboard =
-                        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(
-                        ClipData.newPlainText("LLDroid pairing code", pairingCode),
-                    )
-                    Toast.makeText(
-                        context,
-                        AppText.t("Код скопирован"),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                },
-            ) {
-                Text(AppText.t("Скопировать"))
-            }
-        }
     }
     Text(
         if (hasToken) {
@@ -217,6 +201,23 @@ fun ConnectorSettingsSection() {
             ConnectorSettings.allowInput = it
         },
     )
+    OutlinedTextField(
+        value = inputBlockedText,
+        onValueChange = { value ->
+            inputBlockedText = value
+            ConnectorSettings.inputBlockedPackages = value
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(AppText.t("Пакеты без ввода (через запятую)")) },
+        supportingText = {
+            Text(AppText.t("SystemUI заблокирован по умолчанию."))
+        },
+        singleLine = true,
+    )
     SwitchRow(
         title = AppText.t("Разрешить shell"),
         description = AppText.t("Обычный shell без root/Shizuku. Опасные команды блокируются."),
@@ -224,6 +225,17 @@ fun ConnectorSettingsSection() {
         onCheckedChange = {
             allowShell = it
             ConnectorSettings.allowShell = it
+        },
+    )
+    SwitchRow(
+        title = AppText.t("Разрешить при заблокированном экране"),
+        description = AppText.t(
+            "Чтение, скриншоты и shell при заблокированном экране. По умолчанию выключено.",
+        ),
+        checked = allowWhileLocked,
+        onCheckedChange = {
+            allowWhileLocked = it
+            ConnectorSettings.allowWhileLocked = it
         },
     )
 
