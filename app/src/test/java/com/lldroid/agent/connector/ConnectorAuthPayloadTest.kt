@@ -39,8 +39,16 @@ class ConnectorAuthPayloadTest {
     }
 
     @Test
-    fun emptyScopesMeanBackwardCompatible() {
-        assertTrue(ConnectorAuthPayload.hasScope(emptySet(), "input"))
+    fun initialAuthRequiresTokenUnlessDeviceAlreadyHasOne() {
+        assertTrue(ConnectorAuthPayload.initialTokenRequired(false, false, ""))
+        assertFalse(ConnectorAuthPayload.initialTokenRequired(false, true, ""))
+        assertFalse(ConnectorAuthPayload.initialTokenRequired(true, false, ""))
+        assertFalse(ConnectorAuthPayload.initialTokenRequired(false, false, "tok"))
+    }
+
+    @Test
+    fun emptyScopesMeanNoPermission() {
+        assertFalse(ConnectorAuthPayload.hasScope(emptySet(), "input"))
         assertTrue(ConnectorAuthPayload.hasScope(setOf("read", "input"), "input"))
         assertFalse(ConnectorAuthPayload.hasScope(setOf("read"), "input"))
     }

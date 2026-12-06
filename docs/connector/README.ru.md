@@ -58,11 +58,15 @@ python -m venv .venv
 pip install -e .
 
 # Сопряжение (код с телефона)
-lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector pair --port 8765 --pairing-code 123456 \
+  --scopes read,input,shell --token-ttl-hours 24
 
 # Проверка
 lldroid-connector probe --port 8765
 ```
+
+По умолчанию токен read-only; `--scopes` добавляет `input`/`shell`,
+`--token-ttl-hours` задаёт TTL.
 
 Токен сохраняется в `~/.lldroid/connector.json` с правами `0600`.
 Дальше код не нужен: хост предъявляет токен при каждом подключении.
@@ -107,8 +111,9 @@ lldroid-connector serve --bind 127.0.0.1 --port 8765
 
 - Pairing-код одноразовый, действует 5 минут; хост проверяет код и `deviceId`
   до выдачи токена.
-- Токен выпускает хост: TTL 7 дней, scopes `read`/`input`/`shell`. Устройство
-  хранит токен в Android Keystore, хост — только SHA-256 hash.
+- Токен выпускает хост: TTL 24 часа (настраивается), scope по умолчанию `read`;
+  `input`/`shell` включаются явно. Устройство хранит токен в Android Keystore,
+  хост — только SHA-256 hash и коммитит его после ACK от устройства.
 - Хост присылает только `nonce`; pairing code и токен идут от устройства.
   Неудачные handshake rate-limited и закрываются сразу.
 - По умолчанию хост слушает `127.0.0.1`; вне loopback обязателен TLS.
@@ -146,7 +151,7 @@ ruff check connector/python
 mypy connector/python/lldroid_connector
 ```
 
-24 integration-теста с mock-устройством: no-secret first frame, неверный
-pairing, token poisoning, expiry, rotation, concurrent handshake, Origin/TLS,
-CLI redaction, host-issued token round-trip, `BUSY`, отмена, устаревший
-snapshot, превышение размера артефакта и reconnect.
+30 integration-тестов с mock-устройством: no-secret first frame, неверный
+pairing, token poisoning, expiry, rotation, ACK durability, read-only scopes,
+concurrent handshake, Origin/TLS, CLI redaction, host-issued token round-trip,
+`BUSY`, отмена, устаревший snapshot, превышение размера артефакта и reconnect.

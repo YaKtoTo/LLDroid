@@ -85,10 +85,7 @@
       "required": ["jsonrpc", "method"],
       "properties": {
         "jsonrpc": { "const": "2.0" },
-        "method": {
-          "type": "string",
-          "pattern": "^(event\\..+|connector\\.authenticated)$"
-        },
+        "method": { "type": "string", "pattern": "^event\\." },
         "params": { "type": "object" }
       },
       "additionalProperties": false
@@ -152,6 +149,14 @@
         "deviceToken": { "type": "string", "minLength": 8, "maxLength": 256 },
         "expiresAt": { "type": "string", "format": "date-time" },
         "scopes": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "authenticatedResult": {
+      "type": "object",
+      "required": ["saved"],
+      "properties": {
+        "saved": { "type": "boolean" }
       },
       "additionalProperties": false
     },

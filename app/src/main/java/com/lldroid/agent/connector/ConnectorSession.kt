@@ -80,8 +80,8 @@ class ConnectorSession(
             put("protocolVersion", ConnectorProtocol.VERSION)
             put("deviceId", ConnectorSettings.deviceId)
             put("deviceName", ConnectorSettings.deviceName)
-            put("capabilities", capabilities())
-            put("permissions", permissions())
+            put("capabilities", capabilities(scoped = false))
+            put("permissions", permissions(scoped = false))
             put("limits", limits())
             put("nonce", nonce)
             put("auth", auth)
@@ -100,17 +100,21 @@ class ConnectorSession(
     private fun hasScope(scope: String): Boolean =
         ConnectorAuthPayload.hasScope(ConnectorSettings.tokenScopes, scope)
 
-    fun capabilities(): JSONArray {
+    fun capabilities(scoped: Boolean = true): JSONArray {
         val list = mutableListOf(
-            "ui.snapshot",
-            "screen.capture",
-            "device.info",
-            "app.current",
-            "artifact.read",
             "connector.ping",
             "connector.getCapabilities",
         )
-        if (ConnectorSettings.allowInput && hasScope("input")) {
+        if (!scoped || hasScope("read")) {
+            list += listOf(
+                "ui.snapshot",
+                "screen.capture",
+                "device.info",
+                "app.current",
+                "artifact.read",
+            )
+        }
+        if (ConnectorSettings.allowInput && (!scoped || hasScope("input"))) {
             list += listOf(
                 "input.tap",
                 "input.longPress",
@@ -120,14 +124,21 @@ class ConnectorSession(
                 "app.launch",
             )
         }
-        if (ConnectorSettings.allowShell && hasScope("shell")) list += "shell.exec"
+        if (ConnectorSettings.allowShell && (!scoped || hasScope("shell"))) {
+            list += "shell.exec"
+        }
         return JSONArray(list)
     }
 
-    fun permissions(): JSONArray {
-        val list = mutableListOf("accessibility.read")
-        if (ConnectorSettings.allowInput && hasScope("input")) list += "accessibility.actions"
-        if (ConnectorSettings.allowShell && hasScope("shell")) list += "shell.exec"
+    fun permissions(scoped: Boolean = true): JSONArray {
+        val list = mutableListOf<String>()
+        if (!scoped || hasScope("read")) list += "accessibility.read"
+        if (ConnectorSettings.allowInput && (!scoped || hasScope("input"))) {
+            list += "accessibility.actions"
+        }
+        if (ConnectorSettings.allowShell && (!scoped || hasScope("shell"))) {
+            list += "shell.exec"
+        }
         return JSONArray(list)
     }
 
@@ -178,6 +189,7 @@ class ConnectorSession(
     }
 
     private fun deviceInfo(): JSONObject {
+        requireRead()
         val metrics = context.resources.displayMetrics
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val version = try {
@@ -211,6 +223,7 @@ class ConnectorSession(
     }
 
     private fun uiSnapshot(params: JSONObject): JSONObject {
+        requireRead()
         val includeInvisible = params.optBoolean("includeInvisible", false)
         val maxNodes = params.optInt("maxNodes", 200)
         val focusedPackage = params.optString("focusedPackage", "").ifBlank { null }
@@ -218,6 +231,7 @@ class ConnectorSession(
     }
 
     private suspend fun screenCapture(params: JSONObject): JSONObject {
+        requireRead()
         val png = capturePng()
         if (png.size > ConnectorProtocol.MAX_SCREENSHOT_BYTES) {
             throw ConnectorException(
@@ -351,9 +365,12 @@ class ConnectorSession(
         }
     }
 
-    private fun appCurrent(): JSONObject = JSONObject().apply {
-        put("package", currentPackage())
-        put("activity", JSONObject.NULL)
+    private fun appCurrent(): JSONObject {
+        requireRead()
+        return JSONObject().apply {
+            put("package", currentPackage())
+            put("activity", JSONObject.NULL)
+        }
     }
 
     private suspend fun shellExec(params: JSONObject): JSONObject {
@@ -395,6 +412,7 @@ class ConnectorSession(
     }
 
     private fun artifactRead(params: JSONObject): JSONObject {
+        requireRead()
         val id = params.optString("id", "")
         if (id.isBlank()) {
             throw ConnectorException(ConnectorErrors.INVALID_PARAMS, "id is required")
@@ -412,6 +430,15 @@ class ConnectorSession(
             put("nextOffset", chunk.nextOffset)
             put("eof", chunk.eof)
             put("dataBase64", android.util.Base64.encodeToString(chunk.data, android.util.Base64.NO_WRAP))
+        }
+    }
+
+    private fun requireRead() {
+        if (!hasScope("read")) {
+            throw ConnectorException(
+                ConnectorErrors.CAPABILITY_DISABLED,
+                "Read access is not granted by the token scopes",
+            )
         }
     }
 

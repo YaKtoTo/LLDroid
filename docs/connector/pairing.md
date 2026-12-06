@@ -52,13 +52,18 @@ host-issued токена устройство не выполнит ни одн�
 ```bash
 cd connector/python
 pip install -e .
-lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector pair --port 8765 --pairing-code 123456 \
+  --scopes read,input,shell --token-ttl-hours 24
 ```
 
+По умолчанию токен read-only; `--scopes` добавляет `input`/`shell`.
+`--token-ttl-hours` задаёт TTL.
+
 6. Устройство присылает код в `auth`; хост проверяет код и `deviceId`, выпускает
-   токен и отправляет `connector.authenticated`. Устройство сохраняет токен в
-   Keystore, хост — только SHA-256 hash в `~/.lldroid/connector.json` (режим
-   `0600`). Одноразовый код очищается на хосте, дальше используется токен.
+   токен и отправляет `connector.authenticated` как request. Устройство
+   сохраняет токен в Keystore и отвечает `{"saved": true}`; только после ACK
+   хост сохраняет SHA-256 hash в `~/.lldroid/connector.json` (режим `0600`).
+   Одноразовый код очищается на хосте, дальше используется токен.
 7. Включите коннектор на телефоне. Статус должен стать «Подключено».
 8. Проверьте:
 
@@ -79,8 +84,8 @@ Pairing code больше не нужен.
 
 ## Ротация и отзыв
 
-- Ротация: хост выпускает новый токен и присылает его активной сессии в
-  `connector.authenticated`. Старый hash сразу перестаёт действовать.
+- Ротация: хост выпускает новый токен, присылает его активной сессии в
+  `connector.authenticated` и ждёт ACK. Старый hash действует до ACK.
 - Отзыв на устройстве: кнопка «Отозвать токен» удаляет токен из Keystore,
   очищает pairing code, выключает коннектор и закрывает текущую сессию.
 - Отзыв на хосте: удалите `~/.lldroid/connector.json` или вызовите
@@ -90,8 +95,9 @@ Pairing code больше не нужен.
 ## Срок жизни
 
 - Pairing code: 5 минут, одноразовый.
-- Host-issued token: TTL 7 дней, продлевается при активном использовании.
-  Scopes: `read`, `input`, `shell`.
+- Host-issued token: TTL по умолчанию 24 часа (`--token-ttl-hours`),
+  продлевается при активном использовании. Scopes по умолчанию `read`;
+  `input`/`shell` включаются явно (`--scopes read,input,shell`).
 - Сессия: до разрыва соединения или `connector.stop`/локальной остановки.
 
 ## Ошибки

@@ -59,9 +59,12 @@ pytest tests -q
 lldroid-connector pair --port 8765 --pairing-code 123456
 ```
 
-The device issues a token and the host stores it in `~/.lldroid/connector.json`
-with mode `0600`. Pass `--token-file` to use another path. The token can be
-revoked at any time in LLDroid settings.
+The device confirms the host-issued token with an ACK; the host stores only its
+SHA-256 hash in `~/.lldroid/connector.json` with mode `0600`. Pass `--token-file`
+to use another path. Tokens are read-only by default; add
+`--scopes read,input,shell` to allow input and shell, and
+`--token-ttl-hours 24` to change the TTL. The token can be revoked at any time in
+LLDroid settings.
 
 ## CLI
 
@@ -158,9 +161,11 @@ certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 
 - Pairing codes are six digits, one-time, and expire after five minutes; the host
   verifies the code and `deviceId` before issuing anything.
-- Tokens are host-issued with a TTL and `read`/`input`/`shell` scopes. The device
-  stores the token in Android Keystore (AES/GCM); the host stores only its SHA-256
-  hash with `0600` permissions.
+- Tokens are host-issued with a 24-hour TTL (configurable) and read-only scope by
+  default; `input`/`shell` are opt-in via `--scopes`. The device stores the token
+  in Android Keystore (AES/GCM); the host stores only its SHA-256 hash with `0600`
+  permissions and commits it only after the device ACKs
+  `connector.authenticated`.
 - The host sends only a nonce before authentication; it never sends the pairing
   code or token. Failed handshakes are rate-limited and close immediately.
 - The host binds `127.0.0.1` by default and requires TLS off loopback. Browser
@@ -178,9 +183,10 @@ certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 ## Tests
 
 The host adapter is covered by unit and integration tests with a mock device
-(24 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
-rotation, concurrent handshake, Origin/TLS, CLI redaction, host-issued token
-round-trip, BUSY, cancel, stale snapshot, oversized artifact, reconnect):
+(30 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
+rotation, ACK durability, read-only scopes, concurrent handshake, Origin/TLS,
+CLI redaction, host-issued token round-trip, BUSY, cancel, stale snapshot,
+oversized artifact, reconnect):
 
 ```bash
 pytest connector/python/tests -q

@@ -145,7 +145,7 @@ class ConnectorService : Service() {
                 return
             }
             if (method == "connector.authenticated") {
-                handleAuthenticated(webSocket, params)
+                handleAuthenticated(webSocket, id, params)
                 return
             }
             if (!rateLimiter.allow()) {
@@ -328,20 +328,48 @@ class ConnectorService : Service() {
         }
     }
 
-    private fun handleAuthenticated(socket: WebSocket, params: JSONObject) {
+    private fun handleAuthenticated(socket: WebSocket, id: Any?, params: JSONObject) {
         synchronized(sessionLock) {
             val current = session ?: return
             if (sessionSocket !== socket) return
+            if (id == null) {
+                socket.close(4003, "auth ack required")
+                return
+            }
             val wasAuthorized = current.authorized
+            val hadToken = ConnectorSettings.token.isNotBlank()
             val deviceId = params.optString("deviceId", "")
             if (deviceId.isNotBlank() && deviceId != ConnectorSettings.deviceId) {
                 Log.w("LLDroid", "connector: authenticated for a different device")
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Authentication failed"),
+                )
                 socket.close(4003, "unauthorized")
                 return
             }
             val token = params.optString("deviceToken", "")
             val expiresAt = params.optString("expiresAt", "")
             val scopes = ConnectorAuthPayload.parseScopes(params.optJSONArray("scopes"))
+            if (expiresAt.isBlank()) {
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.INVALID_PARAMS, "expiresAt is required"),
+                )
+                socket.close(4003, "unauthorized")
+                return
+            }
+            if (ConnectorAuthPayload.initialTokenRequired(wasAuthorized, hadToken, token)) {
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Token is required"),
+                )
+                socket.close(4003, "unauthorized")
+                return
+            }
             try {
                 if (token.isNotBlank()) {
                     ConnectorSettings.storeToken(token, expiresAt, scopes)
@@ -351,9 +379,15 @@ class ConnectorService : Service() {
                 }
             } catch (e: Exception) {
                 Log.w("LLDroid", "connector: failed to store host token: ${e.message}")
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.INTERNAL, "Failed to store the token"),
+                )
                 socket.close(1011, "token store failed")
                 return
             }
+            sendResult(socket, id, JSONObject().put("saved", true))
             current.markAuthorized()
             if (wasAuthorized) {
                 current.onTokenUpdated()

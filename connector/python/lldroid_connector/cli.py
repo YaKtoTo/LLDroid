@@ -32,6 +32,17 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument("--token-file", default=None, help="Device token file (0600)")
     common.add_argument("--pairing-code", default=None, help="One-time code from LLDroid")
     common.add_argument("--timeout", type=float, default=120.0, help="Wait for device, seconds")
+    common.add_argument(
+        "--scopes",
+        default="read",
+        help="Comma-separated token scopes: read,input,shell (default: read)",
+    )
+    common.add_argument(
+        "--token-ttl-hours",
+        type=float,
+        default=24.0,
+        help="Host-issued token TTL in hours (default: 24)",
+    )
     common.add_argument("--certfile", default=None, help="TLS certificate for wss://")
     common.add_argument("--keyfile", default=None, help="TLS private key for wss://")
 
@@ -76,12 +87,20 @@ def _make_host(args: argparse.Namespace) -> ConnectorHost:
                 "No device token and no --pairing-code. Open LLDroid → Settings → "
                 "Connector, generate a code and pass it with --pairing-code.",
             )
+    scopes = [item.strip() for item in str(args.scopes).split(",") if item.strip()]
+    unknown = set(scopes) - {"read", "input", "shell"}
+    if unknown or not scopes:
+        raise SystemExit(f"Unknown scopes: {', '.join(sorted(unknown)) or '(empty)'}")
+    if args.token_ttl_hours <= 0:
+        raise SystemExit("--token-ttl-hours must be positive")
     return ConnectorHost(
         host=args.bind,
         port=args.port,
         token_file=args.token_file,
         pairing_code=args.pairing_code,
         ssl_context=_ssl_context(args),
+        scopes=scopes,
+        token_ttl_seconds=int(args.token_ttl_hours * 3600),
     )
 
 

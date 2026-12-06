@@ -14,8 +14,13 @@ object ConnectorAuthPayload {
         if (deviceToken.isNotBlank()) put("deviceToken", deviceToken)
     }
 
-    fun hasScope(scopes: Set<String>, scope: String): Boolean =
-        scopes.isEmpty() || scope in scopes
+    fun initialTokenRequired(
+        wasAuthorized: Boolean,
+        hadToken: Boolean,
+        token: String,
+    ): Boolean = !wasAuthorized && !hadToken && token.isBlank()
+
+    fun hasScope(scopes: Set<String>, scope: String): Boolean = scope in scopes
 
     fun parseScopes(scopes: JSONArray?): Set<String> {
         if (scopes == null) return emptySet()

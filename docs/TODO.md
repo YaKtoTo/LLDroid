@@ -7,7 +7,8 @@
 
 > Отложено до появления внешнего агента-клиента: коннектор open source, но сценарии с двумя клиентами пока не на чем прогнать.
 
-- [x] P0 auth: challenge-response hello, host-issued token, hash/TTL/scopes, rotation/revoke, bind 127.0.0.1, TLS вне loopback, Origin allowlist, auth rate limit/lockout, secret scan. Проверено на устройстве.
+- [x] P0 auth: challenge-response hello, host-issued token, hash/TTL/scopes, ACK перед коммитом, rotation/revoke, bind 127.0.0.1, TLS вне loopback, Origin allowlist, auth rate limit/lockout, secret scan. Проверено на устройстве.
+- [x] Live-проверка ACK и read-only scopes: pairing, ping/snapshot, `tap` → `CAPABILITY_DISABLED`, rotation → input/shell, reconnect с новым токеном.
 - [ ] Approval grants: очищать `grants` на disconnect/stop/revoke/новый hello; убрать полное отключение approval для shell/app launch.
 - [ ] Reconnect race: сбрасывать `session`/`sessionSocket` в `connect()`, не отдавать `BUSY` новому hello из-за старой сессии.
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
