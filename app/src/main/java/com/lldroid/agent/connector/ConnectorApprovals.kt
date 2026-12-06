@@ -46,7 +46,7 @@ object ConnectorApprovals {
     private const val GRANT_MS = 5 * 60_000L
 
     private val waiters = mutableMapOf<String, CompletableDeferred<String>>()
-    private val grants = mutableMapOf<String, Long>()
+    private val grants = ConnectorApprovalGrants()
     private var nextNotificationId = NOTIFICATION_BASE
 
     /** Текущий запрос для диалога внутри приложения. */
@@ -68,12 +68,13 @@ object ConnectorApprovals {
         }
     }
 
-    suspend fun request(context: Context, method: String, detail: String): String {
-        if (!ConnectorSettings.requireApproval) return ALLOW
-        synchronized(grants) {
-            val until = grants[method] ?: 0L
-            if (until > System.currentTimeMillis()) return ALLOW
-        }
+    suspend fun request(
+        context: Context,
+        method: String,
+        detail: String,
+        grantKey: String = method,
+    ): String {
+        if (grants.isGranted(grantKey)) return ALLOW
         val id = UUID.randomUUID().toString()
         Log.d("LLDroid", "connector: approval $id requested for $method")
         val waiter = CompletableDeferred<String>()
@@ -90,7 +91,7 @@ object ConnectorApprovals {
         try {
             val decision = withTimeoutOrNull(TIMEOUT_MS) { waiter.await() }
             if (decision == ALLOW_SESSION) {
-                synchronized(grants) { grants[method] = System.currentTimeMillis() + GRANT_MS }
+                grants.grant(grantKey, GRANT_MS)
             }
             return decision ?: TIMEOUT
         } finally {
@@ -107,6 +108,7 @@ object ConnectorApprovals {
 
     /** Отмена всех ожидающих подтверждений (разрыв, stop, cancel команды). */
     fun cancelAll() {
+        grants.clear()
         val all = synchronized(waiters) {
             val copy = waiters.values.toList()
             waiters.clear()

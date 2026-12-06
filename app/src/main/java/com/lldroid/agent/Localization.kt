@@ -353,11 +353,6 @@ object AppText {
         "Разрешить shell" to "Allow shell",
         "Обычный shell без root/Shizuku. Опасные команды блокируются." to
             "Plain shell without root/Shizuku. Dangerous commands are blocked.",
-        "Подтверждать опасные действия" to "Confirm dangerous actions",
-        "Shell и запуск приложений требуют подтверждения в уведомлении " +
-            "или диалоге. Можно разрешить на 5 минут." to
-            "Shell and app launches require confirmation in a notification " +
-            "or dialog. You can allow them for 5 minutes.",
         "Подтверждение действий коннектора" to "Connector action confirmation",
         "Запросы внешнего агента на опасные действия" to
             "External agent requests for dangerous actions",

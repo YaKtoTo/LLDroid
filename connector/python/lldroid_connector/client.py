@@ -1,8 +1,9 @@
 """Reference host adapter and JSON-RPC client for LLDroid Connector Protocol 0.1.
 
-The Android device opens an outgoing WebSocket to this host. The host then
-authenticates the device with a stored token or a one-time pairing code and
-exposes typed commands to the external agent. No planning loop lives here.
+The Android device opens an outgoing WebSocket to this host. The host sends a
+one-time nonce; the device proves a pairing code or its host-issued token; only
+then does the host issue a scoped token and expose typed commands. The host never
+sends the pairing code or token. No planning loop lives here.
 """
 
 from __future__ import annotations
@@ -11,10 +12,15 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import hmac
 import json
 import os
+import secrets
 import stat
-from collections.abc import Awaitable, Callable
+import time
+from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +43,11 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 ARTIFACT_CHUNK = 256 * 1024
 PROTOCOL_VERSION = "0.1"
+TOKEN_TTL_SECONDS = 24 * 60 * 60
+TOKEN_RENEW_WINDOW = 6 * 60 * 60
+TOKEN_SCOPES = ("read",)
+HELLO_TIMEOUT_SECONDS = 10.0
+PAIRING_CODE_TTL_SECONDS = 5 * 60.0
 
 EventCallback = Callable[[Event], Awaitable[None] | None]
 
@@ -45,36 +56,226 @@ def _default_token_path() -> Path:
     return Path.home() / ".lldroid" / "connector.json"
 
 
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def _record_public(record: dict[str, Any]) -> dict[str, Any]:
+    result = dict(record)
+    result["expiresAt"] = _iso(float(record["expires_at"]))
+    return result
+
+
 class TokenStore:
-    """Stores the device token outside the source tree with 0600 permissions."""
+    """Stores a hash of the host-issued device token with 0600 permissions.
+
+    The plaintext token is only known to the device. A legacy plaintext token
+    file is migrated to a hash on the first load.
+    """
 
     def __init__(self, path: str | Path | None = None) -> None:
-        self.path = Path(path).expanduser() if path else _default_token_path()
+        self.path = Path(path).expanduser().resolve() if path else _default_token_path()
 
     def load(self) -> dict[str, Any]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        if "token" in data:
+            legacy = str(data.pop("token"))
+            if not data.get("token_hash"):
+                data["token_hash"] = _hash_token(legacy)
+                data.setdefault("device_id", "")
+                data.setdefault("url", "")
+                data.setdefault("scopes", list(TOKEN_SCOPES))
+                data.setdefault("expires_at", time.time() + TOKEN_TTL_SECONDS)
+                data.setdefault("ttl_seconds", TOKEN_TTL_SECONDS)
+            self._write(data)
+        return data
 
-    def save(self, token: str, device_id: str, url: str) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(self.path.parent, stat.S_IRWXU)
-        payload = {
-            "token": token,
+    def _write(self, payload: dict[str, Any]) -> None:
+        parent = self.path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        # Only the default ~/.lldroid directory is chmodded. A user-provided
+        # --token-file must not change permissions of its parent directory.
+        if parent == _default_token_path().parent:
+            with contextlib.suppress(OSError):
+                os.chmod(parent, stat.S_IRWXU)
+        tmp = self.path.with_name(f".{self.path.name}.{secrets.token_hex(4)}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+            with contextlib.suppress(OSError):
+                os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+            os.replace(tmp, self.path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
+
+    def save(
+        self,
+        token: str,
+        device_id: str,
+        url: str,
+        *,
+        scopes: Sequence[str] | None = None,
+        expires_at: float | None = None,
+        ttl_seconds: int = TOKEN_TTL_SECONDS,
+    ) -> None:
+        self._write(
+            {
+                "device_id": device_id,
+                "token_hash": _hash_token(token),
+                "scopes": sorted(scopes or TOKEN_SCOPES),
+                "expires_at": float(expires_at or time.time() + ttl_seconds),
+                "ttl_seconds": int(ttl_seconds),
+                "url": url,
+            },
+        )
+
+    def make_token(
+        self,
+        device_id: str,
+        url: str,
+        *,
+        scopes: Sequence[str] | None = None,
+        ttl: int = TOKEN_TTL_SECONDS,
+    ) -> tuple[str, dict[str, Any]]:
+        token = secrets.token_urlsafe(32)
+        expires_at = time.time() + ttl
+        record = {
             "device_id": device_id,
+            "scopes": sorted(scopes or TOKEN_SCOPES),
+            "expires_at": expires_at,
+            "ttl_seconds": int(ttl),
             "url": url,
         }
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload), encoding="utf-8")
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(tmp, self.path)
+        return token, _record_public(record)
+
+    def issue(
+        self,
+        device_id: str,
+        url: str,
+        *,
+        scopes: Sequence[str] | None = None,
+        ttl: int = TOKEN_TTL_SECONDS,
+    ) -> tuple[str, dict[str, Any]]:
+        token, record = self.make_token(device_id, url, scopes=scopes, ttl=ttl)
+        self.save(
+            token,
+            device_id,
+            url,
+            scopes=record["scopes"],
+            expires_at=record["expires_at"],
+            ttl_seconds=record["ttl_seconds"],
+        )
+        return token, record
+
+    def verify(
+        self,
+        token: str,
+        device_id: str,
+        *,
+        renew: bool = True,
+    ) -> dict[str, Any]:
+        record = self.load()
+        stored_hash = str(record.get("token_hash", ""))
+        if not stored_hash or not hmac.compare_digest(stored_hash, _hash_token(token)):
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        if not hmac.compare_digest(str(record.get("device_id", "")), device_id):
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        record.setdefault("scopes", list(TOKEN_SCOPES))
+        record.setdefault("ttl_seconds", TOKEN_TTL_SECONDS)
+        expires_at = float(record.get("expires_at", 0))
+        now = time.time()
+        if expires_at <= now:
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        ttl = int(record.get("ttl_seconds", TOKEN_TTL_SECONDS))
+        if renew and expires_at - now < min(TOKEN_RENEW_WINDOW, ttl // 2):
+            record["expires_at"] = now + ttl
+            self._write(record)
+        return _record_public(record)
+
+    def rotate(
+        self,
+        device_id: str,
+        url: str,
+        *,
+        scopes: Sequence[str] | None = None,
+        ttl: int | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        current = self.load()
+        effective_scopes = scopes or current.get("scopes") or list(TOKEN_SCOPES)
+        effective_ttl = int(ttl or current.get("ttl_seconds") or TOKEN_TTL_SECONDS)
+        token, record = self.make_token(
+            device_id,
+            url,
+            scopes=effective_scopes,
+            ttl=effective_ttl,
+        )
+        self.save(
+            token,
+            device_id,
+            url,
+            scopes=record["scopes"],
+            expires_at=record["expires_at"],
+            ttl_seconds=record["ttl_seconds"],
+        )
+        return token, record
+
+    def revoke(self) -> None:
+        self.clear()
 
     def clear(self) -> None:
         with contextlib.suppress(FileNotFoundError):
             self.path.unlink()
+
+
+class AuthLimiter:
+    """Global failed-handshake limiter with a temporary lockout."""
+
+    def __init__(
+        self,
+        *,
+        max_failures: int = 5,
+        window_seconds: float = 60.0,
+        lockout_seconds: float = 300.0,
+    ) -> None:
+        self.max_failures = max_failures
+        self.window_seconds = window_seconds
+        self.lockout_seconds = lockout_seconds
+        self._failures: dict[str, deque[float]] = defaultdict(deque)
+        self._locked_until: dict[str, float] = {}
+
+    def is_locked(self, key: str) -> bool:
+        now = time.monotonic()
+        until = self._locked_until.get(key, 0.0)
+        if until <= now:
+            self._locked_until.pop(key, None)
+            return False
+        return True
+
+    def fail(self, key: str) -> None:
+        now = time.monotonic()
+        failures = self._failures[key]
+        failures.append(now)
+        while failures and failures[0] <= now - self.window_seconds:
+            failures.popleft()
+        if len(failures) >= self.max_failures:
+            self._locked_until[key] = now + self.lockout_seconds
+            failures.clear()
+
+    def success(self, key: str) -> None:
+        self._failures.pop(key, None)
+        self._locked_until.pop(key, None)
 
 
 class DeviceSession:
@@ -88,6 +289,8 @@ class DeviceSession:
         event_handler: EventCallback | None = None,
         client_name: str = "lldroid-python",
         client_version: str = "0.1.0",
+        scopes: Sequence[str] = TOKEN_SCOPES,
+        token_ttl_seconds: int = TOKEN_TTL_SECONDS,
     ) -> None:
         self._ws = websocket
         self._store = store
@@ -95,12 +298,20 @@ class DeviceSession:
         self._event_handler = event_handler
         self._client_name = client_name
         self._client_version = client_version
+        self._scopes = tuple(scopes)
+        self._token_ttl_seconds = int(token_ttl_seconds)
         self._next_id = 0
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._send_lock = asyncio.Lock()
         self._closed = False
         self._events: asyncio.Queue[Event] = asyncio.Queue()
         self.info: HelloResult | None = None
+        self._raw_info: HelloResult | None = None
+        self.paired = False
+        self.scopes: tuple[str, ...] = ()
+        self._hello_started = False
+        self._nonce = ""
+        self._nonce_expires = 0.0
         self._reader_task = asyncio.create_task(self._reader())
 
     @property
@@ -114,23 +325,144 @@ class DeviceSession:
     async def hello(
         self,
         *,
-        token: str | None = None,
         pairing_code: str | None = None,
+        expected_device_id: str | None = None,
     ) -> HelloResult:
+        if self._hello_started:
+            raise ConnectorError("BUSY", "Handshake already started")
+        self._hello_started = True
+        nonce = secrets.token_urlsafe(32)
+        self._nonce = nonce
+        self._nonce_expires = time.monotonic() + HELLO_TIMEOUT_SECONDS
         params: dict[str, Any] = {
             "protocolVersion": PROTOCOL_VERSION,
             "clientName": self._client_name,
             "clientVersion": self._client_version,
+            "nonce": nonce,
         }
-        if pairing_code:
-            params["pairingCode"] = pairing_code
-        elif token:
-            params["deviceToken"] = token
-        result = await self.request("connector.hello", params)
-        self.info = HelloResult.from_dict(result)
-        if self.info.device_token:
-            self._store.save(self.info.device_token, self.info.device_id, self._host_url)
+        result = await self.request(
+            "connector.hello",
+            params,
+            timeout=HELLO_TIMEOUT_SECONDS,
+        )
+        if time.monotonic() > self._nonce_expires:
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        if not hmac.compare_digest(str(result.get("nonce", "")), nonce):
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        if str(result.get("protocolVersion", "")) != PROTOCOL_VERSION:
+            raise ConnectorError("UNSUPPORTED", "Unsupported protocol version")
+        device_id = str(result.get("deviceId", "")).strip()
+        if not device_id:
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        if expected_device_id and not hmac.compare_digest(expected_device_id, device_id):
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        auth = result.get("auth") or {}
+        if not isinstance(auth, dict):
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        code = str(auth.get("pairingCode", ""))
+        presented = str(auth.get("deviceToken", ""))
+        token_value: str | None = None
+        record: dict[str, Any] | None = None
+        pairing = bool(
+            pairing_code
+            and code
+            and hmac.compare_digest(code, pairing_code)
+        )
+        if pairing:
+            token_value, record = self._store.make_token(
+                device_id,
+                self._host_url,
+                scopes=self._scopes,
+                ttl=self._token_ttl_seconds,
+            )
+        elif presented:
+            # Renew the expiry before sending it so the device receives the new
+            # value; only the TTL changes here, not the token hash.
+            record = self._store.verify(presented, device_id, renew=True)
+        if record is None:
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        params_out: dict[str, Any] = {
+            "deviceId": device_id,
+            "expiresAt": record["expiresAt"],
+            "scopes": list(record["scopes"]),
+        }
+        if token_value is not None:
+            params_out["deviceToken"] = token_value
+        ack = await self.request(
+            "connector.authenticated",
+            params_out,
+            timeout=5.0,
+        )
+        if not bool(ack.get("saved", False)):
+            raise ConnectorError("UNAUTHORIZED", "Device did not confirm the token")
+        if token_value is not None:
+            self._store.save(
+                token_value,
+                device_id,
+                self._host_url,
+                scopes=record["scopes"],
+                expires_at=record["expires_at"],
+                ttl_seconds=record["ttl_seconds"],
+            )
+            self.paired = True
+        self._raw_info = HelloResult.from_dict(result)
+        self.info = self._filter_info(
+            self._raw_info,
+            tuple(record["scopes"]),
+        )
+        self.scopes = tuple(str(item) for item in record["scopes"])
         return self.info
+
+    @staticmethod
+    def _filter_info(info: HelloResult, scopes: Sequence[str]) -> HelloResult:
+        allowed = set(scopes)
+        read_caps = {
+            "ui.snapshot",
+            "screen.capture",
+            "device.info",
+            "app.current",
+            "artifact.read",
+        }
+        capabilities = []
+        for capability in info.capabilities:
+            if capability in read_caps and "read" not in allowed:
+                continue
+            if (
+                (capability.startswith("input.") or capability == "app.launch")
+                and "input" not in allowed
+            ):
+                continue
+            if capability == "shell.exec" and "shell" not in allowed:
+                continue
+            capabilities.append(capability)
+        permissions = []
+        for permission in info.permissions:
+            if permission == "accessibility.read" and "read" not in allowed:
+                continue
+            if permission == "accessibility.actions" and "input" not in allowed:
+                continue
+            if permission == "shell.exec" and "shell" not in allowed:
+                continue
+            permissions.append(permission)
+        return HelloResult(
+            protocol_version=info.protocol_version,
+            device_id=info.device_id,
+            device_name=info.device_name,
+            capabilities=tuple(capabilities),
+            permissions=tuple(permissions),
+            limits=info.limits,
+        )
+
+    def update_info_scopes(self, scopes: Sequence[str]) -> None:
+        if self._raw_info is None:
+            return
+        self.info = self._filter_info(self._raw_info, scopes)
+        self.scopes = tuple(scopes)
+
+    async def send_notification(self, method: str, params: dict[str, Any]) -> None:
+        await self._ws.send(
+            json.dumps({"jsonrpc": "2.0", "method": method, "params": params}),
+        )
 
     async def request(
         self,
@@ -174,10 +506,6 @@ class DeviceSession:
                 ) from exc
         try:
             return await asyncio.wait_for(future, timeout)
-        except ConnectorError as exc:
-            if exc.code == "UNAUTHORIZED":
-                self._store.clear()
-            raise
         except TimeoutError as exc:
             raise ConnectorError(
                 "TIMEOUT",
@@ -494,13 +822,17 @@ class DeviceSession:
             await self._reader_task
 
 
+def _is_loopback(host: str) -> bool:
+    return host in {"127.0.0.1", "::1", "localhost"} or host.startswith("127.")
+
+
 class ConnectorHost:
     """WebSocket server that accepts one LLDroid device and exposes a session."""
 
     def __init__(
         self,
         *,
-        host: str = "0.0.0.0",
+        host: str = "127.0.0.1",
         port: int = 8765,
         token_file: str | Path | None = None,
         pairing_code: str | None = None,
@@ -508,6 +840,9 @@ class ConnectorHost:
         event_handler: EventCallback | None = None,
         client_name: str = "lldroid-python",
         client_version: str = "0.1.0",
+        allowed_origins: Sequence[str] | None = None,
+        scopes: Sequence[str] | None = None,
+        token_ttl_seconds: int = TOKEN_TTL_SECONDS,
     ) -> None:
         self.host = host
         self.port = port
@@ -517,9 +852,26 @@ class ConnectorHost:
         self.event_handler = event_handler
         self.client_name = client_name
         self.client_version = client_version
+        self.scopes = tuple(scopes or TOKEN_SCOPES)
+        self.token_ttl_seconds = int(token_ttl_seconds)
+        self.allowed_origins = list(
+            allowed_origins
+            if allowed_origins is not None
+            else (
+                "http://localhost",
+                "http://127.0.0.1",
+                "https://localhost",
+                "https://127.0.0.1",
+            )
+        )
         self._server: Server | None = None
         self._sessions: asyncio.Queue[DeviceSession] = asyncio.Queue()
         self._active: DeviceSession | None = None
+        self._handshake_lock = asyncio.Lock()
+        self._auth_limiter = AuthLimiter()
+        self._pairing_code_expires = (
+            time.monotonic() + PAIRING_CODE_TTL_SECONDS if pairing_code else 0.0
+        )
 
     @property
     def active_session(self) -> DeviceSession | None:
@@ -531,6 +883,8 @@ class ConnectorHost:
         return f"{scheme}://{self.host}:{self.port}"
 
     async def start(self) -> None:
+        if self.ssl_context is None and not _is_loopback(self.host):
+            raise ValueError("TLS is required when the connector host is not loopback")
         self._server = await ws_serve(
             self._handle,
             self.host,
@@ -560,45 +914,110 @@ class ConnectorHost:
     async def wait_for_device(self, timeout: float = 120.0) -> DeviceSession:
         return await asyncio.wait_for(self._sessions.get(), timeout)
 
+    async def revoke_token(self) -> None:
+        """Revoke the stored token and drop the active session."""
+        self.token_store.revoke()
+        self.pairing_code = None
+        self._pairing_code_expires = 0.0
+        active = self._active
+        if active is not None:
+            await active.close()
+            self._active = None
+
+    async def rotate_token(self, scopes: Sequence[str] | None = None) -> str:
+        """Rotate the active device token after the device confirms storage."""
+        active = self._active
+        if active is None or active.info is None:
+            raise ConnectorError("BUSY", "No active device to rotate the token for")
+        effective_scopes = tuple(scopes or active.scopes or self.scopes)
+        token, record = self.token_store.make_token(
+            active.info.device_id,
+            self.url,
+            scopes=effective_scopes,
+            ttl=self.token_ttl_seconds,
+        )
+        ack = await active.request(
+            "connector.authenticated",
+            {
+                "deviceId": active.info.device_id,
+                "deviceToken": token,
+                "expiresAt": record["expiresAt"],
+                "scopes": list(record["scopes"]),
+            },
+            timeout=5.0,
+        )
+        if not bool(ack.get("saved", False)):
+            raise ConnectorError("UNAUTHORIZED", "Device did not confirm the token")
+        self.token_store.save(
+            token,
+            active.info.device_id,
+            self.url,
+            scopes=record["scopes"],
+            expires_at=record["expires_at"],
+            ttl_seconds=record["ttl_seconds"],
+        )
+        active.update_info_scopes(tuple(str(item) for item in record["scopes"]))
+        return str(record["expiresAt"])
+
     async def _handle(self, websocket: ServerConnection) -> None:
+        request = getattr(websocket, "request", None)
+        origin = request.headers.get("Origin") if request is not None else None
+        if origin is not None and origin not in self.allowed_origins:
+            await websocket.close(4003, "origin not allowed")
+            return
+        remote = websocket.remote_address[0] if websocket.remote_address else "unknown"
+        if self._auth_limiter.is_locked(remote):
+            await websocket.close(4003, "unauthorized")
+            return
         if self._active is not None and not self._active.closed:
             await websocket.close(4009, "busy")
             return
-        session = DeviceSession(
-            websocket,
-            self.token_store,
-            self.url,
-            self.event_handler,
-            client_name=self.client_name,
-            client_version=self.client_version,
-        )
-        stored = self.token_store.load()
-        try:
-            if self.pairing_code:
-                await session.hello(pairing_code=self.pairing_code)
+        if self._handshake_lock.locked():
+            await websocket.close(4009, "busy")
+            return
+        async with self._handshake_lock:
+            if self._active is not None and not self._active.closed:
+                await websocket.close(4009, "busy")
+                return
+            session = DeviceSession(
+                websocket,
+                self.token_store,
+                self.url,
+                self.event_handler,
+                client_name=self.client_name,
+                client_version=self.client_version,
+                scopes=self.scopes,
+                token_ttl_seconds=self.token_ttl_seconds,
+            )
+            stored = self.token_store.load()
+            pairing_code = self.pairing_code
+            if pairing_code and time.monotonic() > self._pairing_code_expires:
+                pairing_code = None
+                self.pairing_code = None
+            try:
+                if pairing_code:
+                    await session.hello(pairing_code=pairing_code)
+                elif stored.get("token_hash"):
+                    await session.hello(
+                        expected_device_id=str(stored.get("device_id", "")),
+                    )
+                else:
+                    raise PairingRequiredError(
+                        "No stored token: pass a pairing code from the device settings",
+                    )
+            except (ConnectorError, ConnectionClosed, TimeoutError):
+                self._auth_limiter.fail(remote)
+                await session.close()
+                with contextlib.suppress(Exception):
+                    await websocket.close(4003, "unauthorized")
+                return
+            if session.paired:
                 # Pairing code is one-time: the token is used from now on.
                 self.pairing_code = None
-            elif stored.get("token"):
-                await session.hello(token=str(stored["token"]))
-                expected_device = stored.get("device_id")
-                if (
-                    expected_device
-                    and session.info is not None
-                    and session.info.device_id != expected_device
-                ):
-                    await session.close()
-                    await websocket.close(4003, "unauthorized")
-                    return
-            else:
-                raise PairingRequiredError(
-                    "No stored token: pass a pairing code from the device settings",
-                )
-        except ConnectorError:
-            await session.close()
-            await websocket.close(4003, "unauthorized")
-            return
-        self._active = session
-        await self._sessions.put(session)
+                self._pairing_code_expires = 0.0
+            self._auth_limiter.success(remote)
+            self._active = session
+            await self._sessions.put(session)
         try:
             await session.wait_closed()
         finally:

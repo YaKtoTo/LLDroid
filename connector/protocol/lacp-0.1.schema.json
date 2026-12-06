@@ -92,18 +92,22 @@
     },
     "helloParams": {
       "type": "object",
-      "required": ["protocolVersion", "clientName", "clientVersion"],
+      "required": ["protocolVersion", "clientName", "clientVersion", "nonce"],
       "properties": {
         "protocolVersion": { "const": "0.1" },
         "clientName": { "type": "string" },
         "clientVersion": { "type": "string" },
-        "deviceToken": { "type": "string" },
-        "pairingCode": { "type": "string" }
+        "nonce": { "type": "string", "minLength": 16, "maxLength": 256 }
       },
-      "oneOf": [
-        { "required": ["deviceToken"] },
-        { "required": ["pairingCode"] }
-      ]
+      "additionalProperties": false
+    },
+    "auth": {
+      "type": "object",
+      "properties": {
+        "pairingCode": { "type": "string", "minLength": 6, "maxLength": 16 },
+        "deviceToken": { "type": "string", "minLength": 8, "maxLength": 256 }
+      },
+      "additionalProperties": false
     },
     "helloResult": {
       "type": "object",
@@ -113,7 +117,9 @@
         "deviceName",
         "capabilities",
         "permissions",
-        "limits"
+        "limits",
+        "nonce",
+        "auth"
       ],
       "properties": {
         "protocolVersion": { "const": "0.1" },
@@ -130,10 +136,27 @@
             "requestTimeoutMs": { "type": "integer" }
           }
         },
-        "deviceToken": {
-          "type": "string",
-          "description": "Present only when the device issued a token during pairing."
-        }
+        "nonce": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "auth": { "$ref": "#/$defs/auth" }
+      },
+      "additionalProperties": false
+    },
+    "authenticatedParams": {
+      "type": "object",
+      "required": ["deviceId", "expiresAt", "scopes"],
+      "properties": {
+        "deviceId": { "type": "string" },
+        "deviceToken": { "type": "string", "minLength": 8, "maxLength": 256 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "scopes": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "authenticatedResult": {
+      "type": "object",
+      "required": ["saved"],
+      "properties": {
+        "saved": { "type": "boolean" }
       },
       "additionalProperties": false
     },

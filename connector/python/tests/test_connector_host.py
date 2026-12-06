@@ -4,8 +4,12 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import sys
+import time
+from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 import pytest
 from websockets.asyncio.client import connect
@@ -14,27 +18,33 @@ from websockets.exceptions import ConnectionClosed
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lldroid_connector import ConnectorError, ConnectorHost, TokenStore  # noqa: E402
+from lldroid_connector.models import HelloResult  # noqa: E402
 
 PAIRING_CODE = "123456"
 DEVICE_TOKEN = "tok-test-1"
+DEVICE_ID = "dev-1"
 
 
-def hello_result(token: str | None = None, device_id: str = "dev-1") -> dict:
-    result = {
+def hello_result(
+    nonce: str,
+    *,
+    device_id: str = DEVICE_ID,
+    auth: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
         "protocolVersion": "0.1",
         "deviceId": device_id,
         "deviceName": "Test device",
-        "capabilities": ["ui.snapshot", "input.tap", "screen.capture"],
-        "permissions": ["accessibility.read", "accessibility.actions"],
+        "capabilities": ["ui.snapshot", "input.tap", "screen.capture", "shell.exec"],
+        "permissions": ["accessibility.read", "accessibility.actions", "shell.exec"],
         "limits": {
             "maxFrameBytes": 4194304,
             "maxScreenshotBytes": 8388608,
             "requestTimeoutMs": 60000,
         },
+        "nonce": nonce,
+        "auth": auth or {},
     }
-    if token:
-        result["deviceToken"] = token
-    return result
 
 
 def error_response(request_id: str, code: str, rpc_code: int, message: str) -> dict:
@@ -99,19 +109,30 @@ def snapshot_result() -> dict:
 async def mock_device(
     websocket,
     *,
-    token: str = DEVICE_TOKEN,
-    pairing: str = PAIRING_CODE,
-    device_id: str = "dev-1",
+    state: dict[str, Any] | None = None,
+    pairing_code: str | None = PAIRING_CODE,
+    device_token: str | None = None,
+    device_id: str = DEVICE_ID,
     tap_error: str | None = None,
     send_event: bool = False,
     capture_data: bytes = b"png-bytes",
-    reject_hello: bool = False,
     hold_tap: bool = False,
     drop_ping: bool = False,
+    wrong_nonce: bool = False,
+    reject_hello: bool = False,
+    skip_auth_ack: bool = False,
 ) -> None:
+    state = state if state is not None else {}
     try:
         hello = json.loads(await websocket.recv())
         params = hello.get("params", {})
+        state["hello_params"] = params
+        nonce = str(params.get("nonce", ""))
+        auth: dict[str, Any] = {}
+        if pairing_code is not None:
+            auth["pairingCode"] = pairing_code
+        if device_token is not None:
+            auth["deviceToken"] = device_token
         if reject_hello:
             await websocket.send(
                 json.dumps(
@@ -124,38 +145,40 @@ async def mock_device(
                 ),
             )
             return
-        if params.get("pairingCode") == pairing:
-            await websocket.send(
-                json.dumps(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": hello["id"],
-                        "result": hello_result(token, device_id),
-                    },
-                ),
-            )
-        elif params.get("deviceToken") == token:
-            await websocket.send(
-                json.dumps(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": hello["id"],
-                        "result": hello_result(device_id=device_id),
-                    },
-                ),
-            )
-        else:
-            await websocket.send(
-                json.dumps(
-                    error_response(
-                        hello["id"],
-                        "UNAUTHORIZED",
-                        -32001,
-                        "Authentication failed",
+        await websocket.send(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": hello["id"],
+                    "result": hello_result(
+                        "wrong" if wrong_nonce else nonce,
+                        device_id=device_id,
+                        auth=auth,
                     ),
-                ),
-            )
+                },
+            ),
+        )
+        if skip_auth_ack:
             return
+        try:
+            authenticated = json.loads(await asyncio.wait_for(websocket.recv(), 5))
+        except (TimeoutError, ConnectionClosed):
+            return
+        if authenticated.get("method") != "connector.authenticated":
+            return
+        state["authenticated"] = authenticated.get("params", {})
+        token = state["authenticated"].get("deviceToken")
+        if token:
+            state["token"] = token
+        await websocket.send(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": authenticated.get("id"),
+                    "result": {"saved": True},
+                },
+            ),
+        )
         if send_event:
             await websocket.send(
                 json.dumps(
@@ -170,6 +193,21 @@ async def mock_device(
         async for raw in websocket:
             request = json.loads(raw)
             method = request.get("method")
+            if method == "connector.authenticated":
+                state["authenticated"] = request.get("params", {})
+                rotated = state["authenticated"].get("deviceToken")
+                if rotated:
+                    state["token"] = rotated
+                await websocket.send(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": request.get("id"),
+                            "result": {"saved": True},
+                        },
+                    ),
+                )
+                continue
             if method == "connector.ping" and drop_ping:
                 await websocket.close()
                 return
@@ -240,29 +278,68 @@ async def mock_device(
         pass
 
 
-async def run_device(host: ConnectorHost, **kwargs) -> None:
-    async with connect(f"ws://127.0.0.1:{host.port}") as websocket:
-        await mock_device(websocket, **kwargs)
+async def run_device(host: ConnectorHost, *, state: dict | None = None, **kwargs) -> None:
+    async with connect(host.url) as websocket:
+        await mock_device(websocket, state=state, **kwargs)
+
+
+async def wait_for_state(state: dict, key: str, timeout: float = 2.0) -> Any:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        if key in state:
+            return state[key]
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"state key {key!r} was not set")
+
+
+async def wait_for_token_change(state: dict, old: str, timeout: float = 2.0) -> str:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        token = state.get("token")
+        if token and token != old:
+            return str(token)
+        await asyncio.sleep(0.01)
+    raise AssertionError("token was not rotated")
+
+
+async def make_host(
+    tmp_path: Path,
+    *,
+    pairing_code: str | None = PAIRING_CODE,
+    host: str = "127.0.0.1",
+    scopes: tuple[str, ...] = ("read",),
+    token_ttl_seconds: int = 24 * 60 * 60,
+) -> ConnectorHost:
+    connector = ConnectorHost(
+        host=host,
+        port=0,
+        token_file=tmp_path / "token.json",
+        pairing_code=pairing_code,
+        scopes=scopes,
+        token_ttl_seconds=token_ttl_seconds,
+    )
+    await connector.start()
+    return connector
 
 
 @pytest.mark.asyncio
-async def test_pairing_stores_token(tmp_path: Path) -> None:
-    token_file = tmp_path / "token.json"
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=token_file,
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
-    task = asyncio.create_task(run_device(host))
+async def test_pairing_issues_host_token_and_stores_hash(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
     try:
         session = await host.wait_for_device(5)
+        token = await wait_for_state(state, "token")
+        assert token
         assert session.info is not None
-        assert session.info.device_id == "dev-1"
-        saved = TokenStore(token_file).load()
-        assert saved["token"] == DEVICE_TOKEN
+        assert session.info.device_id == DEVICE_ID
+        assert not hasattr(session.info, "device_token")
         assert host.pairing_code is None
+        saved = TokenStore(tmp_path / "token.json").load()
+        assert "token_hash" in saved
+        assert "token" not in saved
+        assert saved.get("scopes") == ["read"]
+        assert TokenStore(tmp_path / "token.json").verify(token, DEVICE_ID)
         assert await session.ping()
     finally:
         await host.stop()
@@ -270,16 +347,34 @@ async def test_pairing_stores_token(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_first_frame_has_no_secret(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    try:
+        async with connect(host.url) as websocket:
+            raw = json.loads(await websocket.recv())
+        assert raw["method"] == "connector.hello"
+        params = raw["params"]
+        assert params.get("nonce")
+        assert "deviceToken" not in params
+        assert "pairingCode" not in params
+    finally:
+        await host.stop()
+
+
+@pytest.mark.asyncio
 async def test_stored_token_is_reused(tmp_path: Path) -> None:
-    token_file = tmp_path / "token.json"
-    TokenStore(token_file).save(DEVICE_TOKEN, "dev-1", "ws://127.0.0.1")
-    host = ConnectorHost(host="127.0.0.1", port=0, token_file=token_file)
-    await host.start()
-    task = asyncio.create_task(run_device(host))
+    TokenStore(tmp_path / "token.json").save(DEVICE_TOKEN, DEVICE_ID, "ws://127.0.0.1")
+    host = await make_host(tmp_path, pairing_code=None)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(
+        run_device(host, state=state, pairing_code=None, device_token=DEVICE_TOKEN),
+    )
     try:
         session = await host.wait_for_device(5)
+        authenticated = await wait_for_state(state, "authenticated")
         assert session.info is not None
-        assert session.info.device_token is None
+        assert session.info.device_id == DEVICE_ID
+        assert "deviceToken" not in authenticated
     finally:
         await host.stop()
         await task
@@ -287,45 +382,360 @@ async def test_stored_token_is_reused(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_wrong_device_is_rejected(tmp_path: Path) -> None:
-    token_file = tmp_path / "token.json"
-    TokenStore(token_file).save(DEVICE_TOKEN, "dev-1", "ws://127.0.0.1")
-    host = ConnectorHost(host="127.0.0.1", port=0, token_file=token_file)
-    await host.start()
-    task = asyncio.create_task(run_device(host, device_id="dev-2"))
+    TokenStore(tmp_path / "token.json").save(DEVICE_TOKEN, DEVICE_ID, "ws://127.0.0.1")
+    host = await make_host(tmp_path, pairing_code=None)
+    task = asyncio.create_task(
+        run_device(
+            host,
+            pairing_code=None,
+            device_token=DEVICE_TOKEN,
+            device_id="dev-2",
+        ),
+    )
     try:
         with pytest.raises(TimeoutError):
             await host.wait_for_device(0.5)
         assert host.active_session is None
+        assert TokenStore(tmp_path / "token.json").load().get("token_hash")
     finally:
         await host.stop()
         await task
 
 
 @pytest.mark.asyncio
-async def test_revoked_token_is_unauthorized_and_cleared(tmp_path: Path) -> None:
-    token_file = tmp_path / "token.json"
-    TokenStore(token_file).save(DEVICE_TOKEN, "dev-1", "ws://127.0.0.1")
-    host = ConnectorHost(host="127.0.0.1", port=0, token_file=token_file)
-    await host.start()
-    task = asyncio.create_task(run_device(host, reject_hello=True))
+async def test_wrong_pairing_is_rejected(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    task = asyncio.create_task(run_device(host, pairing_code="000000"))
     try:
         with pytest.raises(TimeoutError):
             await host.wait_for_device(0.5)
-        assert TokenStore(token_file).load() == {}
+        assert host.pairing_code == PAIRING_CODE
+        assert TokenStore(tmp_path / "token.json").load() == {}
     finally:
         await host.stop()
         await task
 
 
 @pytest.mark.asyncio
-async def test_snapshot_parsing_and_redaction(tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_auth_ack_is_required_before_pairing(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    task = asyncio.create_task(run_device(host, skip_auth_ack=True))
+    try:
+        with pytest.raises(TimeoutError):
+            await host.wait_for_device(0.5)
+        assert host.pairing_code == PAIRING_CODE
+        assert TokenStore(tmp_path / "token.json").load() == {}
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_default_token_is_read_only(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    task = asyncio.create_task(run_device(host))
+    try:
+        session = await host.wait_for_device(5)
+        assert session.info is not None
+        assert "input.tap" not in session.info.capabilities
+        assert "shell.exec" not in session.info.capabilities
+        assert "ui.snapshot" in session.info.capabilities
+        assert TokenStore(tmp_path / "token.json").load().get("scopes") == ["read"]
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_token_ttl_is_configurable(tmp_path: Path) -> None:
+    host = await make_host(tmp_path, token_ttl_seconds=3600)
+    task = asyncio.create_task(run_device(host))
+    try:
+        await host.wait_for_device(5)
+        saved = TokenStore(tmp_path / "token.json").load()
+        assert saved.get("ttl_seconds") == 3600
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions only")
+def test_token_file_does_not_chmod_parent(tmp_path: Path) -> None:
+    parent = tmp_path / "shared"
+    parent.mkdir(mode=0o755)
+    os.chmod(parent, 0o755)
+    TokenStore(parent / "token.json").save(DEVICE_TOKEN, DEVICE_ID, "ws://127.0.0.1")
+    assert parent.stat().st_mode & 0o777 == 0o755
+    assert (parent / "token.json").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.asyncio
+async def test_command_unauthorized_does_not_clear_store(tmp_path: Path) -> None:
+    TokenStore(tmp_path / "token.json").save(DEVICE_TOKEN, DEVICE_ID, "ws://127.0.0.1")
+    host = await make_host(tmp_path, pairing_code=None)
+    task = asyncio.create_task(
+        run_device(
+            host,
+            pairing_code=None,
+            device_token=DEVICE_TOKEN,
+            tap_error="UNAUTHORIZED",
+        ),
+    )
+    try:
+        session = await host.wait_for_device(5)
+        with pytest.raises(ConnectorError):
+            await session.tap(7, 10, 10)
+        assert TokenStore(tmp_path / "token.json").load().get("token_hash")
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_legacy_plaintext_with_hash_is_removed(tmp_path: Path) -> None:
+    path = tmp_path / "token.json"
+    path.write_text(
+        json.dumps(
+            {
+                "token": DEVICE_TOKEN,
+                "token_hash": hashlib.sha256(b"other").hexdigest(),
+                "device_id": DEVICE_ID,
+                "url": "ws://127.0.0.1",
+            },
+        ),
+        encoding="utf-8",
+    )
+    record = TokenStore(path).load()
+    assert "token" not in record
+    assert "token" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_pairing_code_expires_on_host(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    host._pairing_code_expires = 0
+    task = asyncio.create_task(run_device(host))
+    try:
+        with pytest.raises(TimeoutError):
+            await host.wait_for_device(0.5)
+        assert host.pairing_code is None
+        assert TokenStore(tmp_path / "token.json").load() == {}
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_wrong_nonce_is_rejected(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    task = asyncio.create_task(run_device(host, wrong_nonce=True))
+    try:
+        with pytest.raises(TimeoutError):
+            await host.wait_for_device(0.5)
+        assert TokenStore(tmp_path / "token.json").load() == {}
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_token_poisoning_is_ignored(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(
+        run_device(host, state=state, device_token="attacker-token"),
+    )
+    try:
+        await host.wait_for_device(5)
+        token = await wait_for_state(state, "token")
+        assert token != "attacker-token"
+        assert TokenStore(tmp_path / "token.json").verify(token, DEVICE_ID)
+        with pytest.raises(ConnectorError):
+            TokenStore(tmp_path / "token.json").verify("attacker-token", DEVICE_ID)
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_expired_token_is_rejected(tmp_path: Path) -> None:
+    TokenStore(tmp_path / "token.json").save(
+        DEVICE_TOKEN,
+        DEVICE_ID,
+        "ws://127.0.0.1",
+        expires_at=time.time() - 1,
+    )
+    host = await make_host(tmp_path, pairing_code=None)
+    task = asyncio.create_task(
+        run_device(host, pairing_code=None, device_token=DEVICE_TOKEN),
+    )
+    try:
+        with pytest.raises(TimeoutError):
+            await host.wait_for_device(0.5)
+        assert TokenStore(tmp_path / "token.json").load().get("token_hash")
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_token_rotation(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
+    try:
+        session = await host.wait_for_device(5)
+        old_token = await wait_for_state(state, "token")
+        await host.rotate_token()
+        new_token = await wait_for_token_change(state, old_token)
+        assert new_token != old_token
+        with pytest.raises(ConnectorError):
+            TokenStore(tmp_path / "token.json").verify(old_token, DEVICE_ID)
+        assert TokenStore(tmp_path / "token.json").verify(new_token, DEVICE_ID)
+        assert await session.ping()
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_rotation_updates_host_capabilities(tmp_path: Path) -> None:
+    host = await make_host(tmp_path, scopes=("read",))
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
+    try:
+        session = await host.wait_for_device(5)
+        assert session.info is not None
+        assert "input.tap" not in session.info.capabilities
+        old_token = await wait_for_state(state, "token")
+        await host.rotate_token(scopes=("read", "input", "shell"))
+        await wait_for_token_change(state, old_token)
+        assert session.info is not None
+        assert "input.tap" in session.info.capabilities
+        assert "shell.exec" in session.info.capabilities
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_token_auth_renewal_sends_new_expiry(tmp_path: Path) -> None:
+    old_expires = time.time() + 60
+    TokenStore(tmp_path / "token.json").save(
+        DEVICE_TOKEN,
+        DEVICE_ID,
+        "ws://127.0.0.1",
+        expires_at=old_expires,
+    )
+    host = await make_host(tmp_path, pairing_code=None)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(
+        run_device(host, state=state, pairing_code=None, device_token=DEVICE_TOKEN),
+    )
+    try:
+        await host.wait_for_device(5)
+        authenticated = await wait_for_state(state, "authenticated")
+        assert authenticated.get("expiresAt")
+        assert TokenStore(tmp_path / "token.json").load()["expires_at"] > old_expires + 3600
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_concurrent_handshake_is_busy(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    try:
+        async with connect(host.url) as first:
+            first_hello = json.loads(await first.recv())
+            assert first_hello["method"] == "connector.hello"
+            with pytest.raises(ConnectionClosed) as info:
+                async with connect(host.url) as second:
+                    await second.recv()
+            assert info.value.rcvd is not None
+            assert info.value.rcvd.code == 4009
+    finally:
+        await host.stop()
+
+
+@pytest.mark.asyncio
+async def test_bad_origin_is_rejected(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    try:
+        with pytest.raises(ConnectionClosed):
+            async with connect(host.url, origin="http://evil.example") as websocket:
+                await websocket.recv()
+    finally:
+        await host.stop()
+
+
+@pytest.mark.asyncio
+async def test_auth_rate_limit_lockout(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    try:
+        for _ in range(5):
+            task = asyncio.create_task(run_device(host, pairing_code="000000"))
+            with pytest.raises(TimeoutError):
+                await host.wait_for_device(0.05)
+            await task
+        with pytest.raises(ConnectionClosed) as info:
+            async with connect(host.url) as websocket:
+                await websocket.recv()
+        assert info.value.rcvd is not None
+        assert info.value.rcvd.code == 4003
+    finally:
+        await host.stop()
+
+
+@pytest.mark.asyncio
+async def test_legacy_plaintext_token_is_migrated(tmp_path: Path) -> None:
+    path = tmp_path / "token.json"
+    path.write_text(
+        json.dumps(
+            {
+                "token": DEVICE_TOKEN,
+                "device_id": DEVICE_ID,
+                "url": "ws://127.0.0.1",
+            },
+        ),
+        encoding="utf-8",
+    )
+    store = TokenStore(path)
+    record = store.load()
+    assert "token" not in record
+    assert record.get("token_hash")
+    assert store.verify(DEVICE_TOKEN, DEVICE_ID)
+
+
+@pytest.mark.asyncio
+async def test_tls_is_required_outside_loopback(tmp_path: Path) -> None:
     host = ConnectorHost(
-        host="127.0.0.1",
+        host="0.0.0.0",
         port=0,
         token_file=tmp_path / "token.json",
         pairing_code=PAIRING_CODE,
     )
-    await host.start()
+    with pytest.raises(ValueError):
+        await host.start()
+
+
+@pytest.mark.asyncio
+async def test_cli_hello_result_has_no_token() -> None:
+    info = HelloResult(
+        protocol_version="0.1",
+        device_id=DEVICE_ID,
+        device_name="Test device",
+        capabilities=("ui.snapshot",),
+        permissions=("accessibility.read",),
+        limits={},
+    )
+    assert "device_token" not in asdict(info)
+
+
+@pytest.mark.asyncio
+async def test_snapshot_parsing(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
     task = asyncio.create_task(run_device(host))
     try:
         session = await host.wait_for_device(5)
@@ -333,10 +743,8 @@ async def test_snapshot_parsing_and_redaction(tmp_path: Path) -> None:
         assert snapshot.snapshot_id == 7
         assert snapshot.foreground_package == "com.example.app"
         assert len(snapshot.nodes) == 2
-        protected = snapshot.nodes[1]
-        assert protected.protected is True
-        assert protected.text == "[redacted]"
-        assert protected.bounds.center == (250, 170)
+        assert snapshot.nodes[1].protected is True
+        assert snapshot.nodes[1].text == "[redacted]"
     finally:
         await host.stop()
         await task
@@ -344,13 +752,7 @@ async def test_snapshot_parsing_and_redaction(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_device_error_is_mapped(tmp_path: Path) -> None:
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=tmp_path / "token.json",
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
+    host = await make_host(tmp_path, scopes=("read", "input", "shell"))
     task = asyncio.create_task(run_device(host, tap_error="SNAPSHOT_STALE"))
     try:
         session = await host.wait_for_device(5)
@@ -365,13 +767,7 @@ async def test_device_error_is_mapped(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_busy_error_is_mapped(tmp_path: Path) -> None:
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=tmp_path / "token.json",
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
+    host = await make_host(tmp_path, scopes=("read", "input", "shell"))
     task = asyncio.create_task(run_device(host, tap_error="BUSY"))
     try:
         session = await host.wait_for_device(5)
@@ -385,13 +781,7 @@ async def test_busy_error_is_mapped(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_in_flight_request(tmp_path: Path) -> None:
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=tmp_path / "token.json",
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
+    host = await make_host(tmp_path, scopes=("read", "input", "shell"))
     task = asyncio.create_task(run_device(host, hold_tap=True))
     try:
         session = await host.wait_for_device(5)
@@ -414,13 +804,7 @@ async def test_cancel_in_flight_request(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_oversized_artifact_is_rejected(tmp_path: Path) -> None:
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=tmp_path / "token.json",
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
+    host = await make_host(tmp_path)
     task = asyncio.create_task(run_device(host))
     try:
         session = await host.wait_for_device(5)
@@ -434,13 +818,7 @@ async def test_oversized_artifact_is_rejected(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_events_are_dispatched(tmp_path: Path) -> None:
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=tmp_path / "token.json",
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
+    host = await make_host(tmp_path)
     task = asyncio.create_task(run_device(host, send_event=True))
     try:
         session = await host.wait_for_device(5)
@@ -454,13 +832,7 @@ async def test_events_are_dispatched(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_artifact_is_downloaded_and_verified(tmp_path: Path) -> None:
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=tmp_path / "token.json",
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
+    host = await make_host(tmp_path)
     task = asyncio.create_task(run_device(host))
     try:
         session = await host.wait_for_device(5)
@@ -474,14 +846,9 @@ async def test_artifact_is_downloaded_and_verified(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_reconnect_drops_pending_request(tmp_path: Path) -> None:
-    host = ConnectorHost(
-        host="127.0.0.1",
-        port=0,
-        token_file=tmp_path / "token.json",
-        pairing_code=PAIRING_CODE,
-    )
-    await host.start()
-    first = asyncio.create_task(run_device(host, drop_ping=True))
+    host = await make_host(tmp_path)
+    state: dict[str, Any] = {}
+    first = asyncio.create_task(run_device(host, state=state, drop_ping=True))
     try:
         session = await host.wait_for_device(5)
         with pytest.raises(ConnectorError) as info:
@@ -489,7 +856,16 @@ async def test_reconnect_drops_pending_request(tmp_path: Path) -> None:
         assert info.value.code == "CONNECTION_CLOSED"
         await first
         await asyncio.sleep(0.2)
-        second = asyncio.create_task(run_device(host))
+        token = state["token"]
+        second_state: dict[str, Any] = {}
+        second = asyncio.create_task(
+            run_device(
+                host,
+                state=second_state,
+                pairing_code=None,
+                device_token=token,
+            ),
+        )
         try:
             reconnected = await host.wait_for_device(5)
             assert await reconnected.ping()

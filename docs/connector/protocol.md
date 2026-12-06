@@ -15,7 +15,10 @@ notifications.
 
 ## Handshake
 
-Хост отправляет:
+Handshake — challenge-response. Хост **не отправляет** pairing code или device
+token: любой, кто подключился к порту, не должен получить секрет.
+
+1. Хост отправляет одноразовый `nonce` (живёт 10 секунд):
 
 ```json
 {
@@ -26,28 +29,12 @@ notifications.
     "protocolVersion": "0.1",
     "clientName": "example-agent",
     "clientVersion": "1.0.0",
-    "deviceToken": "<device-token>"
+    "nonce": "<handshake-nonce>"
   }
 }
 ```
 
-При первом подключении вместо `deviceToken` передаётся `pairingCode`:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": "hello-1",
-  "method": "connector.hello",
-  "params": {
-    "protocolVersion": "0.1",
-    "clientName": "example-agent",
-    "clientVersion": "1.0.0",
-    "pairingCode": "123456"
-  }
-}
-```
-
-Устройство отвечает:
+2. Устройство отвечает своим `nonce` и `auth`:
 
 ```json
 {
@@ -55,44 +42,77 @@ notifications.
   "id": "hello-1",
   "result": {
     "protocolVersion": "0.1",
-    "deviceId": "f7ca1e7c-cb44-4355-9dde-44773db0dd18",
-    "deviceName": "Xiaomi 2311DRK48G",
-    "capabilities": [
-      "ui.snapshot",
-      "screen.capture",
-      "device.info",
-      "app.current",
-      "artifact.read",
-      "connector.ping",
-      "connector.getCapabilities",
-      "input.tap",
-      "input.longPress",
-      "input.swipe",
-      "input.text",
-      "input.key",
-      "app.launch",
-      "shell.exec"
-    ],
-    "permissions": [
-      "accessibility.read",
-      "accessibility.actions",
-      "shell.exec"
-    ],
+    "deviceId": "00000000-0000-4000-8000-000000000000",
+    "deviceName": "Example device",
+    "capabilities": ["ui.snapshot", "screen.capture", "input.tap"],
+    "permissions": ["accessibility.read", "accessibility.actions"],
     "limits": {
       "maxFrameBytes": 4194304,
       "maxScreenshotBytes": 8388608,
       "requestTimeoutMs": 60000
+    },
+    "nonce": "<handshake-nonce>",
+    "auth": {
+      "pairingCode": "<pairing-code>"
     }
   }
 }
 ```
 
-Если использовался pairing code, в результате дополнительно приходит
-`deviceToken`. Хост сохраняет его и использует при следующих подключениях.
-Повторный hello на том же соединении возвращает возможности без нового токена.
+На первом подключении в `auth` передаётся `pairingCode`. На следующих —
+`deviceToken`, выданный хостом. Если у устройства есть и код, и токен, оно
+может передать оба; хост сначала проверяет код.
 
-Ошибки аутентификации всегда имеют код `UNAUTHORIZED` и не раскрывают,
-существует ли устройство, токен или код.
+3. Хост проверяет `nonce`, `protocolVersion`, `deviceId` и `auth`. Только после
+   успешной проверки он выдаёт **host-issued** токен и отправляет
+   `connector.authenticated` как JSON-RPC **request**:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "auth-1",
+  "method": "connector.authenticated",
+  "params": {
+    "deviceId": "00000000-0000-4000-8000-000000000000",
+    "deviceToken": "<device-token>",
+    "expiresAt": "2027-01-05T00:00:00Z",
+    "scopes": ["read"]
+  }
+}
+```
+
+4. Устройство сохраняет токен и отвечает ACK:
+
+```json
+{"jsonrpc": "2.0", "id": "auth-1", "result": {"saved": true}}
+```
+
+Только после ACK хост сохраняет hash нового токена и считает pairing успешным.
+Если ACK не пришёл, старый токен остаётся действующим, а новый hash не
+коммитится. На повторном подключении по токену `deviceToken` в запросе может
+отсутствовать; приходит только `expiresAt` и `scopes`. При ротации токена
+хост присылает новый `deviceToken` и тоже ждёт ACK.
+
+Свойства:
+
+- токен генерирует хост; устройство хранит его в Android Keystore;
+- на хосте хранится только SHA-256 hash токена, не plaintext;
+- TTL по умолчанию 24 часа, настраивается; продлевается при активном
+  использовании. Scopes по умолчанию `read`; `input`/`shell` включаются явно.
+  `read` проверяется на `ui.snapshot`, `screen.capture`, `device.info`,
+  `app.current`, `artifact.read`;
+- pairing code одноразовый, 5 минут; после успешного pairing хост его очищает;
+- ошибки аутентификации всегда `UNAUTHORIZED` и не раскрывают, существует ли
+  устройство, токен или код; после неудачи соединение закрывается сразу;
+- старый hello с `deviceToken`/`pairingCode` в параметрах хоста отклоняется
+  с `UNSUPPORTED` — это защита от downgrade.
+
+TLS аутентифицирует хост для устройства. Pairing code/token доказывают хосту,
+что устройство — то самое. Хост не считается доверенным только потому, что
+устройство к нему подключилось.
+
+Вне loopback хост обязан использовать TLS; по умолчанию bind — `127.0.0.1`.
+Origin проверяется по allowlist, если браузер прислал заголовок `Origin`.
 
 ## Методы
 
@@ -346,16 +366,18 @@ Shizuku. Опасные команды блокируются до запуск�
 `shell.exec` и `app.launch` по умолчанию требуют локального подтверждения.
 Устройство показывает high-priority уведомление с кнопками «Разрешить»,
 «На 5 минут» и «Запретить»; если приложение открыто, тот же выбор доступен в
-диалоге. Решение «на 5 минут» действует только для этого метода.
+диалоге. Решение «на 5 минут» действует только для этой точной команды или
+пакета (для `shell.exec` — hash команды, для `app.launch` — пакет).
 
 - «Разрешить» — выполнить один запрос.
-- «На 5 минут» — выполнять этот метод без повторных вопросов 5 минут.
+- «На 5 минут» — выполнять эту команду/пакет без повторных вопросов 5 минут.
 - «Запретить» — вернуть `FORBIDDEN`.
 - Нет ответа за 20 секунд — вернуть `TIMEOUT` (общий таймаут запроса — 60 секунд).
 - Команда отменена через `connector.cancel` — вернуть `CANCELLED`.
 
-Подтверждение можно отключить в настройках коннектора, но по умолчанию оно
-включено. Каждое решение пишется в аудит отдельной записью `approval`.
+Подтверждение обязательно для `shell.exec` и `app.launch`; глобального
+выключателя нет. Grant «на 5 минут» очищается на disconnect/stop/revoke/новый
+hello. Каждое решение пишется в аудит отдельной записью `approval`.
 
 ## События
 

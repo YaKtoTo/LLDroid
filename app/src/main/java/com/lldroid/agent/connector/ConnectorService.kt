@@ -42,7 +42,7 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
-import kotlin.math.min
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class ConnectorState { OFF, CONNECTING, CONNECTED, ERROR }
 
@@ -52,10 +52,12 @@ enum class ConnectorState { OFF, CONNECTING, CONNECTED, ERROR }
  */
 class ConnectorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
     private var reconnectJob: Job? = null
     private var helloTimeoutJob: Job? = null
     private var eventJob: Job? = null
-    private var reconnectAttempt = 0
+    private val backoff = ConnectorBackoff()
+    @Volatile
     private var shuttingDown = false
 
     @Volatile
@@ -83,6 +85,9 @@ class ConnectorService : Service() {
     private val inFlightLock = Any()
     private var inFlight: InFlightRequest? = null
     private val sessionLock = Any()
+    private val socketGeneration = AtomicInteger(0)
+    private val reconnectLock = Any()
+    private val reconnectGate = ConnectorReconnectGate()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -91,21 +96,20 @@ class ConnectorService : Service() {
         .retryOnConnectionFailure(true)
         .build()
 
-    private val listener = object : WebSocketListener() {
+    private fun createListener(generation: Int): WebSocketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            if (webSocket !== this@ConnectorService.webSocket) {
+            if (generation != socketGeneration.get()) {
                 webSocket.close(1000, "stale socket")
                 return
             }
             Log.d("LLDroid", "connector: websocket open")
-            reconnectAttempt = 0
             state = ConnectorState.CONNECTING
             statusText = "Подключение…"
             updateNotification()
             helloTimeoutJob?.cancel()
             helloTimeoutJob = scope.launch {
                 delay(10_000)
-                if (session == null) {
+                if (session?.authorized != true) {
                     Log.w("LLDroid", "connector: hello timeout")
                     webSocket.close(4001, "hello timeout")
                 }
@@ -113,7 +117,7 @@ class ConnectorService : Service() {
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (webSocket !== this@ConnectorService.webSocket) return
+            if (generation != socketGeneration.get()) return
             if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) {
                 webSocket.close(1009, "frame too large")
                 return
@@ -142,6 +146,10 @@ class ConnectorService : Service() {
             }
             if (method == "connector.hello") {
                 handleHello(webSocket, id, params)
+                return
+            }
+            if (method == "connector.authenticated") {
+                handleAuthenticated(webSocket, id, params)
                 return
             }
             if (!rateLimiter.allow()) {
@@ -174,12 +182,12 @@ class ConnectorService : Service() {
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             Log.d("LLDroid", "connector: websocket closed ($code)")
-            onDisconnected(webSocket)
+            onDisconnected(webSocket, generation)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             Log.w("LLDroid", "connector: websocket failure: ${t.message}")
-            onDisconnected(webSocket)
+            onDisconnected(webSocket, generation)
         }
     }
 
@@ -240,6 +248,12 @@ class ConnectorService : Service() {
 
     private fun connect() {
         if (shuttingDown || !ConnectorSettings.enabled) return
+        synchronized(reconnectLock) {
+            reconnectGate.invalidate()
+            val pending = reconnectJob
+            reconnectJob = null
+            pending?.cancel()
+        }
         val url = try {
             validatedUrl(ConnectorSettings.hostUrl)
         } catch (e: ConnectorException) {
@@ -248,13 +262,30 @@ class ConnectorService : Service() {
             updateNotification()
             return
         }
+        synchronized(sessionLock) {
+            session = null
+            sessionSocket = null
+        }
+        synchronized(inFlightLock) {
+            inFlight?.job?.cancel()
+            inFlight = null
+        }
+        ConnectorApprovals.cancelAll()
+        eventJob?.cancel()
+        helloTimeoutJob?.cancel()
+        ConnectorArtifacts.clear()
+        ConnectorSnapshot.reset()
         state = ConnectorState.CONNECTING
         statusText = "Подключение…"
         updateNotification()
         val previous = webSocket
         webSocket = null
         previous?.cancel()
-        webSocket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+        val generation = socketGeneration.incrementAndGet()
+        webSocket = client.newWebSocket(
+            Request.Builder().url(url).build(),
+            createListener(generation),
+        )
     }
 
     private fun handleHello(socket: WebSocket, id: Any?, params: JSONObject) {
@@ -271,7 +302,7 @@ class ConnectorService : Service() {
                 return
             }
             val existing = session
-            if (existing != null && existing.authorized) {
+            if (existing != null) {
                 if (sessionSocket !== socket) {
                     sendError(
                         socket,
@@ -286,20 +317,108 @@ class ConnectorService : Service() {
                         delay(150)
                         socket.close(4009, "busy")
                     }
-                    return
+                } else {
+                    sendError(
+                        socket,
+                        id,
+                        ConnectorException(
+                            ConnectorErrors.BUSY,
+                            "Handshake already in progress",
+                            true,
+                        ),
+                    )
                 }
-                sendResult(socket, id, existing.helloResult())
                 return
             }
             val candidate = ConnectorSession(this)
-            val token = try {
-                candidate.authenticate(params)
+            val result = try {
+                candidate.helloResult(params)
             } catch (e: ConnectorException) {
                 sendError(socket, id, e)
                 scope.launch {
-                    delay(200)
+                    delay(100)
                     socket.close(4003, "unauthorized")
                 }
+                return
+            }
+            ConnectorApprovals.cancelAll()
+            session = candidate
+            sessionSocket = socket
+            sendResult(socket, id, result)
+            ConnectorAudit.log(
+                "connector.hello",
+                id,
+                params,
+                true,
+                null,
+                0,
+            )
+        }
+    }
+
+    private fun handleAuthenticated(socket: WebSocket, id: Any?, params: JSONObject) {
+        synchronized(sessionLock) {
+            val current = session ?: return
+            if (sessionSocket !== socket) return
+            if (id == null) {
+                socket.close(4003, "auth ack required")
+                return
+            }
+            val wasAuthorized = current.authorized
+            val hadToken = ConnectorSettings.token.isNotBlank()
+            val deviceId = params.optString("deviceId", "")
+            if (deviceId.isNotBlank() && deviceId != ConnectorSettings.deviceId) {
+                Log.w("LLDroid", "connector: authenticated for a different device")
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Authentication failed"),
+                )
+                socket.close(4003, "unauthorized")
+                return
+            }
+            val token = params.optString("deviceToken", "")
+            val expiresAt = params.optString("expiresAt", "")
+            val scopes = ConnectorAuthPayload.parseScopes(params.optJSONArray("scopes"))
+            if (expiresAt.isBlank()) {
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.INVALID_PARAMS, "expiresAt is required"),
+                )
+                socket.close(4003, "unauthorized")
+                return
+            }
+            if (ConnectorAuthPayload.initialTokenRequired(wasAuthorized, hadToken, token)) {
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Token is required"),
+                )
+                socket.close(4003, "unauthorized")
+                return
+            }
+            try {
+                if (token.isNotBlank()) {
+                    ConnectorSettings.storeToken(token, expiresAt, scopes)
+                    ConnectorSettings.clearPairingCode()
+                } else {
+                    ConnectorSettings.updateTokenMeta(expiresAt, scopes)
+                }
+            } catch (e: Exception) {
+                Log.w("LLDroid", "connector: failed to store host token: ${e.message}")
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.INTERNAL, "Failed to store the token"),
+                )
+                socket.close(1011, "token store failed")
+                return
+            }
+            sendResult(socket, id, JSONObject().put("saved", true))
+            current.markAuthorized()
+            if (wasAuthorized) {
+                current.onTokenUpdated()
                 return
             }
             synchronized(inFlightLock) {
@@ -310,17 +429,15 @@ class ConnectorService : Service() {
             synchronized(responseCache) { responseCache.clear() }
             ConnectorArtifacts.clear()
             ConnectorSnapshot.reset()
-            session = candidate
-            sessionSocket = socket
             helloTimeoutJob?.cancel()
+            backoff.reset()
             state = ConnectorState.CONNECTED
             statusText = "Подключено"
             updateNotification()
-            sendResult(socket, id, candidate.helloResult(token))
             ConnectorAudit.log(
-                "connector.hello",
-                id,
-                params,
+                "connector.authenticated",
+                null,
+                JSONObject().put("deviceId", ConnectorSettings.deviceId),
                 true,
                 null,
                 0,
@@ -551,9 +668,9 @@ class ConnectorService : Service() {
         sendRaw(socket, text)
     }
 
-    private fun onDisconnected(disconnected: WebSocket) {
-        if (webSocket !== disconnected) {
-            Log.d("LLDroid", "connector: ignoring stale socket disconnect")
+    private fun onDisconnected(disconnected: WebSocket, generation: Int) {
+        if (generation != socketGeneration.get()) {
+            Log.d("LLDroid", "connector: ignoring stale socket ${disconnected.hashCode()}")
             return
         }
         helloTimeoutJob?.cancel()
@@ -587,11 +704,18 @@ class ConnectorService : Service() {
 
     private fun scheduleReconnect() {
         if (reconnectJob?.isActive == true) return
-        val delayMs = min(30_000L, 1000L shl reconnectAttempt.coerceAtMost(5))
-        reconnectAttempt++
+        val generation = reconnectGate.nextGeneration()
+        val delayMs = backoff.nextDelayMs()
         reconnectJob = scope.launch {
             delay(delayMs)
-            if (ConnectorSettings.enabled && !shuttingDown) connect()
+            var shouldConnect = false
+            synchronized(reconnectLock) {
+                if (reconnectGate.isCurrent(generation)) {
+                    reconnectJob = null
+                    shouldConnect = true
+                }
+            }
+            if (shouldConnect && ConnectorSettings.enabled && !shuttingDown) connect()
         }
     }
 

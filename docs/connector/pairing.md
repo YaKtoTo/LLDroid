@@ -1,7 +1,7 @@
 # Pairing и токен устройства
 
 Pairing связывает конкретный телефон с конкретным хостом. Без pairing code или
-сохранённого токена устройство не выполнит ни одной команды.
+host-issued токена устройство не выполнит ни одной команды.
 
 ## Схема
 
@@ -13,20 +13,31 @@ Pairing связывает конкретный телефон с конкрет
    |                                      |
    |  2. Устройство подключается по WSS ->|
    |                                      |
-   |<- 3. connector.hello {pairingCode} --|
+   |<- 3. connector.hello {nonce} --------|
    |                                      |
-   |  4. Проверка кода (5 минут, 6 цифр)  |
-   |     Генерация deviceToken             |
+   |-- 4. hello result {nonce, auth} ---->|
+   |        auth = pairingCode/token      |
    |                                      |
-   |-- 5. hello result {deviceToken} ---->|
+   |  5. Хост проверяет код + deviceId    |
+   |     и выпускает host-issued token    |
    |                                      |
-   |                          6. Токен в ~/.lldroid/connector.json (0600)
+   |<- 6. connector.authenticated --------|
+   |        {deviceToken, expiresAt,      |
+   |         scopes}                      |
    |                                      |
-   |<- 7. Следующие hello {deviceToken} --|
+   |  7. Устройство хранит токен в        |
+   |     Android Keystore                 |
+   |                                      |
+   |  8. Хост хранит только SHA-256 hash  |
+   |     в ~/.lldroid/connector.json      |
+   |                                      |
+   |<- 9. Следующие hello {nonce} --------|
+   |-- 10. auth {deviceToken} ----------->|
 ```
 
-Код нигде не передаётся по открытому каналу: handshake идёт внутри WSS.
-Для локальной отладки по USB используется `ws://127.0.0.1` через `adb reverse`.
+Хост **не отправляет** pairing code или токен: любой, кто подключился к порту,
+не получает секрет. Nonce одноразовый и живёт 10 секунд. Код и токен идут только
+от устройства к хосту внутри TLS (или loopback).
 
 ## Пошагово
 
@@ -41,12 +52,18 @@ Pairing связывает конкретный телефон с конкрет
 ```bash
 cd connector/python
 pip install -e .
-lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector pair --port 8765 --pairing-code 123456 \
+  --scopes read,input,shell --token-ttl-hours 24
 ```
 
-6. Устройство вернёт `deviceToken`; хост сохранит его в
-   `~/.lldroid/connector.json` с правами `0600`. Одноразовый код очищается на
-   хосте, дальше используется только токен.
+По умолчанию токен read-only; `--scopes` добавляет `input`/`shell`.
+`--token-ttl-hours` задаёт TTL.
+
+6. Устройство присылает код в `auth`; хост проверяет код и `deviceId`, выпускает
+   токен и отправляет `connector.authenticated` как request. Устройство
+   сохраняет токен в Keystore и отвечает `{"saved": true}`; только после ACK
+   хост сохраняет SHA-256 hash в `~/.lldroid/connector.json` (режим `0600`).
+   Одноразовый код очищается на хосте, дальше используется токен.
 7. Включите коннектор на телефоне. Статус должен стать «Подключено».
 8. Проверьте:
 
@@ -56,33 +73,34 @@ lldroid-connector probe --port 8765
 
 ## Повторное подключение
 
-При каждом новом соединении хост отправляет `connector.hello` с сохранённым
-`deviceToken`. Pairing code больше не нужен.
+При каждом новом соединении хост присылает только `nonce`. Устройство отвечает
+`auth.deviceToken`; хост проверяет hash, срок действия, scopes и `deviceId`.
+Pairing code больше не нужен.
 
-Если токен утерян или отозван, нужен новый код:
+Если токен истёк, отозван или хост потерял файл, нужен новый код:
 
 1. На телефоне нажмите «Новый код» (или «Отозвать токен», затем «Новый код»).
 2. На хосте запустите `pair` с новым кодом.
 
-## Отзыв доступа
+## Ротация и отзыв
 
-Кнопка «Отозвать токен»:
-
-- удаляет зашифрованный токен из Android Keystore-preferences;
-- очищает pairing code;
-- выключает коннектор;
-- закрывает текущую сессию.
-
-После отзыва старый токен на хосте бесполезен; его можно удалить:
-
-```bash
-rm ~/.lldroid/connector.json
-```
+- Ротация: хост выпускает новый токен, присылает его активной сессии в
+  `connector.authenticated` и ждёт ACK. Старый hash действует до ACK.
+- Отзыв на устройстве: кнопка «Отозвать токен» удаляет токен из Keystore,
+  очищает pairing code, выключает коннектор и закрывает текущую сессию.
+- Отзыв на хосте: удалите `~/.lldroid/connector.json` или вызовите
+  `TokenStore.revoke()`; активная сессия закрывается, для доступа нужен новый
+  pairing code.
 
 ## Срок жизни
 
 - Pairing code: 5 минут, одноразовый.
-- Device token: бессрочный до отзыва.
+- Host-issued token: TTL по умолчанию 24 часа (`--token-ttl-hours`),
+  продлевается при активном использовании. Scopes по умолчанию `read`;
+  `input`/`shell` включаются явно (`--scopes read,input,shell`).
+- Устройство хранит `expiresAt`, но не проверяет его локально; срок проверяет
+  хост при handshake. При потере ACK новый hash не коммитится — возможен
+  re-pair, это известное ограничение.
 - Сессия: до разрыва соединения или `connector.stop`/локальной остановки.
 
 ## Ошибки
@@ -91,13 +109,16 @@ rm ~/.lldroid/connector.json
 |---------|---------|---------|
 | `Device did not connect before timeout` | Телефон не подключился к хосту | Проверьте URL, `adb reverse`, что коннектор включён |
 | `UNAUTHORIZED` | Неверный/просроченный код или отозванный токен | Сгенерируйте новый код и повторите `pair` |
+| `UNSUPPORTED` | Старый host шлёт `deviceToken`/`pairingCode` в hello | Обновите host; устройство не принимает insecure handshake |
 | `CLEARTEXT communication ... not permitted` | `ws://` для не-localhost | Используйте `wss://` или localhost + `adb reverse` |
 | `BUSY` | Уже есть активный клиент | Закройте другую сессию |
 | Соединение рвётся каждые несколько секунд | Хост не запущен или порт занят | Проверьте, что `ConnectorHost` слушает нужный порт |
 
 ## Хранение
 
-- Android: AES/GCM-ключ в Android Keystore, шифротекст в SharedPreferences.
-- Хост: JSON с токеном и `device_id`, режим `0600`, каталог `~/.lldroid` —
-  `0700`.
-- В исходниках и APK токена нет.
+- Android: AES/GCM-ключ в Android Keystore, шифротекст в SharedPreferences;
+  срок действия и scopes — рядом, в prefs.
+- Хост: JSON с `device_id`, `token_hash`, `scopes`, `expires_at` и `url`;
+  режим `0600`, каталог `~/.lldroid` — `0700`.
+- Plaintext токена на хосте нет. В исходниках и APK токена нет; примеры
+  используют placeholders, CI проверяет их secret scan-скриптом.

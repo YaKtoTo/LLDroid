@@ -3,8 +3,8 @@
   "id": "hello-1",
   "result": {
     "protocolVersion": "0.1",
-    "deviceId": "f7ca1e7c-cb44-4355-9dde-44773db0dd18",
-    "deviceName": "Xiaomi 2311DRK48G",
+    "deviceId": "00000000-0000-4000-8000-000000000000",
+    "deviceName": "Example device",
     "capabilities": [
       "ui.snapshot",
       "screen.capture",
@@ -26,6 +26,9 @@
       "maxScreenshotBytes": 8388608,
       "requestTimeoutMs": 60000
     },
-    "deviceToken": "bnfkdCPrcGqlJTbCW0xoly2Mli3_ITkd8qttlVs8v1g"
+    "nonce": "<handshake-nonce>",
+    "auth": {
+      "pairingCode": "<pairing-code>"
+    }
   }
 }

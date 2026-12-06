@@ -132,7 +132,6 @@ class HelloResult:
     capabilities: tuple[str, ...]
     permissions: tuple[str, ...]
     limits: dict[str, Any]
-    device_token: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HelloResult:
@@ -143,7 +142,6 @@ class HelloResult:
             capabilities=tuple(str(item) for item in data.get("capabilities") or []),
             permissions=tuple(str(item) for item in data.get("permissions") or []),
             limits=dict(data.get("limits") or {}),
-            device_token=data.get("deviceToken"),
         )
 
 

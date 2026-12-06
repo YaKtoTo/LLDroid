@@ -23,7 +23,8 @@ ConnectorHost (reference SDK)  <--- исходящий WSS ---  LLDroid на т�
 ## Что входит в v1
 
 - Foreground-сервис на Android с постоянным уведомлением и локальной остановкой.
-- Pairing по одноразовому коду и device token в Android Keystore.
+- Pairing по одноразовому коду: хост проверяет код и `deviceId`, выпускает
+  scoped-токен; устройство хранит его в Android Keystore, хост — только hash.
 - JSON-RPC 2.0 поверх WSS, обработка ошибок и событий.
 - Структурированный `ui.snapshot` с редактированием парольных полей.
 - Скриншоты как артефакты с SHA-256 и чтением по чанкам.
@@ -57,11 +58,15 @@ python -m venv .venv
 pip install -e .
 
 # Сопряжение (код с телефона)
-lldroid-connector pair --port 8765 --pairing-code 123456
+lldroid-connector pair --port 8765 --pairing-code 123456 \
+  --scopes read,input,shell --token-ttl-hours 24
 
 # Проверка
 lldroid-connector probe --port 8765
 ```
+
+По умолчанию токен read-only; `--scopes` добавляет `input`/`shell`,
+`--token-ttl-hours` задаёт TTL.
 
 Токен сохраняется в `~/.lldroid/connector.json` с правами `0600`.
 Дальше код не нужен: хост предъявляет токен при каждом подключении.
@@ -104,8 +109,15 @@ lldroid-connector serve --bind 127.0.0.1 --port 8765
 
 ## Безопасность
 
-- Pairing-код одноразовый, действует 5 минут.
-- Device token хранится в Android Keystore (AES/GCM), не в открытых prefs.
+- Pairing-код одноразовый, действует 5 минут; хост проверяет код и `deviceId`
+  до выдачи токена.
+- Токен выпускает хост: TTL 24 часа (настраивается), scope по умолчанию `read`;
+  `input`/`shell` включаются явно. Устройство хранит токен в Android Keystore,
+  хост — только SHA-256 hash и коммитит его после ACK от устройства.
+- Хост присылает только `nonce`; pairing code и токен идут от устройства.
+  Неудачные handshake rate-limited и закрываются сразу.
+- По умолчанию хост слушает `127.0.0.1`; вне loopback обязателен TLS.
+  `Origin` проверяется по allowlist.
 - TLS-сертификат хоста проверяется системным trust store.
 - `input.*` и `shell.exec` включаются отдельно; shell по умолчанию выключен.
 - `shell.exec` и `app.launch` требуют локального подтверждения в уведомлении
@@ -139,6 +151,7 @@ ruff check connector/python
 mypy connector/python/lldroid_connector
 ```
 
-12 integration-тестов с mock-устройством: pairing, чужое устройство,
-отозванный токен, `BUSY`, отмена, устаревший snapshot, превышение размера
-артефакта, reconnect, события и redaction.
+32 integration-теста с mock-устройством: no-secret first frame, неверный
+pairing, token poisoning, expiry, rotation, ACK durability, read-only scopes,
+concurrent handshake, Origin/TLS, CLI redaction, host-issued token round-trip,
+`BUSY`, отмена, устаревший snapshot, превышение размера артефакта и reconnect.
