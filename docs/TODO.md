@@ -12,7 +12,7 @@
 - [x] Approval grants: `grants` очищаются на disconnect/stop/revoke/новый hello; глобальный выключатель approval убран, shell/app launch всегда требуют подтверждения. Live: grant на точную команду, другая команда снова спрашивает, после reconnect grant очищен.
 - [x] Reconnect race: `connect()` очищает `session`/`sessionSocket` и in-flight, отменяет pending reconnectJob; socket generation закрывает fast-assignment race; backoff сбрасывается только после auth. Live: 1/2/4/8/16 с, manual connect без дубля, второй клиент 4009.
 - [ ] ACK split-brain: при потере ACK после сохранения на устройстве возможен re-pair; при необходимости — old+new hash grace window.
-- [x] Host P1: `event_handler` вынесен из reader, timeout отправляет `connector.cancel`, explicit request-id сдвигает counter.
+- [x] Host P1: `event_handler` вынесен из reader и не self-await'ит close/wait_closed, timeout и CancelledError отправляют `connector.cancel`, explicit request-id сдвигает counter и не переиспользуется.
 - [ ] Android P1: hash oracle, `DEVICE_LOCKED` для snapshot/capture/shell, snapshot freshness, memory quotas, shell allowlist, pairing lockout.
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
 - [ ] Облачный pairing-сервис и вход по аккаунту (в v1 хост запускает пользователь).
