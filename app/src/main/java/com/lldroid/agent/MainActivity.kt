@@ -835,7 +835,7 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
 
             val settingsScope = rememberCoroutineScope()
 
-            LaunchedEffect(provider.id, savedKey) {
+            LaunchedEffect(provider.id, provider.baseUrl, savedKey) {
                 if (modelsLoading) return@LaunchedEffect
                 if (provider.builtIn && savedKey.isBlank()) return@LaunchedEffect
                 if (!SettingsManager.shouldRefreshModels(provider.id)) return@LaunchedEffect
@@ -1099,6 +1099,7 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                     onDismiss = { providerDialog = false },
                     onSaved = { config ->
                         providers = SettingsManager.providers()
+                        SettingsManager.markModelsStale(config.id)
                         selectProvider(config)
                         modelOptions = SettingsManager.models(config.id)
                         providerDialog = false

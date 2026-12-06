@@ -6,9 +6,11 @@ internal object ModelCachePolicy {
 
     fun shouldRefresh(
         fetchedAt: Long,
+        hasModels: Boolean = true,
         now: Long = System.currentTimeMillis(),
         ttlMs: Long = DEFAULT_TTL_MS,
     ): Boolean {
+        if (!hasModels) return true
         if (fetchedAt <= 0L) return true
         if (now < fetchedAt) return true
         return now - fetchedAt >= ttlMs

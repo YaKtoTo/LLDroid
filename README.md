@@ -78,7 +78,7 @@ The app and the Python core support the same providers. Configure a key wherever
 | Claude | Settings → API → Claude | `CLAUDE_API_KEY`, `LLM_MODEL=claude` |
 | OpenAI | Settings → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Settings → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
-| NVIDIA NIM | Settings → API → Nvidia | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
+| NVIDIA NIM | Settings → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
 
 Each provider has its own model field in the app, so changing one does not affect the others. Model lists are cached per provider for 6 hours; changing the saved API key invalidates the cache, and a failed or empty refresh keeps the last successful list.
 

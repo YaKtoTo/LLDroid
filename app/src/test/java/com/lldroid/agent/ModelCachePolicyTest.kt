@@ -17,6 +17,18 @@ class ModelCachePolicyTest {
     }
 
     @Test
+    fun emptyCacheNeedsRefreshEvenWithTimestamp() {
+        assertTrue(
+            ModelCachePolicy.shouldRefresh(
+                10_000L,
+                hasModels = false,
+                now = 12_000L,
+                ttlMs = 6_000L,
+            ),
+        )
+    }
+
+    @Test
     fun cacheExpiresAtTtl() {
         assertTrue(ModelCachePolicy.shouldRefresh(10_000L, now = 16_000L, ttlMs = 6_000L))
         assertFalse(ModelCachePolicy.shouldRefresh(10_000L, now = 15_999L, ttlMs = 6_000L))

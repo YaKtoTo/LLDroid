@@ -246,7 +246,11 @@ object SettingsManager {
     fun shouldRefreshModels(
         providerId: String,
         ttlMs: Long = ModelCachePolicy.DEFAULT_TTL_MS,
-    ): Boolean = ModelCachePolicy.shouldRefresh(modelsFetchedAt(providerId), ttlMs = ttlMs)
+    ): Boolean = ModelCachePolicy.shouldRefresh(
+        fetchedAt = modelsFetchedAt(providerId),
+        hasModels = models(providerId).isNotEmpty(),
+        ttlMs = ttlMs,
+    )
 
     /** Помечает кэш моделей устаревшим, не удаляя последний удачный список. */
     fun markModelsStale(providerId: String) {

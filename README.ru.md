@@ -78,7 +78,7 @@
 | Claude | Настройки → API → Claude | `CLAUDE_API_KEY`, `LLM_MODEL=claude` |
 | OpenAI | Настройки → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Настройки → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
-| NVIDIA NIM | Настройки → API → Nvidia | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
+| NVIDIA NIM | Настройки → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
 
 У каждого провайдера своя модель в приложении: её можно менять независимо от остальных. Списки моделей кэшируются на 6 часов; смена сохранённого ключа инвалидирует кэш, а ошибка или пустой ответ не затирают последний удачный список.
 
