@@ -51,15 +51,17 @@ fun ConnectorApprovalDialog() {
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = {
-                        ConnectorApprovals.resolve(
-                            request.id,
-                            ConnectorApprovals.ALLOW_SESSION,
-                        )
-                    },
-                ) {
-                    Text(AppText.t("На 5 минут"))
+                if (request.allowSession) {
+                    TextButton(
+                        onClick = {
+                            ConnectorApprovals.resolve(
+                                request.id,
+                                ConnectorApprovals.ALLOW_SESSION,
+                            )
+                        },
+                    ) {
+                        Text(AppText.t("На 5 минут"))
+                    }
                 }
                 TextButton(
                     onClick = {

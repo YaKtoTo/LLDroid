@@ -21,7 +21,7 @@
 - [x] ACK split-brain: pending-token сохраняется до ACK; если ACK потерян, следующий hello с этим токеном принимается и promotes в current. Rotation при потере ACK требует re-pair (documented residual).
 - [ ] Старый токен из git-истории: рекомендация revoke; history rewrite только с явным подтверждением пользователя (force-push не делаем).
 - [x] Live pairing lockout: после 5 неудачных auth устройство вернуло `retryAfterMs≈180000`, закрыло 4003; реальный host с валидным токеном получил TIMEOUT.
-- [ ] Live shell approval: устройство на lock screen с credential; после ручного unlock проверить `getprop` с approval, повторный вызов снова спрашивает, `rm` → FORBIDDEN без prompt.
+- [x] Live shell approval: `getprop` → approval → stdout 16/exit 0; повторный вызов снова требует approval (кнопки «На 5 минут» нет); `echo '$(id)'` вернул литерал, `getprop ...; id` не выполнил `id`; `rm`/`sh -c`/`cat`/`pm uninstall`/`dumpsys notification` → FORBIDDEN без prompt, `logcat` → INVALID_PARAMS; после теста approval-запросов нет, устройство снова заблокировано.
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
 - [ ] Облачный pairing-сервис и вход по аккаунту (в v1 хост запускает пользователь).
 - [x] Проверить `BUSY` и `connector.cancel` на устройстве: пока ждёт подтверждения shell, `ui.snapshot` получил `BUSY`, `cancel` освободил устройство, исходный запрос вернул `CANCELLED`.

@@ -25,6 +25,7 @@ data class ConnectorApprovalRequest(
     val method: String,
     val title: String,
     val detail: String,
+    val allowSession: Boolean,
 )
 
 /**
@@ -88,6 +89,7 @@ object ConnectorApprovals {
             method = method,
             title = titleFor(method),
             detail = detail,
+            allowSession = allowSession,
         )
         pending = approval
         val notificationId = synchronized(this) { nextNotificationId++ }
