@@ -1,16 +1,19 @@
 package com.lldroid.agent.connector
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.lldroid.agent.AppText
 import com.lldroid.agent.MainActivity
 import kotlinx.coroutines.CompletableDeferred
@@ -133,6 +136,15 @@ object ConnectorApprovals {
         request: ConnectorApprovalRequest,
         allowSession: Boolean,
     ) {
+        val notificationsEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!notificationsEnabled) {
+            Log.w("LLDroid", "connector: notifications disabled; in-app approval only")
+            return
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         val open = PendingIntent.getActivity(
             context,

@@ -15,10 +15,12 @@
 - [x] Android P1: hash oracle — SHA-256 по redacted snapshot, OTP/2FA-эвристики, SystemUI/шторка исключены, latest snapshot не инвалидируется.
 - [x] Live-проверка treeHash на устройстве: 64 hex, смена/стабильность, password/OTP-ввод не меняет hash.
 - [x] Android P1: `DEVICE_LOCKED` для snapshot/capture/shell (allow-while-locked off), snapshot TTL 1500 мс + foreground/rotation/treeHash + инвалидация после действия, memory quotas (cache 1 MiB/64, artifacts 24 MiB/5 мин, inline 1 MiB), shell argv-allowlist + approval на каждый вызов, auth lockout 5/5 мин + device-side expiresAt.
-- [x] Android P2: input per-package blocklist, pairing code encrypted + clipboard убран + FLAG_SECURE, responseCache `method+id`, cleanup на stop/destroy/reconnect, `event.stopped.reason`, `input.sensitive`/`tap.durationMs`, API29 `screen.capture` → `UNSUPPORTED`.
-- [ ] Остаточные P2: OkHttp 4.12 не умеет frame cap до аллокации; autofill hints недоступны в AccessibilityNodeInfo; `input.key ENTER` в части приложений не отправляет форму.
+- [x] Android P2: input per-package blocklist, pairing code encrypted + clipboard убран + FLAG_SECURE, responseCache `method+id`, cleanup на stop/destroy/reconnect, `event.stopped.reason`, `input.sensitive`/`tap.durationMs`, API29 `screen.capture` → `UNSUPPORTED`, POST_NOTIFICATIONS fallback, RU/EN строки.
+- [ ] Остаточные P2: OkHttp 4.12 не умеет frame cap до аллокации; autofill hints недоступны в AccessibilityNodeInfo; `input.key ENTER` в части приложений не отправляет форму; при выключенных notifications approval доступен только в in-app dialog (background → TIMEOUT).
 - [x] Contract: полная per-method LACP schema + 45 examples + jsonschema/contract tests в CI; CLI camelCase; artifact strictness (id/offset/nextOffset/eof/sha/size).
 - [x] ACK split-brain: pending-token сохраняется до ACK; если ACK потерян, следующий hello с этим токеном принимается и promotes в current. Rotation при потере ACK требует re-pair (documented residual).
+- [ ] Старый токен из git-истории: рекомендация revoke; history rewrite только с явным подтверждением пользователя (force-push не делаем).
+- [ ] Live shell approval и pairing lockout на устройстве: устройство на lock screen с credential, нужен ручной unlock.
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
 - [ ] Облачный pairing-сервис и вход по аккаунту (в v1 хост запускает пользователь).
 - [x] Проверить `BUSY` и `connector.cancel` на устройстве: пока ждёт подтверждения shell, `ui.snapshot` получил `BUSY`, `cancel` освободил устройство, исходный запрос вернул `CANCELLED`.
