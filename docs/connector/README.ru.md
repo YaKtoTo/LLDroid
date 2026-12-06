@@ -151,9 +151,9 @@ ruff check connector/python
 mypy connector/python/lldroid_connector
 ```
 
-38 integration-тестов с mock-устройством: no-secret first frame, неверный
+39 integration-тестов с mock-устройством: no-secret first frame, неверный
 pairing, token poisoning, expiry, rotation, ACK durability, read-only scopes,
 concurrent handshake, Origin/TLS, CLI redaction, host-issued token round-trip,
-event-handler reentrancy/self-close, timeout/cancelled-request cancel,
-request-id collision/reuse, `BUSY`, отмена, устаревший snapshot, превышение
-размера артефакта и reconnect.
+event-handler reentrancy/self-close/blocked-handler cancellation,
+timeout/cancelled-request cancel, request-id collision/reuse, `BUSY`, отмена,
+устаревший snapshot, превышение размера артефакта и reconnect.

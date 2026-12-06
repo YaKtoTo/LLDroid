@@ -793,6 +793,25 @@ async def test_event_handler_can_close_session(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_close_cancels_blocked_handler(tmp_path: Path) -> None:
+    started = asyncio.Event()
+    blocker = asyncio.Event()
+
+    async def on_event(event: Any) -> None:
+        started.set()
+        await blocker.wait()
+
+    host = await make_host(tmp_path, event_handler=on_event)
+    task = asyncio.create_task(run_device(host, send_event=True))
+    try:
+        await host.wait_for_device(5)
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(host.stop(), 1)
+    finally:
+        await task
+
+
+@pytest.mark.asyncio
 async def test_cancelled_request_sends_connector_cancel(tmp_path: Path) -> None:
     host = await make_host(tmp_path, scopes=("read", "input", "shell"))
     state: dict[str, Any] = {}

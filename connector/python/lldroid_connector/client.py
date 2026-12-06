@@ -19,7 +19,7 @@ import secrets
 import stat
 import time
 from collections import defaultdict, deque
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -307,8 +307,11 @@ class DeviceSession:
         self._send_lock = asyncio.Lock()
         self._closed = False
         self._events: asyncio.Queue[Event] = asyncio.Queue()
-        self._handler_queue: asyncio.Queue[Event | None] = asyncio.Queue()
+        self._handler_queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=100)
+        self._handler_stop = asyncio.Event()
         self._handler_task: asyncio.Task[None] | None = None
+        self._background_tasks: set[asyncio.Task[None]] = set()
+        self._closing = False
         self.info: HelloResult | None = None
         self._raw_info: HelloResult | None = None
         self.paired = False
@@ -519,7 +522,7 @@ class DeviceSession:
             return await asyncio.wait_for(future, timeout)
         except asyncio.CancelledError:
             if method not in {"connector.hello", "connector.authenticated", "connector.cancel"}:
-                asyncio.create_task(self._cancel_remote(request_id))
+                self._spawn_background(self._cancel_remote(request_id))
             raise
         except TimeoutError as exc:
             if method not in {"connector.hello", "connector.authenticated", "connector.cancel"}:
@@ -539,6 +542,11 @@ class DeviceSession:
         self._used_ids.append(request_id)
         self._used_id_set.add(request_id)
 
+    def _spawn_background(self, coro: Coroutine[Any, Any, None]) -> None:
+        task: asyncio.Task[None] = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
     async def _cancel_remote(self, request_id: str) -> None:
         """Best-effort cancel of a timed-out command; do not wait for a reply."""
         with contextlib.suppress(Exception):
@@ -556,10 +564,11 @@ class DeviceSession:
         handler = self._event_handler
         if handler is None:
             return
-        while True:
-            event = await self._handler_queue.get()
-            if event is None:
-                return
+        while not self._handler_stop.is_set():
+            try:
+                event = await asyncio.wait_for(self._handler_queue.get(), timeout=0.5)
+            except TimeoutError:
+                continue
             try:
                 result = handler(event)
                 if asyncio.iscoroutine(result):
@@ -595,14 +604,16 @@ class DeviceSession:
                     event = Event.from_dict(message)
                     await self._events.put(event)
                     if self._handler_task is not None:
-                        # A slow handler must not block the reader.
-                        self._handler_queue.put_nowait(event)
+                        # A slow handler must not block the reader; overflow is
+                        # dropped for the handler but remains in next_event.
+                        with contextlib.suppress(asyncio.QueueFull):
+                            self._handler_queue.put_nowait(event)
         except ConnectionClosed:
             pass
         finally:
             self._closed = True
             self._fail_pending()
-            self._handler_queue.put_nowait(None)
+            self._handler_stop.set()
 
     def _fail_pending(self) -> None:
         error = ConnectorError(
@@ -862,6 +873,7 @@ class DeviceSession:
             await self.close()
 
     async def close(self) -> None:
+        self._closing = True
         if not self._closed:
             with contextlib.suppress(Exception):
                 await self._ws.close()
@@ -869,18 +881,27 @@ class DeviceSession:
         self._fail_pending()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await self._reader_task
-        self._handler_queue.put_nowait(None)
+        self._handler_stop.set()
         handler = self._handler_task
-        if handler is not None and handler is not asyncio.current_task():
+        current = asyncio.current_task()
+        if handler is not None and handler is not current:
+            handler.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await handler
+        for task in list(self._background_tasks):
+            task.cancel()
 
     async def wait_closed(self) -> None:
+        handler = self._handler_task
+        current = asyncio.current_task()
+        if handler is not None and handler is current:
+            self._handler_stop.set()
+            return
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await self._reader_task
-        self._handler_queue.put_nowait(None)
-        handler = self._handler_task
-        if handler is not None and handler is not asyncio.current_task():
+        self._handler_stop.set()
+        if handler is not None and not self._closing:
+            handler.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await handler
 
