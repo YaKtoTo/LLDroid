@@ -723,7 +723,7 @@ class ConnectorService : Service() {
         eventJob?.cancel()
         eventJob = scope.launch {
             var lastPackage = ""
-            var lastHash = 0
+            var lastHash = ""
             var lastAccessibility = true
             var lastPermissions = permissionsSignature()
             while (isActive && session?.authorized == true) {
@@ -757,17 +757,17 @@ class ConnectorService : Service() {
                         )
                     }
                     val hash = try {
-                        LldroidAccessibilityService.getUiSummary().hashCode()
+                        ConnectorSnapshot.currentTreeHash()
                     } catch (_: Exception) {
-                        0
+                        null
                     }
-                    if (hash != lastHash) {
+                    if (hash != null && hash != lastHash) {
                         lastHash = hash
                         sendEvent(
                             "event.screenChanged",
                             JSONObject().apply {
                                 put("foregroundPackage", pkg)
-                                put("treeHash", hash.toString())
+                                put("treeHash", hash)
                             },
                         )
                     }

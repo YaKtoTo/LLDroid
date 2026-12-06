@@ -25,6 +25,7 @@ object ConnectorSnapshot {
         includeInvisible: Boolean,
         maxNodes: Int,
         focusedPackage: String?,
+        publish: Boolean = true,
     ): JSONObject {
         val service = LldroidAccessibilityService.instance
             ?: throw ConnectorException(
@@ -40,7 +41,8 @@ object ConnectorSnapshot {
             )
         try {
             val foreground = root.packageName?.toString().orEmpty()
-            val snapshotId = nextId.incrementAndGet()
+            val blocked = ConnectorSnapshotPolicy.isBlockedPackage(foreground)
+            val snapshotId = if (publish) nextId.incrementAndGet() else 0L
             val nodes = JSONArray()
             var truncated = false
             val limit = maxNodes.coerceIn(1, 1000)
@@ -50,21 +52,25 @@ object ConnectorSnapshot {
                     truncated = true
                     return
                 }
+                if (ConnectorSnapshotPolicy.isBlockedPackage(node.packageName?.toString().orEmpty())) {
+                    return
+                }
                 if (!includeInvisible && !node.isVisibleToUser) return
                 val nodeId = "n${nodes.length()}"
-                val protected = node.isPassword
+                val hints = node.toConnectorFieldHints()
+                val protected = ConnectorRedaction.isSensitive(hints)
                 val bounds = android.graphics.Rect().also { node.getBoundsInScreen(it) }
                 val item = JSONObject().apply {
                     put("nodeId", nodeId)
                     if (parentId != null) put("parentId", parentId) else put("parentId", JSONObject.NULL)
                     put("className", node.className?.toString() ?: "")
                     put("packageName", node.packageName?.toString() ?: "")
-                    put("text", if (protected) "[redacted]" else node.text?.toString() ?: "")
+                    put("text", ConnectorRedaction.text(protected, node.text?.toString()))
                     put(
                         "contentDescription",
-                        if (protected) "[redacted]" else node.contentDescription?.toString() ?: "",
+                        ConnectorRedaction.text(protected, node.contentDescription?.toString()),
                     )
-                    put("hintText", if (protected) "[redacted]" else node.hintText?.toString() ?: "")
+                    put("hintText", ConnectorRedaction.text(protected, node.hintText?.toString()))
                     put(
                         "bounds",
                         JSONObject().apply {
@@ -93,7 +99,9 @@ object ConnectorSnapshot {
                 }
             }
 
-            walk(root, null, 0)
+            if (!blocked) {
+                walk(root, null, 0)
+            }
 
             val effective = if (!focusedPackage.isNullOrBlank() && focusedPackage != foreground) {
                 JSONArray()
@@ -126,7 +134,9 @@ object ConnectorSnapshot {
                 put("treeHash", sha256("$foreground|$effective"))
                 put("truncated", truncated)
             }
-            latest = Latest(snapshotId, System.currentTimeMillis(), foreground)
+            if (publish) {
+                latest = Latest(snapshotId, System.currentTimeMillis(), foreground)
+            }
             return result
         } finally {
             try {
@@ -156,6 +166,25 @@ object ConnectorSnapshot {
 
     fun reset() {
         latest = null
+    }
+
+    /**
+     * SHA-256 по redacted-дереву без изменения latest snapshot.
+     *
+     * Считается с параметрами по умолчанию (`includeInvisible=false`,
+     * `maxNodes=200`, без `focusedPackage`), поэтому совпадает с `treeHash`
+     * обычного `ui.snapshot`. Если хост снимает snapshot с другими параметрами,
+     * это только change indicator, а не гарантированно тот же hash.
+     */
+    fun currentTreeHash(): String? = try {
+        capture(
+            includeInvisible = false,
+            maxNodes = 200,
+            focusedPackage = null,
+            publish = false,
+        ).optString("treeHash", "").ifBlank { null }
+    } catch (_: Exception) {
+        null
     }
 
     fun screenSize(): Pair<Int, Int> {

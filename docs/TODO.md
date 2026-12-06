@@ -13,7 +13,9 @@
 - [x] Reconnect race: `connect()` очищает `session`/`sessionSocket` и in-flight, отменяет pending reconnectJob; socket generation закрывает fast-assignment race; backoff сбрасывается только после auth. Live: 1/2/4/8/16 с, manual connect без дубля, второй клиент 4009.
 - [ ] ACK split-brain: при потере ACK после сохранения на устройстве возможен re-pair; при необходимости — old+new hash grace window.
 - [x] Host P1: `event_handler` вынесен из reader (bounded queue 100, overflow drop), close/wait_closed не self-await'ят и отменяют заблокированный non-current handler, timeout и CancelledError отправляют `connector.cancel`, explicit request-id сдвигает counter и не переиспользуется.
-- [ ] Android P1: hash oracle, `DEVICE_LOCKED` для snapshot/capture/shell, snapshot freshness, memory quotas, shell allowlist, pairing lockout.
+- [x] Android P1: hash oracle — SHA-256 по redacted snapshot, OTP/2FA-эвристики, SystemUI/шторка исключены, latest snapshot не инвалидируется.
+- [x] Live-проверка treeHash на устройстве: 64 hex, смена/стабильность, password/OTP-ввод не меняет hash.
+- [ ] Android P1: `DEVICE_LOCKED` для snapshot/capture/shell, snapshot freshness, memory quotas, shell allowlist, pairing lockout.
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
 - [ ] Облачный pairing-сервис и вход по аккаунту (в v1 хост запускает пользователь).
 - [x] Проверить `BUSY` и `connector.cancel` на устройстве: пока ждёт подтверждения shell, `ui.snapshot` получил `BUSY`, `cancel` освободил устройство, исходный запрос вернул `CANCELLED`.
