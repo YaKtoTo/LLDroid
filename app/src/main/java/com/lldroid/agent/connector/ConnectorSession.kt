@@ -355,7 +355,11 @@ class ConnectorSession(
                 "No launcher activity for $pkg",
             )
         }
-        approve("app.launch", AppText.t("Запуск приложения: {0}").replace("{0}", pkg))
+        approve(
+            "app.launch",
+            AppText.t("Запуск приложения: {0}").replace("{0}", pkg),
+            ConnectorAuthPayload.grantKey("app.launch", pkg),
+        )
         val ok = actionMutex.withLock {
             runAction { cb -> ActionExecutor.launchApp(context, pkg, cb) }
         }
@@ -387,6 +391,7 @@ class ConnectorSession(
         approve(
             "shell.exec",
             AppText.t("Shell-команда: {0}").replace("{0}", command.take(200)),
+            ConnectorAuthPayload.grantKey("shell.exec", command),
         )
         var process: Process? = null
         val result = try {
@@ -472,9 +477,9 @@ class ConnectorSession(
         }
     }
 
-    private suspend fun approve(method: String, detail: String) {
+    private suspend fun approve(method: String, detail: String, grantKey: String = method) {
         val started = System.currentTimeMillis()
-        val decision = ConnectorApprovals.request(context, method, detail)
+        val decision = ConnectorApprovals.request(context, method, detail, grantKey)
         ConnectorAudit.logApproval(
             method,
             decision,

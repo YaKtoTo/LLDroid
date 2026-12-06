@@ -42,6 +42,7 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class ConnectorState { OFF, CONNECTING, CONNECTED, ERROR }
 
@@ -51,6 +52,7 @@ enum class ConnectorState { OFF, CONNECTING, CONNECTED, ERROR }
  */
 class ConnectorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
     private var reconnectJob: Job? = null
     private var helloTimeoutJob: Job? = null
     private var eventJob: Job? = null
@@ -83,6 +85,9 @@ class ConnectorService : Service() {
     private val inFlightLock = Any()
     private var inFlight: InFlightRequest? = null
     private val sessionLock = Any()
+    private val socketGeneration = AtomicInteger(0)
+    private val reconnectLock = Any()
+    private val reconnectGate = ConnectorReconnectGate()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -91,9 +96,9 @@ class ConnectorService : Service() {
         .retryOnConnectionFailure(true)
         .build()
 
-    private val listener = object : WebSocketListener() {
+    private fun createListener(generation: Int): WebSocketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            if (webSocket !== this@ConnectorService.webSocket) {
+            if (generation != socketGeneration.get()) {
                 webSocket.close(1000, "stale socket")
                 return
             }
@@ -112,7 +117,7 @@ class ConnectorService : Service() {
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (webSocket !== this@ConnectorService.webSocket) return
+            if (generation != socketGeneration.get()) return
             if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) {
                 webSocket.close(1009, "frame too large")
                 return
@@ -177,12 +182,12 @@ class ConnectorService : Service() {
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             Log.d("LLDroid", "connector: websocket closed ($code)")
-            onDisconnected(webSocket)
+            onDisconnected(webSocket, generation)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             Log.w("LLDroid", "connector: websocket failure: ${t.message}")
-            onDisconnected(webSocket)
+            onDisconnected(webSocket, generation)
         }
     }
 
@@ -243,6 +248,12 @@ class ConnectorService : Service() {
 
     private fun connect() {
         if (shuttingDown || !ConnectorSettings.enabled) return
+        synchronized(reconnectLock) {
+            reconnectGate.invalidate()
+            val pending = reconnectJob
+            reconnectJob = null
+            pending?.cancel()
+        }
         val url = try {
             validatedUrl(ConnectorSettings.hostUrl)
         } catch (e: ConnectorException) {
@@ -270,7 +281,11 @@ class ConnectorService : Service() {
         val previous = webSocket
         webSocket = null
         previous?.cancel()
-        webSocket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+        val generation = socketGeneration.incrementAndGet()
+        webSocket = client.newWebSocket(
+            Request.Builder().url(url).build(),
+            createListener(generation),
+        )
     }
 
     private fun handleHello(socket: WebSocket, id: Any?, params: JSONObject) {
@@ -653,9 +668,9 @@ class ConnectorService : Service() {
         sendRaw(socket, text)
     }
 
-    private fun onDisconnected(disconnected: WebSocket) {
-        if (webSocket !== disconnected) {
-            Log.d("LLDroid", "connector: ignoring stale socket disconnect")
+    private fun onDisconnected(disconnected: WebSocket, generation: Int) {
+        if (generation != socketGeneration.get()) {
+            Log.d("LLDroid", "connector: ignoring stale socket ${disconnected.hashCode()}")
             return
         }
         helloTimeoutJob?.cancel()
@@ -689,10 +704,18 @@ class ConnectorService : Service() {
 
     private fun scheduleReconnect() {
         if (reconnectJob?.isActive == true) return
+        val generation = reconnectGate.nextGeneration()
         val delayMs = backoff.nextDelayMs()
         reconnectJob = scope.launch {
             delay(delayMs)
-            if (ConnectorSettings.enabled && !shuttingDown) connect()
+            var shouldConnect = false
+            synchronized(reconnectLock) {
+                if (reconnectGate.isCurrent(generation)) {
+                    reconnectJob = null
+                    shouldConnect = true
+                }
+            }
+            if (shouldConnect && ConnectorSettings.enabled && !shuttingDown) connect()
         }
     }
 

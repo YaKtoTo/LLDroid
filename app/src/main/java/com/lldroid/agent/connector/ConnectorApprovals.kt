@@ -68,8 +68,13 @@ object ConnectorApprovals {
         }
     }
 
-    suspend fun request(context: Context, method: String, detail: String): String {
-        if (grants.isGranted(method)) return ALLOW
+    suspend fun request(
+        context: Context,
+        method: String,
+        detail: String,
+        grantKey: String = method,
+    ): String {
+        if (grants.isGranted(grantKey)) return ALLOW
         val id = UUID.randomUUID().toString()
         Log.d("LLDroid", "connector: approval $id requested for $method")
         val waiter = CompletableDeferred<String>()
@@ -86,7 +91,7 @@ object ConnectorApprovals {
         try {
             val decision = withTimeoutOrNull(TIMEOUT_MS) { waiter.await() }
             if (decision == ALLOW_SESSION) {
-                grants.grant(method, GRANT_MS)
+                grants.grant(grantKey, GRANT_MS)
             }
             return decision ?: TIMEOUT
         } finally {

@@ -30,6 +30,16 @@ class ConnectorAuthPayloadTest {
     }
 
     @Test
+    fun grantKeyIsStableAndScopedToValue() {
+        val first = ConnectorAuthPayload.grantKey("shell.exec", "getprop ro.build.version.release")
+        val second = ConnectorAuthPayload.grantKey("shell.exec", "getprop ro.build.version.release")
+        val other = ConnectorAuthPayload.grantKey("shell.exec", "getprop ro.product.model")
+        assertEquals(first, second)
+        assertTrue(first != other)
+        assertTrue(first.startsWith("shell.exec:"))
+    }
+
+    @Test
     fun scopesAreParsed() {
         val scopes = ConnectorAuthPayload.parseScopes(
             JSONArray().put("read").put(" input ").put("").put("shell"),
