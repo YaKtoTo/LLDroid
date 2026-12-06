@@ -35,8 +35,8 @@ def hello_result(
         "protocolVersion": "0.1",
         "deviceId": device_id,
         "deviceName": "Test device",
-        "capabilities": ["ui.snapshot", "input.tap", "screen.capture"],
-        "permissions": ["accessibility.read", "accessibility.actions"],
+        "capabilities": ["ui.snapshot", "input.tap", "screen.capture", "shell.exec"],
+        "permissions": ["accessibility.read", "accessibility.actions", "shell.exec"],
         "limits": {
             "maxFrameBytes": 4194304,
             "maxScreenshotBytes": 8388608,
@@ -594,6 +594,50 @@ async def test_token_rotation(tmp_path: Path) -> None:
             TokenStore(tmp_path / "token.json").verify(old_token, DEVICE_ID)
         assert TokenStore(tmp_path / "token.json").verify(new_token, DEVICE_ID)
         assert await session.ping()
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_rotation_updates_host_capabilities(tmp_path: Path) -> None:
+    host = await make_host(tmp_path, scopes=("read",))
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
+    try:
+        session = await host.wait_for_device(5)
+        assert session.info is not None
+        assert "input.tap" not in session.info.capabilities
+        old_token = await wait_for_state(state, "token")
+        await host.rotate_token(scopes=("read", "input", "shell"))
+        await wait_for_token_change(state, old_token)
+        assert session.info is not None
+        assert "input.tap" in session.info.capabilities
+        assert "shell.exec" in session.info.capabilities
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_token_auth_renewal_sends_new_expiry(tmp_path: Path) -> None:
+    old_expires = time.time() + 60
+    TokenStore(tmp_path / "token.json").save(
+        DEVICE_TOKEN,
+        DEVICE_ID,
+        "ws://127.0.0.1",
+        expires_at=old_expires,
+    )
+    host = await make_host(tmp_path, pairing_code=None)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(
+        run_device(host, state=state, pairing_code=None, device_token=DEVICE_TOKEN),
+    )
+    try:
+        await host.wait_for_device(5)
+        authenticated = await wait_for_state(state, "authenticated")
+        assert authenticated.get("expiresAt")
+        assert TokenStore(tmp_path / "token.json").load()["expires_at"] > old_expires + 3600
     finally:
         await host.stop()
         await task

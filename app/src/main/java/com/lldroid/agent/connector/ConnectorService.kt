@@ -42,7 +42,6 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
-import kotlin.math.min
 
 enum class ConnectorState { OFF, CONNECTING, CONNECTED, ERROR }
 
@@ -55,7 +54,8 @@ class ConnectorService : Service() {
     private var reconnectJob: Job? = null
     private var helloTimeoutJob: Job? = null
     private var eventJob: Job? = null
-    private var reconnectAttempt = 0
+    private val backoff = ConnectorBackoff()
+    @Volatile
     private var shuttingDown = false
 
     @Volatile
@@ -98,7 +98,6 @@ class ConnectorService : Service() {
                 return
             }
             Log.d("LLDroid", "connector: websocket open")
-            reconnectAttempt = 0
             state = ConnectorState.CONNECTING
             statusText = "Подключение…"
             updateNotification()
@@ -252,6 +251,19 @@ class ConnectorService : Service() {
             updateNotification()
             return
         }
+        synchronized(sessionLock) {
+            session = null
+            sessionSocket = null
+        }
+        synchronized(inFlightLock) {
+            inFlight?.job?.cancel()
+            inFlight = null
+        }
+        ConnectorApprovals.cancelAll()
+        eventJob?.cancel()
+        helloTimeoutJob?.cancel()
+        ConnectorArtifacts.clear()
+        ConnectorSnapshot.reset()
         state = ConnectorState.CONNECTING
         statusText = "Подключение…"
         updateNotification()
@@ -314,6 +326,7 @@ class ConnectorService : Service() {
                 }
                 return
             }
+            ConnectorApprovals.cancelAll()
             session = candidate
             sessionSocket = socket
             sendResult(socket, id, result)
@@ -402,6 +415,7 @@ class ConnectorService : Service() {
             ConnectorArtifacts.clear()
             ConnectorSnapshot.reset()
             helloTimeoutJob?.cancel()
+            backoff.reset()
             state = ConnectorState.CONNECTED
             statusText = "Подключено"
             updateNotification()
@@ -675,8 +689,7 @@ class ConnectorService : Service() {
 
     private fun scheduleReconnect() {
         if (reconnectJob?.isActive == true) return
-        val delayMs = min(30_000L, 1000L shl reconnectAttempt.coerceAtMost(5))
-        reconnectAttempt++
+        val delayMs = backoff.nextDelayMs()
         reconnectJob = scope.launch {
             delay(delayMs)
             if (ConnectorSettings.enabled && !shuttingDown) connect()

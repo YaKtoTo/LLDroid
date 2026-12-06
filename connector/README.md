@@ -183,7 +183,7 @@ certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 ## Tests
 
 The host adapter is covered by unit and integration tests with a mock device
-(30 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
+(32 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
 rotation, ACK durability, read-only scopes, concurrent handshake, Origin/TLS,
 CLI redaction, host-issued token round-trip, BUSY, cancel, stale snapshot,
 oversized artifact, reconnect):

@@ -306,6 +306,7 @@ class DeviceSession:
         self._closed = False
         self._events: asyncio.Queue[Event] = asyncio.Queue()
         self.info: HelloResult | None = None
+        self._raw_info: HelloResult | None = None
         self.paired = False
         self.scopes: tuple[str, ...] = ()
         self._hello_started = False
@@ -375,7 +376,9 @@ class DeviceSession:
                 ttl=self._token_ttl_seconds,
             )
         elif presented:
-            record = self._store.verify(presented, device_id, renew=False)
+            # Renew the expiry before sending it so the device receives the new
+            # value; only the TTL changes here, not the token hash.
+            record = self._store.verify(presented, device_id, renew=True)
         if record is None:
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
         params_out: dict[str, Any] = {
@@ -402,15 +405,16 @@ class DeviceSession:
                 ttl_seconds=record["ttl_seconds"],
             )
             self.paired = True
-        else:
-            record = self._store.verify(presented, device_id, renew=True)
-        self.info = self._scoped_info(result, tuple(record["scopes"]))
+        self._raw_info = HelloResult.from_dict(result)
+        self.info = self._filter_info(
+            self._raw_info,
+            tuple(record["scopes"]),
+        )
         self.scopes = tuple(str(item) for item in record["scopes"])
         return self.info
 
     @staticmethod
-    def _scoped_info(result: dict[str, Any], scopes: Sequence[str]) -> HelloResult:
-        info = HelloResult.from_dict(result)
+    def _filter_info(info: HelloResult, scopes: Sequence[str]) -> HelloResult:
         allowed = set(scopes)
         read_caps = {
             "ui.snapshot",
@@ -448,6 +452,12 @@ class DeviceSession:
             permissions=tuple(permissions),
             limits=info.limits,
         )
+
+    def update_info_scopes(self, scopes: Sequence[str]) -> None:
+        if self._raw_info is None:
+            return
+        self.info = self._filter_info(self._raw_info, scopes)
+        self.scopes = tuple(scopes)
 
     async def send_notification(self, method: str, params: dict[str, Any]) -> None:
         await self._ws.send(
@@ -946,7 +956,7 @@ class ConnectorHost:
             expires_at=record["expires_at"],
             ttl_seconds=record["ttl_seconds"],
         )
-        active.scopes = tuple(str(item) for item in record["scopes"])
+        active.update_info_scopes(tuple(str(item) for item in record["scopes"]))
         return str(record["expiresAt"])
 
     async def _handle(self, websocket: ServerConnection) -> None:

@@ -24,7 +24,6 @@ object ConnectorSettings {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_ALLOW_INPUT = "allow_input"
     private const val KEY_ALLOW_SHELL = "allow_shell"
-    private const val KEY_REQUIRE_APPROVAL = "require_approval"
     private const val KEY_TOKEN = "device_token_enc"
     private const val KEY_TOKEN_VERSION = "token_version"
     private const val KEY_TOKEN_EXPIRES = "token_expires_at"
@@ -72,13 +71,6 @@ object ConnectorSettings {
         get() = prefs.getBoolean(KEY_ALLOW_SHELL, false)
         set(value) {
             prefs.edit().putBoolean(KEY_ALLOW_SHELL, value).apply()
-        }
-
-    /** Подтверждать shell и запуск приложений локально (по умолчанию включено). */
-    var requireApproval: Boolean
-        get() = prefs.getBoolean(KEY_REQUIRE_APPROVAL, true)
-        set(value) {
-            prefs.edit().putBoolean(KEY_REQUIRE_APPROVAL, value).apply()
         }
 
     val deviceId: String
@@ -192,6 +184,7 @@ object ConnectorSettings {
 
     fun revoke() {
         clearPairingCode()
+        ConnectorApprovals.cancelAll()
         prefs.edit()
             .remove(KEY_TOKEN)
             .remove(KEY_TOKEN_EXPIRES)

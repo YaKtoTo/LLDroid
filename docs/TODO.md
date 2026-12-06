@@ -9,8 +9,10 @@
 
 - [x] P0 auth: challenge-response hello, host-issued token, hash/TTL/scopes, ACK перед коммитом, rotation/revoke, bind 127.0.0.1, TLS вне loopback, Origin allowlist, auth rate limit/lockout, secret scan. Проверено на устройстве.
 - [x] Live-проверка ACK и read-only scopes: pairing, ping/snapshot, `tap` → `CAPABILITY_DISABLED`, rotation → input/shell, reconnect с новым токеном.
-- [ ] Approval grants: очищать `grants` на disconnect/stop/revoke/новый hello; убрать полное отключение approval для shell/app launch.
-- [ ] Reconnect race: сбрасывать `session`/`sessionSocket` в `connect()`, не отдавать `BUSY` новому hello из-за старой сессии.
+- [x] Approval grants: `grants` очищаются на disconnect/stop/revoke/новый hello; глобальный выключатель approval убран, shell/app launch всегда требуют подтверждения.
+- [x] Reconnect race: `connect()` очищает `session`/`sessionSocket` и in-flight; backoff сбрасывается только после успешного auth.
+- [ ] ACK split-brain: при потере ACK после сохранения на устройстве возможен re-pair; при необходимости — old+new hash grace window.
+- [ ] `event_handler` deadlock, timeout без `connector.cancel`, request-id collision — P1-очередь.
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
 - [ ] Облачный pairing-сервис и вход по аккаунту (в v1 хост запускает пользователь).
 - [x] Проверить `BUSY` и `connector.cancel` на устройстве: пока ждёт подтверждения shell, `ui.snapshot` получил `BUSY`, `cancel` освободил устройство, исходный запрос вернул `CANCELLED`.

@@ -473,7 +473,6 @@ class ConnectorSession(
     }
 
     private suspend fun approve(method: String, detail: String) {
-        if (!ConnectorSettings.requireApproval) return
         val started = System.currentTimeMillis()
         val decision = ConnectorApprovals.request(context, method, detail)
         ConnectorAudit.logApproval(

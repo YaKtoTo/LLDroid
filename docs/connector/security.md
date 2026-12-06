@@ -65,6 +65,17 @@
   chmod'ится только для `~/.lldroid`. На Windows POSIX-режимы не гарантируют
   ACL — для production нужен DPAPI/ACL, это ограничение reference host.
 
+### Остаточные ограничения P0
+
+- ACK split-brain: если устройство сохранило новый токен, а ACK потерялся,
+  хост не коммитит новый hash. Для rotation это может потребовать re-pair;
+  для обычного pairing — повторить код. Это документированное ограничение,
+  не утечка секрета.
+- Устройство хранит `expiresAt`, но не enforced его локально; срок проверяет
+  хост при handshake. Для v1 этого достаточно.
+- После `rotate_token` хост обновляет `active.info` по новым scopes; агент
+  также может запросить `connector.getCapabilities`.
+
 ## Разрешения
 
 - `ui.snapshot`, `device.info`, `app.current`, `artifact.read` доступны после
