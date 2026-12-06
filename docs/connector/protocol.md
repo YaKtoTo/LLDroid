@@ -388,7 +388,7 @@ hello. Каждое решение пишется в аудит отдельно
 | Событие | Параметры |
 |---------|-----------|
 | `event.connection` | `status`: connected |
-| `event.screenChanged` | `foregroundPackage`, `treeHash` |
+| `event.screenChanged` | `foregroundPackage`, `treeHash` (SHA-256 по redacted snapshot) |
 | `event.foregroundAppChanged` | `package`, `activity` |
 | `event.accessibilityChanged` | `available` |
 | `event.permissionChanged` | `permissions` |

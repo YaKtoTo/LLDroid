@@ -25,6 +25,7 @@ object ConnectorSnapshot {
         includeInvisible: Boolean,
         maxNodes: Int,
         focusedPackage: String?,
+        publish: Boolean = true,
     ): JSONObject {
         val service = LldroidAccessibilityService.instance
             ?: throw ConnectorException(
@@ -40,7 +41,7 @@ object ConnectorSnapshot {
             )
         try {
             val foreground = root.packageName?.toString().orEmpty()
-            val snapshotId = nextId.incrementAndGet()
+            val snapshotId = if (publish) nextId.incrementAndGet() else 0L
             val nodes = JSONArray()
             var truncated = false
             val limit = maxNodes.coerceIn(1, 1000)
@@ -59,12 +60,12 @@ object ConnectorSnapshot {
                     if (parentId != null) put("parentId", parentId) else put("parentId", JSONObject.NULL)
                     put("className", node.className?.toString() ?: "")
                     put("packageName", node.packageName?.toString() ?: "")
-                    put("text", if (protected) "[redacted]" else node.text?.toString() ?: "")
+                    put("text", ConnectorRedaction.text(protected, node.text?.toString()))
                     put(
                         "contentDescription",
-                        if (protected) "[redacted]" else node.contentDescription?.toString() ?: "",
+                        ConnectorRedaction.text(protected, node.contentDescription?.toString()),
                     )
-                    put("hintText", if (protected) "[redacted]" else node.hintText?.toString() ?: "")
+                    put("hintText", ConnectorRedaction.text(protected, node.hintText?.toString()))
                     put(
                         "bounds",
                         JSONObject().apply {
@@ -126,7 +127,9 @@ object ConnectorSnapshot {
                 put("treeHash", sha256("$foreground|$effective"))
                 put("truncated", truncated)
             }
-            latest = Latest(snapshotId, System.currentTimeMillis(), foreground)
+            if (publish) {
+                latest = Latest(snapshotId, System.currentTimeMillis(), foreground)
+            }
             return result
         } finally {
             try {
@@ -156,6 +159,18 @@ object ConnectorSnapshot {
 
     fun reset() {
         latest = null
+    }
+
+    /** SHA-256 по redacted-дереву без изменения latest snapshot. */
+    fun currentTreeHash(): String? = try {
+        capture(
+            includeInvisible = false,
+            maxNodes = 200,
+            focusedPackage = null,
+            publish = false,
+        ).optString("treeHash", "").ifBlank { null }
+    } catch (_: Exception) {
+        null
     }
 
     fun screenSize(): Pair<Int, Int> {

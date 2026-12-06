@@ -104,6 +104,9 @@
 - В `ui.snapshot` узлы с `isPassword=true` редактируются: `text`,
   `contentDescription`, `hintText` заменяются на `[redacted]`, добавляется
   `protected=true`.
+- `event.screenChanged.treeHash` — SHA-256 по redacted snapshot JSON, не 32-битный
+  `hashCode`; парольные поля не попадают в hash. `getUiSummary()` для локального
+  агента тоже редактирует `isPassword`.
 - Скриншот (`screen.capture`) — это сырые пиксели экрана. Парольные поля на нём
   не редактируются; доступ к артефакту защищён токеном и лимитом размера.
 - Артефакты живут в памяти процесса, ограничены 20 последними и не пишутся на

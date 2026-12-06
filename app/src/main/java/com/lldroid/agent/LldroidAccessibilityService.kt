@@ -26,6 +26,7 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import com.lldroid.agent.connector.ConnectorRedaction
 import kotlinx.coroutines.*
 
 class LldroidAccessibilityService : AccessibilityService() {
@@ -156,8 +157,8 @@ class LldroidAccessibilityService : AccessibilityService() {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             if (inOverlay(rect)) return
-            val text = node.text?.toString() ?: ""
-            val desc = node.contentDescription?.toString() ?: ""
+            val text = ConnectorRedaction.text(node.isPassword, node.text?.toString())
+            val desc = ConnectorRedaction.text(node.isPassword, node.contentDescription?.toString())
             val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
             val strict = node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()
             val extra = lenient && (node.isScrollable || rid.isNotEmpty())
