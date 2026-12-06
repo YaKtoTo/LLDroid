@@ -1,0 +1,7 @@
+{
+  "jsonrpc": "2.0",
+  "id": "input.tap-1",
+  "result": {
+    "ok": true
+  }
+}

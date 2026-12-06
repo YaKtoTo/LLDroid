@@ -3,6 +3,6 @@
   "id": "cancel-1",
   "method": "connector.cancel",
   "params": {
-    "requestId": "l-7"
+    "requestId": "tap-1"
   }
 }

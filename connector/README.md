@@ -81,7 +81,7 @@ lldroid-connector capture --out screen.png
 # Tap after taking a fresh snapshot
 lldroid-connector tap --x 540 --y 1200
 
-# Plain shell, only if enabled on the device
+# Read-only shell allowlist, only if enabled on the device
 lldroid-connector shell --command "getprop ro.build.version.release"
 
 # Interactive session
@@ -132,6 +132,10 @@ asyncio.run(main())
 default and refuses to start without TLS outside loopback. `DeviceSession`
 exposes typed methods for `ui.snapshot`, `screen.capture`, `input.*`, `app.*`,
 `shell.exec`, `artifact.read`, `connector.cancel` and `connector.stop`.
+`shell.exec` runs an argv allowlist (no `sh -c`), and every call needs a local
+approval. Snapshots live 1500 ms and are invalidated after input/shell; take a
+fresh `ui.snapshot` before the next action. `ui.snapshot`, `screen.capture` and
+`shell.exec` return `DEVICE_LOCKED` unless allow-while-locked is enabled.
 
 Every request has a JSON-RPC id. To cancel a long-running command, pass an
 explicit id and call `cancel`:
@@ -143,6 +147,11 @@ task = asyncio.create_task(
 )
 await session.cancel("tap-1")
 ```
+
+Per-method schemas live in `connector/protocol/lacp-0.1.methods.json`; examples
+in `connector/protocol/examples/`. `pytest connector/python/tests` validates both
+against `jsonschema`, including artifact `id`/`offset`/`nextOffset`/`eof` and
+`sha256` checks.
 
 ## TLS
 
@@ -185,12 +194,13 @@ certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 ## Tests
 
 The host adapter is covered by unit and integration tests with a mock device
-(39 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
-rotation, ACK durability, read-only scopes, concurrent handshake, Origin/TLS,
-CLI redaction, host-issued token round-trip, event-handler reentrancy,
-self-close and blocked-handler cancellation, timeout/cancelled-request cancel,
-request-id collision and reuse, BUSY, cancel, stale snapshot, oversized
-artifact, reconnect):
+(52 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
+rotation, ACK durability and pending-token grace, read-only scopes, concurrent
+handshake, Origin/TLS, CLI redaction, host-issued token round-trip,
+event-handler reentrancy, self-close and blocked-handler cancellation,
+timeout/cancelled-request cancel, request-id collision and reuse, BUSY, cancel,
+stale snapshot, oversized artifact, reconnect, per-method jsonschema, artifact
+id/offset/eof/sha strictness):
 
 ```bash
 pytest connector/python/tests -q

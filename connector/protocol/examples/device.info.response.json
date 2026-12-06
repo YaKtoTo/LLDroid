@@ -1,0 +1,16 @@
+{
+  "jsonrpc": "2.0",
+  "id": "device.info-1",
+  "result": {
+    "manufacturer": "Example",
+    "model": "Device",
+    "androidVersion": "16",
+    "sdkInt": 36,
+    "screenWidth": 1220,
+    "screenHeight": 2712,
+    "densityDpi": 480,
+    "locked": false,
+    "deviceName": "Example Device",
+    "appVersion": "0.5.2"
+  }
+}

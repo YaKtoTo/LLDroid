@@ -1,6 +1,7 @@
 package com.lldroid.agent.connector
 
 import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import com.lldroid.agent.LldroidAccessibilityService
@@ -15,7 +16,18 @@ import java.util.concurrent.atomic.AtomicLong
 object ConnectorSnapshot {
     private val nextId = AtomicLong(0)
 
-    data class Latest(val id: Long, val capturedAt: Long, val foregroundPackage: String)
+    const val TTL_MS = 1500L
+
+    data class Latest(
+        val id: Long,
+        val capturedAtElapsed: Long,
+        val foregroundPackage: String,
+        val rotation: Int,
+        val treeHash: String,
+        val includeInvisible: Boolean,
+        val maxNodes: Int,
+        val focusedPackage: String?,
+    )
 
     @Volatile
     var latest: Latest? = null
@@ -135,7 +147,16 @@ object ConnectorSnapshot {
                 put("truncated", truncated)
             }
             if (publish) {
-                latest = Latest(snapshotId, System.currentTimeMillis(), foreground)
+                latest = Latest(
+                    id = snapshotId,
+                    capturedAtElapsed = SystemClock.elapsedRealtime(),
+                    foregroundPackage = foreground,
+                    rotation = rotation,
+                    treeHash = result.optString("treeHash", ""),
+                    includeInvisible = includeInvisible,
+                    maxNodes = limit,
+                    focusedPackage = focusedPackage,
+                )
             }
             return result
         } finally {
@@ -162,6 +183,63 @@ object ConnectorSnapshot {
                 details = JSONObject().put("latestSnapshotId", current.id),
             )
         }
+        val ageMs = SystemClock.elapsedRealtime() - current.capturedAtElapsed
+        if (ageMs > TTL_MS) {
+            throw ConnectorException(
+                ConnectorErrors.SNAPSHOT_STALE,
+                "Snapshot expired after ${TTL_MS}ms; take a new ui.snapshot",
+                retryable = true,
+                details = JSONObject().apply {
+                    put("latestSnapshotId", current.id)
+                    put("ageMs", ageMs)
+                    put("ttlMs", TTL_MS)
+                    put("reason", "ttl")
+                },
+            )
+        }
+        val fresh = try {
+            capture(
+                includeInvisible = current.includeInvisible,
+                maxNodes = current.maxNodes,
+                focusedPackage = current.focusedPackage,
+                publish = false,
+            )
+        } catch (e: ConnectorException) {
+            if (e.code == ConnectorErrors.ACCESSIBILITY_UNAVAILABLE) {
+                throw ConnectorException(
+                    ConnectorErrors.SNAPSHOT_STALE,
+                    "Accessibility service is unavailable; take a new ui.snapshot",
+                    retryable = true,
+                    details = JSONObject().put("reason", "accessibility"),
+                )
+            }
+            throw e
+        }
+        if (fresh.optString("foregroundPackage", "") != current.foregroundPackage) {
+            throw stale(current, "foregroundPackage")
+        }
+        val rotation = fresh.optJSONObject("screen")?.optInt("rotation", -1) ?: -1
+        if (rotation != current.rotation) {
+            throw stale(current, "rotation")
+        }
+        if (fresh.optString("treeHash", "") != current.treeHash) {
+            throw stale(current, "treeHash")
+        }
+    }
+
+    private fun stale(current: Latest, reason: String): ConnectorException =
+        ConnectorException(
+            ConnectorErrors.SNAPSHOT_STALE,
+            "Snapshot ${current.id} is stale ($reason); take a new ui.snapshot",
+            retryable = true,
+            details = JSONObject().apply {
+                put("latestSnapshotId", current.id)
+                put("reason", reason)
+            },
+        )
+
+    fun invalidate() {
+        latest = null
     }
 
     fun reset() {

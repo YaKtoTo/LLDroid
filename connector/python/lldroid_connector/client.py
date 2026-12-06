@@ -130,7 +130,8 @@ class TokenStore:
         expires_at: float | None = None,
         ttl_seconds: int = TOKEN_TTL_SECONDS,
     ) -> None:
-        self._write(
+        record = self.load()
+        record.update(
             {
                 "device_id": device_id,
                 "token_hash": _hash_token(token),
@@ -140,6 +141,44 @@ class TokenStore:
                 "url": url,
             },
         )
+        for key in (
+            "pending_token_hash",
+            "pending_expires_at",
+            "pending_scopes",
+            "pending_ttl_seconds",
+            "pending_url",
+            "pending_device_id",
+        ):
+            record.pop(key, None)
+        self._write(record)
+
+    def save_pending(
+        self,
+        token: str,
+        device_id: str,
+        url: str,
+        *,
+        scopes: Sequence[str] | None = None,
+        expires_at: float | None = None,
+        ttl_seconds: int = TOKEN_TTL_SECONDS,
+    ) -> None:
+        """Remember a host-issued token before the ACK.
+
+        If the ACK is lost, the device still presents this token on the next
+        hello; ``verify`` accepts it and promotes it to the current token.
+        """
+        record = self.load()
+        record.update(
+            {
+                "pending_token_hash": _hash_token(token),
+                "pending_expires_at": float(expires_at or time.time() + ttl_seconds),
+                "pending_scopes": sorted(scopes or TOKEN_SCOPES),
+                "pending_ttl_seconds": int(ttl_seconds),
+                "pending_url": url,
+                "pending_device_id": device_id,
+            },
+        )
+        self._write(record)
 
     def make_token(
         self,
@@ -187,8 +226,36 @@ class TokenStore:
         renew: bool = True,
     ) -> dict[str, Any]:
         record = self.load()
-        stored_hash = str(record.get("token_hash", ""))
-        if not stored_hash or not hmac.compare_digest(stored_hash, _hash_token(token)):
+        presented_hash = _hash_token(token)
+        current_hash = str(record.get("token_hash", ""))
+        pending_hash = str(record.get("pending_token_hash", ""))
+        if current_hash and hmac.compare_digest(current_hash, presented_hash):
+            pass
+        elif pending_hash and hmac.compare_digest(pending_hash, presented_hash):
+            expires_at = float(record.get("pending_expires_at", 0))
+            if expires_at <= time.time():
+                raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+            record.update(
+                {
+                    "device_id": str(record.get("pending_device_id", device_id)),
+                    "token_hash": pending_hash,
+                    "scopes": record.get("pending_scopes", list(TOKEN_SCOPES)),
+                    "expires_at": expires_at,
+                    "ttl_seconds": record.get("pending_ttl_seconds", TOKEN_TTL_SECONDS),
+                    "url": record.get("pending_url", ""),
+                },
+            )
+            for key in (
+                "pending_token_hash",
+                "pending_expires_at",
+                "pending_scopes",
+                "pending_ttl_seconds",
+                "pending_url",
+                "pending_device_id",
+            ):
+                record.pop(key, None)
+            self._write(record)
+        else:
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
         if not hmac.compare_digest(str(record.get("device_id", "")), device_id):
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
@@ -390,6 +457,15 @@ class DeviceSession:
             record = self._store.verify(presented, device_id, renew=True)
         if record is None:
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        if token_value is not None:
+            self._store.save_pending(
+                token_value,
+                device_id,
+                self._host_url,
+                scopes=record["scopes"],
+                expires_at=float(record["expires_at"]),
+                ttl_seconds=int(record["ttl_seconds"]),
+            )
         params_out: dict[str, Any] = {
             "deviceId": device_id,
             "expiresAt": record["expiresAt"],
@@ -739,6 +815,10 @@ class DeviceSession:
                     "limit": ARTIFACT_CHUNK,
                 },
             )
+            if str(result.get("id", "")) != artifact_id:
+                raise ConnectorError("ARTIFACT_CORRUPTED", "Artifact id mismatch")
+            if int(result.get("offset", -1)) != offset:
+                raise ConnectorError("ARTIFACT_CORRUPTED", "Artifact offset mismatch")
             chunk = base64.b64decode(str(result.get("dataBase64", "")))
             chunks.append(chunk)
             total += len(chunk)
@@ -747,11 +827,25 @@ class DeviceSession:
                     "ARTIFACT_TOO_LARGE",
                     "Artifact exceeds the client limit",
                 )
-            if bool(result.get("eof", True)):
-                break
+            eof = bool(result.get("eof", True))
             next_offset = int(result.get("nextOffset", offset + len(chunk)))
-            if next_offset <= offset:
+            if next_offset != offset + len(chunk):
+                raise ConnectorError(
+                    "ARTIFACT_CORRUPTED",
+                    "Artifact nextOffset does not match the chunk size",
+                )
+            if not eof and not chunk:
+                raise ConnectorError(
+                    "ARTIFACT_CORRUPTED",
+                    "Artifact chunk is empty before eof",
+                )
+            if eof:
                 break
+            if next_offset <= offset:
+                raise ConnectorError(
+                    "ARTIFACT_CORRUPTED",
+                    "Artifact nextOffset did not advance",
+                )
             offset = next_offset
         data = b"".join(chunks)
         if expected_size and len(data) != expected_size:

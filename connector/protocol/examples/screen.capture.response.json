@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": "screen.capture-1",
+  "result": {
+    "artifactId": "art_0123456789abcdef",
+    "mimeType": "image/png",
+    "sizeBytes": 345678,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "capturedAt": "2026-11-30T04:33:15Z",
+    "foregroundPackage": "com.android.settings"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "jsonrpc": "2.0",
+  "id": "getCapabilities-1",
+  "result": {
+    "capabilities": [
+      "connector.ping",
+      "ui.snapshot"
+    ],
+    "permissions": [
+      "accessibility.read"
+    ],
+    "limits": {
+      "maxFrameBytes": 4194304,
+      "maxScreenshotBytes": 8388608,
+      "maxInlineScreenshotBytes": 1048576,
+      "maxArtifactBytes": 25165824,
+      "artifactTtlMs": 300000,
+      "requestTimeoutMs": 60000
+    }
+  }
+}

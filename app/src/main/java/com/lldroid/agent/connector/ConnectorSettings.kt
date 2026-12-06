@@ -24,11 +24,14 @@ object ConnectorSettings {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_ALLOW_INPUT = "allow_input"
     private const val KEY_ALLOW_SHELL = "allow_shell"
+    private const val KEY_ALLOW_WHILE_LOCKED = "allow_while_locked"
+    private const val KEY_INPUT_BLOCKED = "input_blocked_packages"
     private const val KEY_TOKEN = "device_token_enc"
     private const val KEY_TOKEN_VERSION = "token_version"
     private const val KEY_TOKEN_EXPIRES = "token_expires_at"
     private const val KEY_TOKEN_SCOPES = "token_scopes"
     private const val KEY_PAIRING = "pairing_code"
+    private const val KEY_PAIRING_ENC = "pairing_code_enc"
     private const val KEY_PAIRING_UNTIL = "pairing_until"
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_DEVICE_NAME = "device_name"
@@ -73,6 +76,22 @@ object ConnectorSettings {
             prefs.edit().putBoolean(KEY_ALLOW_SHELL, value).apply()
         }
 
+    /** Разрешить чтение/shell при заблокированном экране. По умолчанию выключено. */
+    var allowWhileLocked: Boolean
+        get() = prefs.getBoolean(KEY_ALLOW_WHILE_LOCKED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ALLOW_WHILE_LOCKED, value).apply()
+        }
+
+    /** Пакеты, которым запрещены input-действия. Пустой set — разрешены все. */
+    var inputBlockedPackages: Set<String>
+        get() = prefs.getStringSet(KEY_INPUT_BLOCKED, ConnectorInputPolicy.DEFAULT_BLOCKED)
+            ?.toSet()
+            ?: ConnectorInputPolicy.DEFAULT_BLOCKED
+        set(value) {
+            prefs.edit().putStringSet(KEY_INPUT_BLOCKED, value).apply()
+        }
+
     val deviceId: String
         get() = prefs.getString(KEY_DEVICE_ID, "") ?: ""
 
@@ -86,29 +105,47 @@ object ConnectorSettings {
             prefs.edit().putString(KEY_DEVICE_NAME, value.trim()).apply()
         }
 
-    /** Одноразовый код для сопряжения; живёт 5 минут. */
+    /** Одноразовый код для сопряжения; живёт 5 минут и хранится зашифрованным. */
     fun generatePairingCode(): String {
         val code = (100000 + random.nextInt(900000)).toString()
         prefs.edit()
-            .putString(KEY_PAIRING, code)
+            .putString(KEY_PAIRING_ENC, encrypt(code))
+            .remove(KEY_PAIRING)
             .putLong(KEY_PAIRING_UNTIL, System.currentTimeMillis() + PAIRING_TTL_MS)
             .apply()
         return code
     }
 
     fun currentPairingCode(): String {
-        val code = prefs.getString(KEY_PAIRING, "") ?: ""
-        if (code.isBlank()) return ""
+        val legacy = prefs.getString(KEY_PAIRING, "") ?: ""
+        if (legacy.isNotBlank()) {
+            prefs.edit()
+                .putString(KEY_PAIRING_ENC, encrypt(legacy))
+                .remove(KEY_PAIRING)
+                .apply()
+        }
+        val envelope = prefs.getString(KEY_PAIRING_ENC, "") ?: ""
+        if (envelope.isBlank()) return ""
         val until = prefs.getLong(KEY_PAIRING_UNTIL, 0L)
         if (until <= System.currentTimeMillis()) {
             clearPairingCode()
             return ""
         }
-        return code
+        return try {
+            decrypt(envelope)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "connector pairing code decrypt failed: ${e.message}")
+            clearPairingCode()
+            ""
+        }
     }
 
     fun clearPairingCode() {
-        prefs.edit().remove(KEY_PAIRING).remove(KEY_PAIRING_UNTIL).apply()
+        prefs.edit()
+            .remove(KEY_PAIRING)
+            .remove(KEY_PAIRING_ENC)
+            .remove(KEY_PAIRING_UNTIL)
+            .apply()
     }
 
     val hasToken: Boolean get() = token.isNotBlank()

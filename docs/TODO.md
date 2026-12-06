@@ -11,15 +11,18 @@
 - [x] Live-проверка ACK и read-only scopes: pairing, ping/snapshot, `tap` → `CAPABILITY_DISABLED`, rotation → input/shell, reconnect с новым токеном.
 - [x] Approval grants: `grants` очищаются на disconnect/stop/revoke/новый hello; глобальный выключатель approval убран, shell/app launch всегда требуют подтверждения. Live: grant на точную команду, другая команда снова спрашивает, после reconnect grant очищен.
 - [x] Reconnect race: `connect()` очищает `session`/`sessionSocket` и in-flight, отменяет pending reconnectJob; socket generation закрывает fast-assignment race; backoff сбрасывается только после auth. Live: 1/2/4/8/16 с, manual connect без дубля, второй клиент 4009.
-- [ ] ACK split-brain: при потере ACK после сохранения на устройстве возможен re-pair; при необходимости — old+new hash grace window.
 - [x] Host P1: `event_handler` вынесен из reader (bounded queue 100, overflow drop), close/wait_closed не self-await'ят и отменяют заблокированный non-current handler, timeout и CancelledError отправляют `connector.cancel`, explicit request-id сдвигает counter и не переиспользуется.
 - [x] Android P1: hash oracle — SHA-256 по redacted snapshot, OTP/2FA-эвристики, SystemUI/шторка исключены, latest snapshot не инвалидируется.
 - [x] Live-проверка treeHash на устройстве: 64 hex, смена/стабильность, password/OTP-ввод не меняет hash.
-- [ ] Android P1: `DEVICE_LOCKED` для snapshot/capture/shell, snapshot freshness, memory quotas, shell allowlist, pairing lockout.
+- [x] Android P1: `DEVICE_LOCKED` для snapshot/capture/shell (allow-while-locked off), snapshot TTL 1500 мс + foreground/rotation/treeHash + инвалидация после действия, memory quotas (cache 1 MiB/64, artifacts 24 MiB/5 мин, inline 1 MiB), shell argv-allowlist + approval на каждый вызов, auth lockout 5/5 мин + device-side expiresAt.
+- [x] Android P2: input per-package blocklist, pairing code encrypted + clipboard убран + FLAG_SECURE, responseCache `method+id`, cleanup на stop/destroy/reconnect, `event.stopped.reason`, `input.sensitive`/`tap.durationMs`, API29 `screen.capture` → `UNSUPPORTED`.
+- [ ] Остаточные P2: OkHttp 4.12 не умеет frame cap до аллокации; autofill hints недоступны в AccessibilityNodeInfo; `input.key ENTER` в части приложений не отправляет форму.
+- [x] Contract: полная per-method LACP schema + 45 examples + jsonschema/contract tests в CI; CLI camelCase; artifact strictness (id/offset/nextOffset/eof/sha/size).
+- [x] ACK split-brain: pending-token сохраняется до ACK; если ACK потерян, следующий hello с этим токеном принимается и promotes в current. Rotation при потере ACK требует re-pair (documented residual).
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
 - [ ] Облачный pairing-сервис и вход по аккаунту (в v1 хост запускает пользователь).
 - [x] Проверить `BUSY` и `connector.cancel` на устройстве: пока ждёт подтверждения shell, `ui.snapshot` получил `BUSY`, `cancel` освободил устройство, исходный запрос вернул `CANCELLED`.
-- [x] Проверить подтверждение shell/app launch на устройстве: диалог «Разрешить / На 5 минут / Запретить», grant на 5 минут пропускает второй shell без вопроса, запуск Settings подтверждён.
+- [x] Проверить подтверждение shell/app launch на устройстве: диалог «Разрешить / На 5 минут / Запретить», grant на 5 минут пропускает второй shell без вопроса, запуск Settings подтверждён. После P1 shell требует подтверждение на каждый вызов; grant остаётся только для app.launch.
 - [ ] Проверить `BUSY` вторым реальным клиентом (второй hello); сейчас проверены параллельные команды одного клиента.
 - [x] Проверить `DEVICE_LOCKED` после блокировки экрана: `input.tap` и `input.key HOME` вернули `DEVICE_LOCKED`, оба запроса попали в аудит.
 - [ ] Проверить локальную остановку из уведомления на всех прошивках.

@@ -1,0 +1,367 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/YaKtoTo/LLDroid/connector/protocol/lacp-0.1.methods.json",
+  "title": "LACP 0.1 method schemas",
+  "description": "Per-method params/result schemas. $ref targets live in lacp-0.1.schema.json and are merged by the contract test.",
+  "methods": {
+    "connector.ping": {
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": ["time", "uptimeMs"],
+        "properties": {
+          "time": { "type": "string", "format": "date-time" },
+          "uptimeMs": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "connector.getCapabilities": {
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": ["capabilities", "permissions", "limits"],
+        "properties": {
+          "capabilities": { "type": "array", "items": { "type": "string" } },
+          "permissions": { "type": "array", "items": { "type": "string" } },
+          "limits": { "$ref": "#/$defs/limits" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "connector.stop": {
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": ["stopped"],
+        "properties": { "stopped": { "type": "boolean" } },
+        "additionalProperties": false
+      }
+    },
+    "connector.hello": {
+      "params": { "$ref": "#/$defs/helloParams" },
+      "result": { "$ref": "#/$defs/helloResult" }
+    },
+    "connector.authenticated": {
+      "params": { "$ref": "#/$defs/authenticatedParams" },
+      "result": { "$ref": "#/$defs/authenticatedResult" }
+    },
+    "connector.cancel": {
+      "params": { "$ref": "#/$defs/cancelParams" },
+      "result": { "$ref": "#/$defs/cancelResult" }
+    },
+    "device.info": {
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": [
+          "manufacturer",
+          "model",
+          "androidVersion",
+          "sdkInt",
+          "screenWidth",
+          "screenHeight",
+          "densityDpi",
+          "locked",
+          "deviceName",
+          "appVersion"
+        ],
+        "properties": {
+          "manufacturer": { "type": "string" },
+          "model": { "type": "string" },
+          "androidVersion": { "type": "string" },
+          "sdkInt": { "type": "integer" },
+          "screenWidth": { "type": "integer" },
+          "screenHeight": { "type": "integer" },
+          "densityDpi": { "type": "integer" },
+          "locked": { "type": "boolean" },
+          "deviceName": { "type": "string" },
+          "appVersion": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "accessibility.status": {
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": ["available", "canRead", "canAct", "inputEnabled", "shellEnabled"],
+        "properties": {
+          "available": { "type": "boolean" },
+          "canRead": { "type": "boolean" },
+          "canAct": { "type": "boolean" },
+          "inputEnabled": { "type": "boolean" },
+          "shellEnabled": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ui.snapshot": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "includeInvisible": { "type": "boolean" },
+          "maxNodes": { "type": "integer", "minimum": 1, "maximum": 1000 },
+          "focusedPackage": { "type": "string" }
+        },
+        "additionalProperties": false
+      },
+      "result": { "$ref": "#/$defs/snapshot" }
+    },
+    "screen.capture": {
+      "params": {
+        "type": "object",
+        "properties": { "inline": { "type": "boolean" } },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["artifactId", "mimeType", "sizeBytes", "sha256", "capturedAt", "foregroundPackage"],
+        "properties": {
+          "artifactId": { "type": "string", "pattern": "^art_" },
+          "mimeType": { "const": "image/png" },
+          "sizeBytes": { "type": "integer", "minimum": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "capturedAt": { "type": "string", "format": "date-time" },
+          "foregroundPackage": { "type": "string" },
+          "dataBase64": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "input.tap": {
+      "params": {
+        "type": "object",
+        "required": ["snapshotId", "x", "y"],
+        "properties": {
+          "snapshotId": { "type": "integer", "minimum": 1 },
+          "x": { "type": "integer" },
+          "y": { "type": "integer" },
+          "durationMs": { "type": "integer", "minimum": 0, "maximum": 5000 }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "durationMs": { "type": "integer" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "input.longPress": {
+      "params": {
+        "type": "object",
+        "required": ["snapshotId", "x", "y"],
+        "properties": {
+          "snapshotId": { "type": "integer", "minimum": 1 },
+          "x": { "type": "integer" },
+          "y": { "type": "integer" },
+          "durationMs": { "type": "integer", "minimum": 500, "maximum": 5000 }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": { "ok": { "type": "boolean" } },
+        "additionalProperties": false
+      }
+    },
+    "input.swipe": {
+      "params": {
+        "type": "object",
+        "required": ["snapshotId", "fromX", "fromY", "toX", "toY"],
+        "properties": {
+          "snapshotId": { "type": "integer", "minimum": 1 },
+          "fromX": { "type": "integer" },
+          "fromY": { "type": "integer" },
+          "toX": { "type": "integer" },
+          "toY": { "type": "integer" },
+          "durationMs": { "type": "integer", "minimum": 100, "maximum": 5000 }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": { "ok": { "type": "boolean" } },
+        "additionalProperties": false
+      }
+    },
+    "input.text": {
+      "params": {
+        "type": "object",
+        "required": ["snapshotId", "text"],
+        "properties": {
+          "snapshotId": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string", "maxLength": 5000 },
+          "sensitive": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok", "length", "sensitive"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "length": { "type": "integer", "minimum": 0 },
+          "sensitive": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "input.key": {
+      "params": {
+        "type": "object",
+        "required": ["snapshotId", "key"],
+        "properties": {
+          "snapshotId": { "type": "integer", "minimum": 1 },
+          "key": { "enum": ["BACK", "HOME", "ENTER", "RECENTS"] }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok", "key"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "key": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "app.launch": {
+      "params": {
+        "type": "object",
+        "required": ["snapshotId", "package"],
+        "properties": {
+          "snapshotId": { "type": "integer", "minimum": 1 },
+          "package": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok", "package"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "package": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "app.current": {
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": ["package", "activity"],
+        "properties": {
+          "package": { "type": "string" },
+          "activity": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "shell.exec": {
+      "params": {
+        "type": "object",
+        "required": ["snapshotId", "command"],
+        "properties": {
+          "snapshotId": { "type": "integer", "minimum": 1 },
+          "command": { "type": "string", "minLength": 1, "maxLength": 4000 },
+          "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 25000 },
+          "reason": { "type": "string" }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["stdout", "stderr", "exitCode", "stdoutTruncated", "stderrTruncated"],
+        "properties": {
+          "stdout": { "type": "string" },
+          "stderr": { "type": "string" },
+          "exitCode": { "type": "integer" },
+          "stdoutTruncated": { "type": "boolean" },
+          "stderrTruncated": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "artifact.read": {
+      "params": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^art_" },
+          "offset": { "type": "integer", "minimum": 0 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["id", "offset", "nextOffset", "eof", "dataBase64"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^art_" },
+          "offset": { "type": "integer", "minimum": 0 },
+          "nextOffset": { "type": "integer", "minimum": 0 },
+          "eof": { "type": "boolean" },
+          "dataBase64": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "event.connection": {
+      "params": {
+        "type": "object",
+        "required": ["status"],
+        "properties": { "status": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
+    "event.stopped": {
+      "params": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": { "reason": { "enum": ["host", "local"] } },
+        "additionalProperties": false
+      }
+    },
+    "event.screenChanged": {
+      "params": {
+        "type": "object",
+        "required": ["foregroundPackage", "treeHash"],
+        "properties": {
+          "foregroundPackage": { "type": "string" },
+          "treeHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "event.foregroundAppChanged": {
+      "params": {
+        "type": "object",
+        "required": ["package", "activity"],
+        "properties": {
+          "package": { "type": "string" },
+          "activity": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "event.accessibilityChanged": {
+      "params": {
+        "type": "object",
+        "required": ["available"],
+        "properties": { "available": { "type": "boolean" } },
+        "additionalProperties": false
+      }
+    },
+    "event.permissionChanged": {
+      "params": { "$ref": "#/$defs/permissionChangedEvent" }
+    }
+  }
+}

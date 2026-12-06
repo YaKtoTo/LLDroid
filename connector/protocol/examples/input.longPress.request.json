@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": "input.longPress-1",
+  "method": "input.longPress",
+  "params": {
+    "snapshotId": 7,
+    "x": 540,
+    "y": 1200,
+    "durationMs": 700
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": "artifact.read-1",
+  "method": "artifact.read",
+  "params": {
+    "id": "art_0123456789abcdef",
+    "offset": 0,
+    "limit": 262144
+  }
+}

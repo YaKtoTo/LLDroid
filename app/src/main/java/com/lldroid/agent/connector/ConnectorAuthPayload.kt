@@ -3,6 +3,7 @@ package com.lldroid.agent.connector
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.time.Instant
 
 /** Чистые helpers для нового handshake: без Android-зависимостей. */
 object ConnectorAuthPayload {
@@ -22,6 +23,16 @@ object ConnectorAuthPayload {
     ): Boolean = !wasAuthorized && !hadToken && token.isBlank()
 
     fun hasScope(scopes: Set<String>, scope: String): Boolean = scope in scopes
+
+    /** Пустая строка — срок не задан (legacy); невалидный — считаем истёкшим. */
+    fun isExpired(expiresAt: String, now: Instant = Instant.now()): Boolean {
+        if (expiresAt.isBlank()) return false
+        return try {
+            !Instant.parse(expiresAt).isAfter(now)
+        } catch (_: Exception) {
+            true
+        }
+    }
 
     /** Ключ grant'а привязан к точной команде/пакету, не ко всему методу. */
     fun grantKey(method: String, value: String): String {

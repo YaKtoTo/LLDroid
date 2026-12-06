@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": "screen.capture-1",
+  "method": "screen.capture",
+  "params": {
+    "inline": false
+  }
+}

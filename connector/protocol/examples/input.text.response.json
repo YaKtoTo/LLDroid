@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": "input.text-1",
+  "result": {
+    "ok": true,
+    "length": 5,
+    "sensitive": false
+  }
+}

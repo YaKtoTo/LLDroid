@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": "shell.exec-1",
+  "method": "shell.exec",
+  "params": {
+    "snapshotId": 7,
+    "command": "getprop ro.build.version.release",
+    "timeoutMs": 15000
+  }
+}
