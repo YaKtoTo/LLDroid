@@ -1,6 +1,6 @@
 {
   "jsonrpc": "2.0",
-  "id": "l-2",
+  "id": "snapshot-1",
   "result": {
     "snapshotId": 7,
     "capturedAt": "2026-11-30T04:33:15Z",
@@ -20,7 +20,12 @@
         "text": "",
         "contentDescription": "",
         "hintText": "",
-        "bounds": {"left": 0, "top": 0, "right": 1220, "bottom": 2712},
+        "bounds": {
+          "left": 0,
+          "top": 0,
+          "right": 1220,
+          "bottom": 2712
+        },
         "clickable": false,
         "editable": false,
         "focused": false,
@@ -28,23 +33,6 @@
         "visible": true,
         "protected": false,
         "depth": 0
-      },
-      {
-        "nodeId": "n1",
-        "parentId": "n0",
-        "className": "android.widget.EditText",
-        "packageName": "com.android.settings",
-        "text": "[redacted]",
-        "contentDescription": "[redacted]",
-        "hintText": "[redacted]",
-        "bounds": {"left": 42, "top": 500, "right": 1178, "bottom": 640},
-        "clickable": true,
-        "editable": true,
-        "focused": true,
-        "enabled": true,
-        "visible": true,
-        "protected": true,
-        "depth": 1
       }
     ],
     "treeHash": "70b68e387a9e9fd51564d5645c77025ca1e90b19c6072d892fd6dcaf37a776ce",

@@ -432,7 +432,9 @@ async def test_auth_ack_is_required_before_pairing(tmp_path: Path) -> None:
         with pytest.raises(TimeoutError):
             await host.wait_for_device(0.5)
         assert host.pairing_code == PAIRING_CODE
-        assert TokenStore(tmp_path / "token.json").load() == {}
+        saved = TokenStore(tmp_path / "token.json").load()
+        assert "token_hash" not in saved
+        assert "pending_token_hash" in saved
     finally:
         await host.stop()
         await task

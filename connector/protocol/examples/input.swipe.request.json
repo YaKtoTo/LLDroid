@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": "input.swipe-1",
+  "method": "input.swipe",
+  "params": {
+    "snapshotId": 7,
+    "fromX": 540,
+    "fromY": 1800,
+    "toX": 540,
+    "toY": 600,
+    "durationMs": 300
+  }
+}

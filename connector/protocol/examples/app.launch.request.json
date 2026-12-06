@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": "app.launch-1",
+  "method": "app.launch",
+  "params": {
+    "snapshotId": 7,
+    "package": "com.android.settings"
+  }
+}

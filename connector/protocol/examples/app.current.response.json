@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": "app.current-1",
+  "result": {
+    "package": "com.android.settings",
+    "activity": null
+  }
+}

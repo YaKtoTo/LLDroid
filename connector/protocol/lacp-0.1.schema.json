@@ -109,6 +109,19 @@
       },
       "additionalProperties": false
     },
+    "limits": {
+      "type": "object",
+      "required": ["maxFrameBytes", "maxScreenshotBytes", "requestTimeoutMs"],
+      "properties": {
+        "maxFrameBytes": { "type": "integer" },
+        "maxScreenshotBytes": { "type": "integer" },
+        "maxInlineScreenshotBytes": { "type": "integer" },
+        "maxArtifactBytes": { "type": "integer" },
+        "artifactTtlMs": { "type": "integer" },
+        "requestTimeoutMs": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
     "helloResult": {
       "type": "object",
       "required": [
@@ -127,15 +140,7 @@
         "deviceName": { "type": "string" },
         "capabilities": { "type": "array", "items": { "type": "string" } },
         "permissions": { "type": "array", "items": { "type": "string" } },
-        "limits": {
-          "type": "object",
-          "required": ["maxFrameBytes", "maxScreenshotBytes", "requestTimeoutMs"],
-          "properties": {
-            "maxFrameBytes": { "type": "integer" },
-            "maxScreenshotBytes": { "type": "integer" },
-            "requestTimeoutMs": { "type": "integer" }
-          }
-        },
+        "limits": { "$ref": "#/$defs/limits" },
         "nonce": { "type": "string", "minLength": 16, "maxLength": 256 },
         "auth": { "$ref": "#/$defs/auth" }
       },

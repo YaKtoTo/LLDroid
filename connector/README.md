@@ -148,6 +148,11 @@ task = asyncio.create_task(
 await session.cancel("tap-1")
 ```
 
+Per-method schemas live in `connector/protocol/lacp-0.1.methods.json`; examples
+in `connector/protocol/examples/`. `pytest connector/python/tests` validates both
+against `jsonschema`, including artifact `id`/`offset`/`nextOffset`/`eof` and
+`sha256` checks.
+
 ## TLS
 
 The host is the TLS server. Pass a certificate and key:
@@ -189,12 +194,13 @@ certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 ## Tests
 
 The host adapter is covered by unit and integration tests with a mock device
-(39 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
-rotation, ACK durability, read-only scopes, concurrent handshake, Origin/TLS,
-CLI redaction, host-issued token round-trip, event-handler reentrancy,
-self-close and blocked-handler cancellation, timeout/cancelled-request cancel,
-request-id collision and reuse, BUSY, cancel, stale snapshot, oversized
-artifact, reconnect):
+(52 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
+rotation, ACK durability and pending-token grace, read-only scopes, concurrent
+handshake, Origin/TLS, CLI redaction, host-issued token round-trip,
+event-handler reentrancy, self-close and blocked-handler cancellation,
+timeout/cancelled-request cancel, request-id collision and reuse, BUSY, cancel,
+stale snapshot, oversized artifact, reconnect, per-method jsonschema, artifact
+id/offset/eof/sha strictness):
 
 ```bash
 pytest connector/python/tests -q

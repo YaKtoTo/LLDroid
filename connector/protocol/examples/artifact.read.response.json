@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": "artifact.read-1",
+  "result": {
+    "id": "art_0123456789abcdef",
+    "offset": 0,
+    "nextOffset": 262144,
+    "eof": false,
+    "dataBase64": "iVBORw0KGgo="
+  }
+}

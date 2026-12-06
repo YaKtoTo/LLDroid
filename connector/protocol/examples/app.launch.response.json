@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": "app.launch-1",
+  "result": {
+    "ok": true,
+    "package": "com.android.settings"
+  }
+}

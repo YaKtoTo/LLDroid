@@ -4,8 +4,8 @@
   "method": "connector.hello",
   "params": {
     "protocolVersion": "0.1",
-    "clientName": "example-agent",
-    "clientVersion": "1.0.0",
-    "nonce": "<handshake-nonce>"
+    "clientName": "example-host",
+    "clientVersion": "0.1.0",
+    "nonce": "0123456789abcdef0123456789abcdef"
   }
 }

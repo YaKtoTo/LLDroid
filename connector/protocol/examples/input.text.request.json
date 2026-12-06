@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": "input.text-1",
+  "method": "input.text",
+  "params": {
+    "snapshotId": 7,
+    "text": "hello",
+    "sensitive": false
+  }
+}

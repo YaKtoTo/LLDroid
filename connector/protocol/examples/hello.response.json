@@ -6,16 +6,19 @@
     "deviceId": "00000000-0000-4000-8000-000000000000",
     "deviceName": "Example device",
     "capabilities": [
+      "connector.ping",
+      "connector.getCapabilities",
       "ui.snapshot",
       "screen.capture",
+      "device.info",
+      "app.current",
+      "artifact.read",
       "input.tap",
       "input.longPress",
       "input.swipe",
       "input.text",
       "input.key",
-      "app.launch",
-      "app.current",
-      "artifact.read"
+      "app.launch"
     ],
     "permissions": [
       "accessibility.read",
@@ -24,6 +27,9 @@
     "limits": {
       "maxFrameBytes": 4194304,
       "maxScreenshotBytes": 8388608,
+      "maxInlineScreenshotBytes": 1048576,
+      "maxArtifactBytes": 25165824,
+      "artifactTtlMs": 300000,
       "requestTimeoutMs": 60000
     },
     "nonce": "<handshake-nonce>",

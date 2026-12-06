@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": "shell.exec-1",
+  "result": {
+    "stdout": "16\n",
+    "stderr": "",
+    "exitCode": 0,
+    "stdoutTruncated": false,
+    "stderrTruncated": false
+  }
+}

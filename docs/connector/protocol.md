@@ -4,7 +4,10 @@
 frame. Бинарные frame не используются. Максимальный размер frame — 4 MiB.
 
 Схема сообщений: [`connector/protocol/lacp-0.1.schema.json`](../../connector/protocol/lacp-0.1.schema.json).
+Per-method params/result: [`connector/protocol/lacp-0.1.methods.json`](../../connector/protocol/lacp-0.1.methods.json).
 Примеры: [`connector/protocol/examples/`](../../connector/protocol/examples/).
+Контрактные тесты (`jsonschema`) гоняются в CI:
+`connector/python/tests/test_protocol_contract.py`.
 
 ## Направление соединения
 
@@ -104,6 +107,9 @@ token: любой, кто подключился к порту, не долже�
 - pairing code одноразовый, 5 минут; после успешного pairing хост его очищает;
   на устройстве код хранится зашифрованным (Android Keystore), кнопки копирования
   в clipboard нет, окно приложения защищено `FLAG_SECURE`;
+- хост сохраняет выданный токен как pending до ACK; если ACK потерян, следующий
+  hello с этим токеном принимается и pending становится current. При потере ACK
+  во время rotation нужен re-pair (documented residual);
 - устройство проверяет `expiresAt` на каждом запросе; истёкший/невалидный токен
   даёт `UNAUTHORIZED`, соединение закрывается;
 - 5 неудачных hello/auth за 5 минут включают lockout на 5 минут: pairing code

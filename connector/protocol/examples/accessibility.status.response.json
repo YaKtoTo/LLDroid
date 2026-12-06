@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": "accessibility.status-1",
+  "result": {
+    "available": true,
+    "canRead": true,
+    "canAct": true,
+    "inputEnabled": true,
+    "shellEnabled": false
+  }
+}
