@@ -94,5 +94,11 @@ def create_llm_client(config: Config) -> LLMClient:
             api_key=config.deepseek_api_key,
             default_model=config.deepseek_model,
         )
+    elif model == "nvidia":
+        from .llm_nvidia import NvidiaClient
+        return NvidiaClient(
+            api_key=config.nvidia_api_key,
+            default_model=config.nvidia_model,
+        )
     else:
         raise ValueError(f"Unknown LLM model: {model}")

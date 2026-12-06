@@ -107,7 +107,7 @@ async def main() -> None:
         "--task", "-t", type=str, help="Task to execute (one-shot mode)",
     )
     parser.add_argument(
-        "--model", "-m", type=str, help="LLM model (gemini|claude|openai|deepseek)",
+        "--model", "-m", type=str, help="LLM model (gemini|claude|openai|deepseek|nvidia)",
     )
     parser.add_argument(
         "--env", type=str, help="Environment (auto|mock|termux|native)",

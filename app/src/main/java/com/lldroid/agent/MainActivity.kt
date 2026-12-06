@@ -835,6 +835,33 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
 
             val settingsScope = rememberCoroutineScope()
 
+            LaunchedEffect(provider.id, savedKey) {
+                if (modelsLoading) return@LaunchedEffect
+                if (provider.builtIn && savedKey.isBlank()) return@LaunchedEffect
+                if (!SettingsManager.shouldRefreshModels(provider.id)) return@LaunchedEffect
+                modelsLoading = true
+                modelsError = null
+                try {
+                    val ids = LlmApi.listModels(provider, savedKey)
+                    if (ids.isEmpty()) {
+                        modelsError = AppText.t("Провайдер не вернул моделей")
+                    } else {
+                        SettingsManager.setModels(provider.id, ids)
+                        modelOptions = ids
+                        if (modelInput.isBlank()) {
+                            modelInput = ids.firstOrNull().orEmpty()
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    modelsError = e.message
+                        ?: AppText.t("Не удалось загрузить модели")
+                } finally {
+                    modelsLoading = false
+                }
+            }
+
             Box(modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = { providerMenu = true },
@@ -931,24 +958,28 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
             ) {
                 TextButton(
                     onClick = {
+                        val target = provider
                         settingsScope.launch {
                             modelsLoading = true
                             modelsError = null
                             try {
-                                val ids = LlmApi.listModels(provider, keyInput)
-                                SettingsManager.setModels(provider.id, ids)
-                                modelOptions = ids
-                                if (modelInput.isBlank()) {
-                                    modelInput = ids.firstOrNull().orEmpty()
-                                }
+                                val ids = LlmApi.listModels(target, keyInput)
+                                if (provider.id != target.id) return@launch
                                 if (ids.isEmpty()) {
                                     modelsError = AppText.t("Провайдер не вернул моделей")
+                                } else {
+                                    SettingsManager.setModels(target.id, ids)
+                                    modelOptions = ids
+                                    if (modelInput.isBlank()) {
+                                        modelInput = ids.firstOrNull().orEmpty()
+                                    }
                                 }
                             } catch (e: Exception) {
+                                if (provider.id != target.id) return@launch
                                 modelsError = e.message
                                     ?: AppText.t("Не удалось загрузить модели")
                             } finally {
-                                modelsLoading = false
+                                if (provider.id == target.id) modelsLoading = false
                             }
                         }
                     },

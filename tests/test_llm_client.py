@@ -114,6 +114,11 @@ class TestCreateLLMClient:
         client = create_llm_client(config)
         assert type(client).__name__ == "DeepSeekClient"
 
+    def test_nvidia(self) -> None:
+        config = Config(gemini_api_key="", nvidia_api_key="test", llm_model="nvidia")
+        client = create_llm_client(config)
+        assert type(client).__name__ == "NvidiaClient"
+
     def test_unknown(self) -> None:
         config = Config(gemini_api_key="test", llm_model="unknown")
         with pytest.raises(ValueError, match="Unknown LLM model"):
@@ -129,3 +134,14 @@ class TestDeepSeekClient:
         config = Config(gemini_api_key="", deepseek_api_key="test", llm_model="deepseek")
         client = create_llm_client(config)
         assert client._client.base_url.host == "api.deepseek.com"  # type: ignore[union-attr]
+
+
+class TestNvidiaClient:
+    def test_default_model(self) -> None:
+        from src.llm_nvidia import DEFAULT_MODEL
+        assert DEFAULT_MODEL == "meta/llama-3.1-70b-instruct"
+
+    def test_base_url(self) -> None:
+        config = Config(gemini_api_key="", nvidia_api_key="test", llm_model="nvidia")
+        client = create_llm_client(config)
+        assert client._client.base_url.host == "integrate.api.nvidia.com"  # type: ignore[union-attr]
