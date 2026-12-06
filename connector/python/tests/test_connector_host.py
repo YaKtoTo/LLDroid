@@ -192,6 +192,8 @@ async def mock_device(
         pending_tap: dict | None = None
         async for raw in websocket:
             request = json.loads(raw)
+            if request.get("id") is not None:
+                state.setdefault("request_ids", []).append(str(request["id"]))
             method = request.get("method")
             if method == "connector.authenticated":
                 state["authenticated"] = request.get("params", {})
@@ -253,6 +255,7 @@ async def mock_device(
                     continue
                 result = {"ok": True}
             elif method == "connector.cancel":
+                state["cancel_requested"] = True
                 target = str(request["params"].get("requestId", ""))
                 if pending_tap is not None and str(pending_tap["id"]) == target:
                     await websocket.send(
@@ -269,6 +272,8 @@ async def mock_device(
                     result = {"cancelled": True, "requestId": target}
                 else:
                     result = {"cancelled": False, "requestId": target}
+                if request.get("id") is None:
+                    continue
             else:
                 result = {"ok": True}
             await websocket.send(
@@ -309,6 +314,7 @@ async def make_host(
     host: str = "127.0.0.1",
     scopes: tuple[str, ...] = ("read",),
     token_ttl_seconds: int = 24 * 60 * 60,
+    event_handler=None,
 ) -> ConnectorHost:
     connector = ConnectorHost(
         host=host,
@@ -317,6 +323,7 @@ async def make_host(
         pairing_code=pairing_code,
         scopes=scopes,
         token_ttl_seconds=token_ttl_seconds,
+        event_handler=event_handler,
     )
     await connector.start()
     return connector
@@ -731,6 +738,156 @@ async def test_cli_hello_result_has_no_token() -> None:
         limits={},
     )
     assert "device_token" not in asdict(info)
+
+
+@pytest.mark.asyncio
+async def test_event_handler_can_call_session(tmp_path: Path) -> None:
+    ready = asyncio.Event()
+    done = asyncio.Event()
+
+    async def on_event(event: Any) -> None:
+        await ready.wait()
+        session = host.active_session
+        if session is not None:
+            await session.ping()
+            done.set()
+
+    host = await make_host(tmp_path, event_handler=on_event)
+    task = asyncio.create_task(run_device(host, send_event=True))
+    try:
+        await host.wait_for_device(5)
+        ready.set()
+        await asyncio.wait_for(done.wait(), 2)
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_event_handler_can_close_session(tmp_path: Path) -> None:
+    ready = asyncio.Event()
+    done = asyncio.Event()
+    errors: list[BaseException] = []
+
+    async def on_event(event: Any) -> None:
+        await ready.wait()
+        session = host.active_session
+        if session is not None:
+            try:
+                await session.close()
+            except BaseException as exc:  # noqa: BLE001 - test captures self-await
+                errors.append(exc)
+            finally:
+                done.set()
+
+    host = await make_host(tmp_path, event_handler=on_event)
+    task = asyncio.create_task(run_device(host, send_event=True))
+    try:
+        await host.wait_for_device(5)
+        ready.set()
+        await asyncio.wait_for(done.wait(), 2)
+        assert not errors
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_close_cancels_blocked_handler(tmp_path: Path) -> None:
+    started = asyncio.Event()
+    blocker = asyncio.Event()
+
+    async def on_event(event: Any) -> None:
+        started.set()
+        await blocker.wait()
+
+    host = await make_host(tmp_path, event_handler=on_event)
+    task = asyncio.create_task(run_device(host, send_event=True))
+    try:
+        await host.wait_for_device(5)
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(host.stop(), 1)
+    finally:
+        await task
+
+
+@pytest.mark.asyncio
+async def test_cancelled_request_sends_connector_cancel(tmp_path: Path) -> None:
+    host = await make_host(tmp_path, scopes=("read", "input", "shell"))
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state, hold_tap=True))
+    try:
+        session = await host.wait_for_device(5)
+        pending = asyncio.create_task(
+            session.request(
+                "input.tap",
+                {"snapshotId": 7, "x": 1, "y": 1},
+                timeout=10,
+            ),
+        )
+        await asyncio.sleep(0.1)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        await wait_for_state(state, "cancel_requested", 2)
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_explicit_request_id_cannot_be_reused(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
+    try:
+        session = await host.wait_for_device(5)
+        await session.request("connector.ping", {}, request_id="l-5")
+        with pytest.raises(ValueError):
+            await session.request("connector.ping", {}, request_id="l-5")
+        await session.ping()
+        request_ids = await wait_for_state(state, "request_ids")
+        assert "l-6" in request_ids
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_timeout_sends_connector_cancel(tmp_path: Path) -> None:
+    host = await make_host(tmp_path, scopes=("read", "input", "shell"))
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state, hold_tap=True))
+    try:
+        session = await host.wait_for_device(5)
+        with pytest.raises(ConnectorError) as info:
+            await session.request(
+                "input.tap",
+                {"snapshotId": 7, "x": 1, "y": 1},
+                timeout=0.2,
+            )
+        assert info.value.code == "TIMEOUT"
+        await wait_for_state(state, "cancel_requested", 2)
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_explicit_request_id_advances_counter(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
+    try:
+        session = await host.wait_for_device(5)
+        await session.request("connector.ping", {}, request_id="l-5")
+        await session.ping()
+        request_ids = await wait_for_state(state, "request_ids")
+        assert "l-5" in request_ids
+        assert "l-6" in request_ids
+    finally:
+        await host.stop()
+        await task
 
 
 @pytest.mark.asyncio

@@ -176,6 +176,8 @@ certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 - `shell.exec` is plain app UID only: no root, no Shizuku, dangerous commands blocked.
 - `ui.snapshot` redacts `isPassword` fields and includes a `protected` flag.
 - One command runs at a time; parallel commands get `BUSY` and can be cancelled.
+- Events are dispatched to a bounded handler queue (100). If the handler is slow,
+  new handler notifications are dropped; `next_event()` still receives them.
 - Requests are rate-limited; responses are not replayed; a new session gets a fresh cache.
 - Every action is written to a local JSON-lines audit log with sensitive parameters redacted.
 - Local stop in the notification closes the session immediately.
@@ -183,10 +185,12 @@ certificate pinning are a separate follow-up, not part of LACP 0.1 P0.
 ## Tests
 
 The host adapter is covered by unit and integration tests with a mock device
-(32 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
+(39 tests: no-secret first frame, wrong pairing, token poisoning, expiry,
 rotation, ACK durability, read-only scopes, concurrent handshake, Origin/TLS,
-CLI redaction, host-issued token round-trip, BUSY, cancel, stale snapshot,
-oversized artifact, reconnect):
+CLI redaction, host-issued token round-trip, event-handler reentrancy,
+self-close and blocked-handler cancellation, timeout/cancelled-request cancel,
+request-id collision and reuse, BUSY, cancel, stale snapshot, oversized
+artifact, reconnect):
 
 ```bash
 pytest connector/python/tests -q
