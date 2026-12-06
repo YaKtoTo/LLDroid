@@ -305,6 +305,8 @@ class DeviceSession:
         self._send_lock = asyncio.Lock()
         self._closed = False
         self._events: asyncio.Queue[Event] = asyncio.Queue()
+        self._handler_queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=100)
+        self._handler_task: asyncio.Task[None] | None = None
         self.info: HelloResult | None = None
         self._raw_info: HelloResult | None = None
         self.paired = False
@@ -312,6 +314,8 @@ class DeviceSession:
         self._hello_started = False
         self._nonce = ""
         self._nonce_expires = 0.0
+        if event_handler is not None:
+            self._handler_task = asyncio.create_task(self._dispatch_events())
         self._reader_task = asyncio.create_task(self._reader())
 
     @property
@@ -486,6 +490,8 @@ class DeviceSession:
                 request_id = str(request_id)
                 if request_id in self._pending:
                     raise ValueError(f"Request id is already pending: {request_id}")
+                if request_id.startswith("l-") and request_id[2:].isdigit():
+                    self._next_id = max(self._next_id, int(request_id[2:]))
             loop = asyncio.get_running_loop()
             future: asyncio.Future[dict[str, Any]] = loop.create_future()
             self._pending[request_id] = future
@@ -507,6 +513,8 @@ class DeviceSession:
         try:
             return await asyncio.wait_for(future, timeout)
         except TimeoutError as exc:
+            if method not in {"connector.hello", "connector.authenticated", "connector.cancel"}:
+                await self._cancel_remote(request_id)
             raise ConnectorError(
                 "TIMEOUT",
                 f"{method} timed out after {timeout}s",
@@ -514,6 +522,36 @@ class DeviceSession:
             ) from exc
         finally:
             self._pending.pop(request_id, None)
+
+    async def _cancel_remote(self, request_id: str) -> None:
+        """Best-effort cancel of a timed-out command; do not wait for a reply."""
+        with contextlib.suppress(Exception):
+            await self._ws.send(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "connector.cancel",
+                        "params": {"requestId": request_id},
+                    },
+                ),
+            )
+
+    async def _dispatch_events(self) -> None:
+        handler = self._event_handler
+        if handler is None:
+            return
+        while True:
+            event = await self._handler_queue.get()
+            try:
+                result = handler(event)
+                if asyncio.iscoroutine(result):
+                    await result
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            finally:
+                self._handler_queue.task_done()
 
     async def _reader(self) -> None:
         try:
@@ -538,18 +576,17 @@ class DeviceSession:
                 if message.get("method"):
                     event = Event.from_dict(message)
                     await self._events.put(event)
-                    if self._event_handler is not None:
-                        try:
-                            result = self._event_handler(event)
-                            if asyncio.iscoroutine(result):
-                                await result
-                        except Exception:
-                            pass
+                    if self._handler_task is not None:
+                        # A slow handler must not block the reader.
+                        with contextlib.suppress(asyncio.QueueFull):
+                            self._handler_queue.put_nowait(event)
         except ConnectionClosed:
             pass
         finally:
             self._closed = True
             self._fail_pending()
+            if self._handler_task is not None:
+                self._handler_task.cancel()
 
     def _fail_pending(self) -> None:
         error = ConnectorError(
@@ -816,10 +853,18 @@ class DeviceSession:
         self._fail_pending()
         with contextlib.suppress(Exception):
             await self._reader_task
+        if self._handler_task is not None:
+            self._handler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._handler_task
 
     async def wait_closed(self) -> None:
         with contextlib.suppress(Exception):
             await self._reader_task
+        if self._handler_task is not None:
+            self._handler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._handler_task
 
 
 def _is_loopback(host: str) -> bool:
