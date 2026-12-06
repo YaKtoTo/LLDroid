@@ -19,7 +19,7 @@
 - [ ] Остаточные P2: OkHttp 4.12 не умеет frame cap до аллокации; autofill hints недоступны в AccessibilityNodeInfo; `input.key ENTER` в части приложений не отправляет форму; при выключенных notifications approval доступен только в in-app dialog (background → TIMEOUT).
 - [x] Contract: полная per-method LACP schema + 45 examples + jsonschema/contract tests в CI; CLI camelCase; artifact strictness (id/offset/nextOffset/eof/sha/size).
 - [x] ACK split-brain: pending-token сохраняется до ACK; если ACK потерян, следующий hello с этим токеном принимается и promotes в current. Rotation при потере ACK требует re-pair (documented residual).
-- [ ] Старый токен из git-истории: рекомендация revoke; history rewrite только с явным подтверждением пользователя (force-push не делаем).
+- [x] Старый example token: device token отозван, устройство перепарено 2026-12-07; историческое значение не совпадает с текущим host token и недействительно. History rewrite не делали — нужно отдельное подтверждение; в истории остаётся мёртвое значение.
 - [x] Live pairing lockout: после 5 неудачных auth устройство вернуло `retryAfterMs≈180000`, закрыло 4003; реальный host с валидным токеном получил TIMEOUT.
 - [x] Live shell approval: `getprop` → approval → stdout 16/exit 0; повторный вызов снова требует approval (кнопки «На 5 минут» нет); `echo '$(id)'` вернул литерал, `getprop ...; id` не выполнил `id`; `rm`/`sh -c`/`cat`/`pm uninstall`/`dumpsys notification` → FORBIDDEN без prompt, `logcat` → INVALID_PARAMS; после теста approval-запросов нет, устройство снова заблокировано.
 - [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
