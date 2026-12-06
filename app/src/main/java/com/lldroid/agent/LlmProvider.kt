@@ -14,6 +14,7 @@ enum class LlmProvider(
     CLAUDE("claude", "Claude"),
     OPENAI("openai", "OpenAI"),
     DEEPSEEK("deepseek", "DeepSeek"),
+    NVIDIA("nvidia", "NVIDIA"),
     ;
 
     companion object {

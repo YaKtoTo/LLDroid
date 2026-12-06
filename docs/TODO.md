@@ -7,6 +7,7 @@
 
 > Отложено до появления внешнего агента-клиента: коннектор open source, но сценарии с двумя клиентами пока не на чем прогнать.
 
+- [x] NVIDIA NIM provider: Android (built-in OpenAI-compatible, `/models` + `/chat/completions`, Bearer, vision heuristic) и Python (`LLM_MODEL=nvidia`); TTL-кэш списков моделей 6 ч с автообновлением и stale при смене ключа.
 - [x] P0 auth: challenge-response hello, host-issued token, hash/TTL/scopes, ACK перед коммитом, rotation/revoke, bind 127.0.0.1, TLS вне loopback, Origin allowlist, auth rate limit/lockout, secret scan. Проверено на устройстве.
 - [x] Live-проверка ACK и read-only scopes: pairing, ping/snapshot, `tap` → `CAPABILITY_DISABLED`, rotation → input/shell, reconnect с новым токеном.
 - [x] Approval grants: `grants` очищаются на disconnect/stop/revoke/новый hello; глобальный выключатель approval убран, shell/app launch всегда требуют подтверждения. Live: grant на точную команду, другая команда снова спрашивает, после reconnect grant очищен.

@@ -5,6 +5,7 @@ import org.json.JSONObject
 enum class ProviderKind {
     OPENAI,
     DEEPSEEK,
+    NVIDIA,
     CLAUDE,
     GEMINI,
     CUSTOM_OPENAI,
@@ -38,6 +39,7 @@ data class ProviderConfig(
             kind = when (provider) {
                 LlmProvider.OPENAI -> ProviderKind.OPENAI
                 LlmProvider.DEEPSEEK -> ProviderKind.DEEPSEEK
+                LlmProvider.NVIDIA -> ProviderKind.NVIDIA
                 LlmProvider.CLAUDE -> ProviderKind.CLAUDE
                 LlmProvider.GEMINI -> ProviderKind.GEMINI
             },

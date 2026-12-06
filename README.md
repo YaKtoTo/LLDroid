@@ -39,7 +39,7 @@ The project consists of two independent parts.
 - Runs the conversation itself: plan, tool calls, verification against a fresh screen.
 - Per-task step limit (10–500) and a deny-list of dangerous shell commands.
 - Does not control its own chat UI — the chat stays under user control.
-- Provider picker: Gemini, Claude, OpenAI or DeepSeek, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded.
+- Provider picker: Gemini, Claude, OpenAI, DeepSeek or NVIDIA NIM, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded, and refreshed automatically after a 6-hour TTL.
 - Remote connector for external agents: WSS, JSON-RPC 2.0 and a typed command set, independent of the LLM chat.
 - Stop from the chat, the notification, or a long press on the floating badge.
 
@@ -65,7 +65,7 @@ The project consists of two independent parts.
 
 ### Privacy
 
-- API keys for the supported providers (Gemini, Claude, OpenAI, DeepSeek) are entered in the app and stored only on the device. No keys in the APK or repository.
+- API keys for the supported providers (Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM) are entered in the app and stored only on the device. No keys in the APK or repository.
 - Chat history is kept in local JSON files in the app's private storage.
 
 ### Providers
@@ -78,8 +78,9 @@ The app and the Python core support the same providers. Configure a key wherever
 | Claude | Settings → API → Claude | `CLAUDE_API_KEY`, `LLM_MODEL=claude` |
 | OpenAI | Settings → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Settings → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
+| NVIDIA NIM | Settings → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
 
-Each provider has its own model field in the app, so changing one does not affect the others.
+Each provider has its own model field in the app, so changing one does not affect the others. Model lists are cached per provider for 6 hours; changing the saved API key invalidates the cache, and a failed or empty refresh keeps the last successful list.
 
 Custom providers: add any OpenAI-compatible API with a name, base URL and key. The app loads model IDs from the provider's `/models` endpoint (manual ID entry is available) and keeps models, keys and the vision flag per provider.
 
@@ -178,7 +179,7 @@ Fill in `.env`:
 
 | Variable | Default | Values |
 |----------|---------|--------|
-| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek` |
+| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` |
 | `SAFETY_MODE` | `strict` | `strict`, `normal`, `permissive` |
 | `ENVIRONMENT` | `auto` | `auto`, `mock`, `pcadb`, `termux`, `native` |
 | `MAX_STEPS_PER_TASK` | `30` | positive integer |

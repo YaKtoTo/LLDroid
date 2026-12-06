@@ -7,14 +7,20 @@ package com.lldroid.agent
 internal object ModelSupport {
     /**
      * Custom providers declare vision support explicitly. DeepSeek exposes it
-     * only on the Flash family, so unknown IDs fall back to a name heuristic.
-     * OpenAI, Claude and Gemini models accept images.
+     * only on the Flash family; NVIDIA NIM models are text-only unless the ID
+     * says vision/vl/llava/vila/multimodal. OpenAI, Claude and Gemini models
+     * accept images.
      */
     fun supportsVision(provider: ProviderConfig, model: String): Boolean {
         if (!provider.builtIn) return provider.vision
         return when (provider.kind) {
             ProviderKind.DEEPSEEK -> model.contains("flash", ignoreCase = true) ||
                 model.contains("vision", ignoreCase = true)
+            ProviderKind.NVIDIA -> model.contains("vision", ignoreCase = true) ||
+                model.contains("llava", ignoreCase = true) ||
+                model.contains("vila", ignoreCase = true) ||
+                model.contains("multimodal", ignoreCase = true) ||
+                model.contains("vl", ignoreCase = true)
             ProviderKind.OPENAI,
             ProviderKind.CLAUDE,
             ProviderKind.GEMINI,

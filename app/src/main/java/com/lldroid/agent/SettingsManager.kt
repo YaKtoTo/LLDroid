@@ -12,6 +12,7 @@ object SettingsManager {
     private const val KEY_API_KEY_PREFIX = "api_key_"
     private const val KEY_MODEL_PREFIX = "model_"
     private const val KEY_MODELS_PREFIX = "models_"
+    private const val KEY_MODELS_FETCHED_PREFIX = "models_fetched_"
     private const val KEY_LEGACY_API_KEY = "api_key"
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_SEARCH_PROVIDER = "search_provider"
@@ -200,6 +201,7 @@ object SettingsManager {
             .remove(KEY_API_KEY_PREFIX + id)
             .remove(KEY_MODEL_PREFIX + id)
             .remove(KEY_MODELS_PREFIX + id)
+            .remove(KEY_MODELS_FETCHED_PREFIX + id)
         if (providerId == id) {
             editor.putString(KEY_LLM_PROVIDER, LlmProvider.DEEPSEEK.id)
         }
@@ -223,13 +225,37 @@ object SettingsManager {
         }
     }
 
-    fun setModels(providerId: String, models: List<String>) {
-        if (!isInitialized) return
+    fun setModels(providerId: String, models: List<String>): Boolean {
+        if (!isInitialized) return false
+        val cleaned = models.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) return false
         val array = org.json.JSONArray()
-        models.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach {
-            array.put(it)
-        }
-        prefs.edit().putString(KEY_MODELS_PREFIX + providerId, array.toString()).apply()
+        cleaned.forEach { array.put(it) }
+        prefs.edit()
+            .putString(KEY_MODELS_PREFIX + providerId, array.toString())
+            .putLong(KEY_MODELS_FETCHED_PREFIX + providerId, System.currentTimeMillis())
+            .apply()
+        return true
+    }
+
+    fun modelsFetchedAt(providerId: String): Long {
+        if (!isInitialized) return 0L
+        return prefs.getLong(KEY_MODELS_FETCHED_PREFIX + providerId, 0L)
+    }
+
+    fun shouldRefreshModels(
+        providerId: String,
+        ttlMs: Long = ModelCachePolicy.DEFAULT_TTL_MS,
+    ): Boolean = ModelCachePolicy.shouldRefresh(
+        fetchedAt = modelsFetchedAt(providerId),
+        hasModels = models(providerId).isNotEmpty(),
+        ttlMs = ttlMs,
+    )
+
+    /** Помечает кэш моделей устаревшим, не удаляя последний удачный список. */
+    fun markModelsStale(providerId: String) {
+        if (!isInitialized) return
+        prefs.edit().remove(KEY_MODELS_FETCHED_PREFIX + providerId).apply()
     }
 
     fun apiKey(provider: ProviderConfig): String = apiKey(provider.id)
@@ -251,7 +277,13 @@ object SettingsManager {
 
     fun setApiKey(id: String, value: String) {
         if (!isInitialized) return
-        prefs.edit().putString(KEY_API_KEY_PREFIX + id, value.trim()).apply()
+        val trimmed = value.trim()
+        val old = apiKey(id)
+        val editor = prefs.edit().putString(KEY_API_KEY_PREFIX + id, trimmed)
+        if (old != trimmed) {
+            editor.remove(KEY_MODELS_FETCHED_PREFIX + id)
+        }
+        editor.apply()
     }
 
     fun model(provider: ProviderConfig): String = model(provider.id)

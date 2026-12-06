@@ -28,6 +28,50 @@ class ModelSupportTest {
     }
 
     @Test
+    fun nvidiaVisionIsNameBased() {
+        assertTrue(
+            ModelSupport.supportsVision(
+                LlmProvider.NVIDIA,
+                "meta/llama-3.2-90b-vision-instruct",
+            ),
+        )
+        assertTrue(ModelSupport.supportsVision(LlmProvider.NVIDIA, "nvidia/vila"))
+        assertTrue(ModelSupport.supportsVision(LlmProvider.NVIDIA, "llava-v1.6"))
+        assertTrue(
+            ModelSupport.supportsVision(LlmProvider.NVIDIA, "nvidia/multimodal-model"),
+        )
+        assertFalse(
+            ModelSupport.supportsVision(
+                LlmProvider.NVIDIA,
+                "meta/llama-3.1-70b-instruct",
+            ),
+        )
+        assertFalse(
+            ModelSupport.supportsVision(
+                LlmProvider.NVIDIA,
+                "nvidia/llama-3.1-nemotron-70b-instruct",
+            ),
+        )
+    }
+
+    @Test
+    fun nvidiaProviderConfigIsBuiltIn() {
+        val provider = ProviderConfig.builtIn(LlmProvider.NVIDIA)
+        assertEquals("nvidia", provider.id)
+        assertEquals(ProviderKind.NVIDIA, provider.kind)
+        assertTrue(provider.builtIn)
+    }
+
+    @Test
+    fun builtInKindsAreMapped() {
+        assertEquals(ProviderKind.GEMINI, ProviderConfig.builtIn(LlmProvider.GEMINI).kind)
+        assertEquals(ProviderKind.CLAUDE, ProviderConfig.builtIn(LlmProvider.CLAUDE).kind)
+        assertEquals(ProviderKind.OPENAI, ProviderConfig.builtIn(LlmProvider.OPENAI).kind)
+        assertEquals(ProviderKind.DEEPSEEK, ProviderConfig.builtIn(LlmProvider.DEEPSEEK).kind)
+        assertEquals(ProviderKind.NVIDIA, ProviderConfig.builtIn(LlmProvider.NVIDIA).kind)
+    }
+
+    @Test
     fun customProviderVisionComesFromConfig() {
         val vision = ProviderConfig.custom(
             id = "custom-1",

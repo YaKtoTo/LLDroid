@@ -17,8 +17,8 @@ import java.util.concurrent.TimeUnit
  * HTTP-клиент для разных LLM-провайдеров.
  *
  * Наружу отдаёт обычный текст ответа; формат агентского JSON не меняется.
- * Поддерживаются OpenAI-совместимые API (OpenAI, DeepSeek), Anthropic
- * Messages и Google Gemini generateContent.
+ * Поддерживаются OpenAI-совместимые API (OpenAI, DeepSeek, NVIDIA NIM),
+ * Anthropic Messages и Google Gemini generateContent.
  */
 object LlmApi {
     private val client = OkHttpClient.Builder()
@@ -37,6 +37,7 @@ object LlmApi {
         val request = when (provider.kind) {
             ProviderKind.OPENAI,
             ProviderKind.DEEPSEEK,
+            ProviderKind.NVIDIA,
             ProviderKind.CUSTOM_OPENAI,
             -> openAiCompatible(
                 chatUrl(provider),
@@ -60,6 +61,7 @@ object LlmApi {
         val request = when (provider.kind) {
             ProviderKind.OPENAI,
             ProviderKind.DEEPSEEK,
+            ProviderKind.NVIDIA,
             ProviderKind.CUSTOM_OPENAI,
             -> openAiVision(
                 chatUrl(provider),
@@ -79,6 +81,10 @@ object LlmApi {
             )
             ProviderKind.DEEPSEEK -> modelsOpenAi(
                 "https://api.deepseek.com/models",
+                apiKey,
+            )
+            ProviderKind.NVIDIA -> modelsOpenAi(
+                "https://integrate.api.nvidia.com/v1/models",
                 apiKey,
             )
             ProviderKind.CUSTOM_OPENAI -> listCustomModels(provider.baseUrl, apiKey)
@@ -161,6 +167,7 @@ object LlmApi {
     private fun chatUrl(provider: ProviderConfig): String = when (provider.kind) {
         ProviderKind.OPENAI -> "https://api.openai.com/v1/chat/completions"
         ProviderKind.DEEPSEEK -> "https://api.deepseek.com/chat/completions"
+        ProviderKind.NVIDIA -> "https://integrate.api.nvidia.com/v1/chat/completions"
         ProviderKind.CUSTOM_OPENAI -> normalizeChatUrl(provider.baseUrl)
         else -> error("Provider is not OpenAI-compatible")
     }
@@ -197,6 +204,7 @@ object LlmApi {
         val text = when (provider.kind) {
             ProviderKind.OPENAI,
             ProviderKind.DEEPSEEK,
+            ProviderKind.NVIDIA,
             ProviderKind.CUSTOM_OPENAI,
             -> parseOpenAi(body)
             ProviderKind.CLAUDE -> parseClaude(body)
