@@ -41,6 +41,7 @@ object ConnectorSnapshot {
             )
         try {
             val foreground = root.packageName?.toString().orEmpty()
+            val blocked = ConnectorSnapshotPolicy.isBlockedPackage(foreground)
             val snapshotId = if (publish) nextId.incrementAndGet() else 0L
             val nodes = JSONArray()
             var truncated = false
@@ -51,9 +52,13 @@ object ConnectorSnapshot {
                     truncated = true
                     return
                 }
+                if (ConnectorSnapshotPolicy.isBlockedPackage(node.packageName?.toString().orEmpty())) {
+                    return
+                }
                 if (!includeInvisible && !node.isVisibleToUser) return
                 val nodeId = "n${nodes.length()}"
-                val protected = node.isPassword
+                val hints = node.toConnectorFieldHints()
+                val protected = ConnectorRedaction.isSensitive(hints)
                 val bounds = android.graphics.Rect().also { node.getBoundsInScreen(it) }
                 val item = JSONObject().apply {
                     put("nodeId", nodeId)
@@ -94,7 +99,9 @@ object ConnectorSnapshot {
                 }
             }
 
-            walk(root, null, 0)
+            if (!blocked) {
+                walk(root, null, 0)
+            }
 
             val effective = if (!focusedPackage.isNullOrBlank() && focusedPackage != foreground) {
                 JSONArray()
@@ -161,7 +168,14 @@ object ConnectorSnapshot {
         latest = null
     }
 
-    /** SHA-256 по redacted-дереву без изменения latest snapshot. */
+    /**
+     * SHA-256 по redacted-дереву без изменения latest snapshot.
+     *
+     * Считается с параметрами по умолчанию (`includeInvisible=false`,
+     * `maxNodes=200`, без `focusedPackage`), поэтому совпадает с `treeHash`
+     * обычного `ui.snapshot`. Если хост снимает snapshot с другими параметрами,
+     * это только change indicator, а не гарантированно тот же hash.
+     */
     fun currentTreeHash(): String? = try {
         capture(
             includeInvisible = false,

@@ -101,12 +101,22 @@
 
 ## Данные экрана
 
-- В `ui.snapshot` узлы с `isPassword=true` редактируются: `text`,
-  `contentDescription`, `hintText` заменяются на `[redacted]`, добавляется
-  `protected=true`.
+- В `ui.snapshot` редактируются не только `isPassword=true`: также OTP/2FA
+  по id/подсказке/описанию (`otp`, `verification code`, `2FA`, `passcode`, `PIN`,
+  «код подтверждения»), а также короткие numeric/phone-поля (4–8 символов) без
+  явно безобидного лейбла (`ZIP`, `Year`, `Quantity`). `text`,
+  `contentDescription` и `hintText` заменяются на `[redacted]`, добавляется
+  `protected=true`. Autofill hints в AccessibilityNodeInfo недоступны, поэтому
+  политика опирается на id/hint/description/inputType/maxTextLength.
+- Окна `com.android.systemui` (шторка уведомлений, volume/power UI) не попадают
+  в `ui.snapshot` и `treeHash`: узлы отбрасываются, остаётся только
+  `foregroundPackage`.
 - `event.screenChanged.treeHash` — SHA-256 по redacted snapshot JSON, не 32-битный
-  `hashCode`; парольные поля не попадают в hash. `getUiSummary()` для локального
-  агента тоже редактирует `isPassword`.
+  `hashCode`; парольные/OTP-поля не попадают в hash. Hash считается с
+  параметрами по умолчанию (`includeInvisible=false`, `maxNodes=200`, без
+  `focusedPackage`), поэтому совпадает с обычным `ui.snapshot`; при других
+  параметрах это только change indicator.
+- `getUiSummary()` для локального агента использует ту же redaction-политику.
 - Скриншот (`screen.capture`) — это сырые пиксели экрана. Парольные поля на нём
   не редактируются; доступ к артефакту защищён токеном и лимитом размера.
 - Артефакты живут в памяти процесса, ограничены 20 последними и не пишутся на

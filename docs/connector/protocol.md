@@ -232,8 +232,15 @@ IMEI, серийный номер, номер телефона и SIM-идент
 }
 ```
 
-Для узлов с `isPassword=true` поля `text`, `contentDescription` и `hintText`
+Для узлов с `isPassword=true`, OTP/2FA-полей (autofill hint, id/подсказка,
+короткий numeric/phone) поля `text`, `contentDescription` и `hintText`
 заменяются на `[redacted]`, а `protected` равно `true`.
+
+Окна `com.android.systemui` (шторка уведомлений) в `nodes` не попадают:
+`foregroundPackage` остаётся, `nodes` пустой. `treeHash` считается по redacted
+дереву с параметрами по умолчанию и является change indicator; при
+`maxNodes`/`includeInvisible`/`focusedPackage`, отличных от умолчаний, он может
+не совпадать с hash снимка.
 
 `snapshotId` монотонно растёт. Команды ввода обязаны ссылаться на последний
 снимок; иначе возвращается `SNAPSHOT_STALE`.
@@ -388,7 +395,7 @@ hello. Каждое решение пишется в аудит отдельно
 | Событие | Параметры |
 |---------|-----------|
 | `event.connection` | `status`: connected |
-| `event.screenChanged` | `foregroundPackage`, `treeHash` (SHA-256 по redacted snapshot) |
+| `event.screenChanged` | `foregroundPackage`, `treeHash` (SHA-256 по redacted snapshot; change indicator, SystemUI исключён) |
 | `event.foregroundAppChanged` | `package`, `activity` |
 | `event.accessibilityChanged` | `available` |
 | `event.permissionChanged` | `permissions` |
