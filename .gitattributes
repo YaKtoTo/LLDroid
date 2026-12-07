@@ -1,0 +1,6 @@
+# Keep shell helpers LF-only: they run inside Debian and a CRLF shebang breaks them.
+app/src/main/assets/debian/*.sh text eol=lf
+
+# Python tooling is executed on Linux CI and Windows.
+scripts/*.py text eol=lf
+tools/*.py text eol=lf

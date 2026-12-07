@@ -416,4 +416,7 @@ private val DEBIAN_EN = mapOf(
     "(пусто)" to "(empty)",
     "Распаковка: {0} файлов ({1})" to "Extracting: {0} files ({1})",
     "Скачивание: {0} МБ / {1} МБ" to "Downloading: {0} MB / {1} MB",
+    "Удалить Debian?" to "Delete Debian?",
+    "Будут удалены rootfs и установленные пакеты. /workspace сохранится." to "The rootfs and installed packages will be removed. /workspace is kept.",
+    "Debian требует страницы памяти 4 КБ; на этом устройстве {0} байт." to "Debian requires 4 KB memory pages; this device uses {0} bytes.",
 )

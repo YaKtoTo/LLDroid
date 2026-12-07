@@ -11,11 +11,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ fun DebianSettingsSection() {
     var output by remember { mutableStateOf("") }
     var defaultShell by remember { mutableStateOf(SettingsManager.debianShellDefault) }
     var usePrivileges by remember { mutableStateOf(SettingsManager.debianUsePrivileges) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val lastTerminal = TerminalStore.sessions.lastOrNull()
     val abi = remember { DebianAbi.forDevice() }
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
@@ -87,6 +90,16 @@ fun DebianSettingsSection() {
     )
 
     val installing = state is DebianStatus.Installing
+    if (!DebianManager.isPageSizeSupported()) {
+        Text(
+            text = AppText.f(
+                "Debian требует страницы памяти 4 КБ; на этом устройстве {0} байт.",
+                DebianManager.pageSize(),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
     if (installing) {
         val progress = (state as DebianStatus.Installing).progress
         if (progress != null) {
@@ -150,7 +163,7 @@ fun DebianSettingsSection() {
         }
         if (state is DebianStatus.Ready && !installing) {
             OutlinedButton(
-                onClick = { DebianManager.remove() },
+                onClick = { confirmDelete = true },
                 modifier = Modifier.weight(1f),
             ) {
                 Text(AppText.t("Удалить"))
@@ -235,6 +248,35 @@ fun DebianSettingsSection() {
                     .verticalScroll(rememberScrollState()),
             )
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(AppText.t("Удалить Debian?")) },
+            text = {
+                Text(
+                    AppText.t(
+                        "Будут удалены rootfs и установленные пакеты. /workspace сохранится.",
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        DebianManager.remove()
+                    },
+                ) {
+                    Text(AppText.t("Удалить"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(AppText.t("Отмена"))
+                }
+            },
+        )
     }
 }
 
