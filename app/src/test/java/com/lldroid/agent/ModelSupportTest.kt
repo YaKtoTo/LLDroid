@@ -40,6 +40,19 @@ class ModelSupportTest {
         assertTrue(
             ModelSupport.supportsVision(LlmProvider.NVIDIA, "nvidia/multimodal-model"),
         )
+        assertTrue(ModelSupport.supportsVision(LlmProvider.NVIDIA, "nvidia/nvclip"))
+        assertTrue(
+            ModelSupport.supportsVision(
+                LlmProvider.NVIDIA,
+                "nvidia/cosmos-reason2-8b",
+            ),
+        )
+        assertTrue(
+            ModelSupport.supportsVision(
+                LlmProvider.NVIDIA,
+                "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            ),
+        )
         assertFalse(
             ModelSupport.supportsVision(
                 LlmProvider.NVIDIA,

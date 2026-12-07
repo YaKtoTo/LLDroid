@@ -1043,21 +1043,23 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val vision = ModelSupport.supportsVision(provider, effectiveModel)
-                Text(
-                    text = AppText.t(
-                        if (vision) {
-                            "Модель поддерживает изображения — see доступен"
+                key(effectiveModel, vision) {
+                    Text(
+                        text = AppText.t(
+                            if (vision) {
+                                "Модель поддерживает изображения — see доступен"
+                            } else {
+                                "Модель без зрения — see будет недоступен"
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (vision) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
-                            "Модель без зрения — see будет недоступен"
+                            MaterialTheme.colorScheme.error
                         },
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (vision) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                )
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
