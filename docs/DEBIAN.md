@@ -354,17 +354,31 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 
 ## 13. Этапы
 
-- [ ] **M0. Spike (arm64).** Native libs, минимальный rootfs, `proot --version`,
+- [x] **M0. Spike (arm64).** Native libs, минимальный rootfs, `proot --version`,
       `uname -a`, `id`, `apt-get update`, `lldroid-priv id` через Shizuku.
-- [ ] **M1. Runtime + установка + настройки (arm64).** Rootfs, провижн, `sudo`,
+      Live: Xiaomi 2311DRK48G, Android 16, Debian 13.7, `sudo -n id` → uid 0.
+- [x] **M1. Runtime + установка + настройки (arm64).** Rootfs, провижн, `sudo`,
       state machine, Linux-раздел, диагностика.
-- [ ] **M2. Агент + терминал.** `backend`/`show`, prompt, `ToolCard`,
-      TerminalStore/Screen, уведомления.
-- [ ] **M3. Мост.** AIDL `execStream`/`cancel`, сервер, helper, sudo-wrapper,
-      approvals, аудит, cancel.
-- [ ] **M4. Мульти-ABI.** armv7 + x86 + x86_64, эмуляторы, smoke, release gate.
+- [x] **M2. Агент + терминал.** `backend`/`show`, prompt, `ToolCard`,
+      TerminalStore/Screen, уведомления. Live: агент выполнил `uname -a` в Debian
+      и открыл терминал.
+- [x] **M3. Мост.** AIDL `execStream`/`cancel`, сервер, helper, sudo-wrapper,
+      аудит, cancel. Live: Shizuku 13.5.4, `lldroid-priv id` → uid 2000,
+      `sudo pm list packages` работает. Подтверждения опасных команд — следующий этап.
+- [ ] **M4. Мульти-ABI.** arm64, x86 и x86_64 проверены live. armv7 ждёт
+      32-битное ARM-устройство или эмулятор с API 29+ (готовых образов нет).
 - [ ] **M5. Релиз.** Тесты, docs/STATUS/AGENTS, CI, APK 0.7.0 (versionCode 9),
       установка на телефон, PR, merge, master CI.
+
+### Live-проверки
+
+| Платформа | Устройство | Результат |
+|---|---|---|
+| arm64-v8a | Xiaomi 2311DRK48G, Android 16, 4 KB | Debian 13.7, PRoot 5.1.107.104, apt, sudo, gcc/git/python, /sdcard, bridge Shizuku UID 2000 |
+| x86_64 | emulator API 36, 4 KB | Debian 13.8, uname/id/sudo, /workspace |
+| x86 | emulator API 30, 4 KB | Debian 13.8, uname/id/sudo, /workspace |
+| x86_64 | emulator API 36, 16 KB | ❌ Debian glibc требует 4 KB pages; приложение теперь блокирует установку с понятным сообщением |
+| armeabi-v7a | нет устройства/образа | ожидает тест |
 
 ## 14. Риски
 
@@ -392,7 +406,22 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 - APK 0.7.0 установлен на телефон; docs/STATUS/AGENTS обновлены.
 - Rootfs и workspace переживают `adb install -r`; удаление Linux не удаляет workspace.
 
-## 16. Открытые вопросы
+## 16. Известные ограничения
+
+- **16 KB page size:** официальный Debian rootfs собран под 4 KB страницы. На
+  Android 15/16 с 16 KB `libc.so.6` не грузится (`ELF load command address/offset
+  not page-aligned`). Приложение определяет размер страницы и отказывает в
+  установке с понятным сообщением. Пересборка rootfs под 16 KB — отдельная задача.
+- **armv7:** код, native libs и rootfs готовы, но нет 32-битного ARM-устройства
+  с Android 10+ или образа эмулятора API 29+. Релизный гейт не закрыт.
+- **Подтверждения опасных host-команд** ещё не реализованы: мост использует
+  deny-list и аудит, но `pm install`/`settings put` выполняются без диалога.
+- **История терминала** живёт в памяти процесса; после перезапуска карточка
+  tool-вызова не откроет старую сессию.
+- **PRoot — не песочница.** Гостевая среда имеет доступ к app-data и `/sdcard`;
+  мост даёт root/Shizuku для явных host-команд.
+
+## 17. Открытые вопросы
 
 - 32-битный ARM-телефон для armv7 или ARMv7-эмулятор.
 - Подтверждения опасных host-команд по умолчанию включены (тумблер «полный автомат» есть).

@@ -12,6 +12,7 @@ data class ToolCard(
     val title: String,
     val detail: String,
     val ok: Boolean,
+    val terminalId: String? = null,
 )
 
 /** Хронологическая часть сообщения — как парты в OpenCode. */

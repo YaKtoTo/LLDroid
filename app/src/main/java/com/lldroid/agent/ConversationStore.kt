@@ -145,6 +145,7 @@ object ConversationStore {
                                 .put("title", part.card.title.take(200))
                                 .put("detail", part.card.detail.take(500))
                                 .put("ok", part.card.ok)
+                                .put("terminalId", part.card.terminalId)
                         },
                     )
                 }
@@ -246,6 +247,7 @@ object ConversationStore {
                                 p.optString("title").take(200),
                                 p.optString("detail").take(500),
                                 p.optBoolean("ok", true),
+                                p.optString("terminalId").ifBlank { null },
                             ),
                         )
                         else -> ChatPart.Text(p.optString("text").take(MAX_TEXT))

@@ -1,2 +1,6 @@
 LLDroid
 Copyright 2026 Александр Бурмутаев
+
+This product includes PRoot (GPL-2.0-or-later), libtalloc (LGPL-3.0-or-later),
+libandroid-shmem (BSD-3-Clause) and Apache Commons Compress (Apache-2.0).
+See THIRD_PARTY_NOTICES.txt for the full texts and source links.

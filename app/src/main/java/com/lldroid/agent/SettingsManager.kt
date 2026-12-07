@@ -19,6 +19,8 @@ object SettingsManager {
     private const val KEY_SEARCH_ENDPOINT = "search_endpoint"
     private const val KEY_SEARCH_API_KEY = "search_api_key"
     private const val KEY_CUSTOM_PROVIDERS = "custom_providers"
+    private const val KEY_DEBIAN_SHELL_DEFAULT = "debian_shell_default"
+    private const val KEY_DEBIAN_USE_PRIVILEGES = "debian_use_privileges"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -77,6 +79,36 @@ object SettingsManager {
         set(value) {
             if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_SHIZUKU, value).apply()
+        }
+
+    /** Use the embedded Debian shell for backend=auto when it is installed. */
+    var debianShellDefault: Boolean
+        get() {
+            try {
+                if (!isInitialized) return true
+                return prefs.getBoolean(KEY_DEBIAN_SHELL_DEFAULT, true)
+            } catch (_: Exception) {
+                return true
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putBoolean(KEY_DEBIAN_SHELL_DEFAULT, value).apply()
+        }
+
+    /** Allow Debian guest commands to use the root/Shizuku host bridge. */
+    var debianUsePrivileges: Boolean
+        get() {
+            try {
+                if (!isInitialized) return true
+                return prefs.getBoolean(KEY_DEBIAN_USE_PRIVILEGES, true)
+            } catch (_: Exception) {
+                return true
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putBoolean(KEY_DEBIAN_USE_PRIVILEGES, value).apply()
         }
 
     var language: AppLanguage

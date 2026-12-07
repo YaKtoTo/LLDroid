@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import com.lldroid.agent.ui.theme.LldroidTheme
 import com.lldroid.agent.connector.ConnectorApprovalDialog
 import com.lldroid.agent.connector.ConnectorSettingsSection
+import com.lldroid.agent.debian.DebianManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -96,6 +97,58 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        handleDebugIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDebugIntent(intent)
+    }
+
+    /** Debug-only hook for on-device Debian smoke tests via `am start --es debian_cmd ...`. */
+    private fun handleDebugIntent(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        if (intent.getBooleanExtra("debian_install", false)) {
+            DebianManager.install()
+            Thread {
+                var last = ""
+                repeat(180) {
+                    val state = DebianManager.state.value.toString()
+                    if (state != last) {
+                        last = state
+                        android.util.Log.d("LLDroid", "DEBIAN_STATE $state")
+                    }
+                    if (DebianManager.isReady()) {
+                        android.util.Log.d("LLDroid", "DEBIAN_READY")
+                        return@Thread
+                    }
+                    Thread.sleep(2_000)
+                }
+            }.start()
+        }
+        if (intent.getBooleanExtra("debian_diag", false)) {
+            Thread {
+                val report = kotlinx.coroutines.runBlocking { DebianManager.diagnostics() }
+                android.util.Log.d("LLDroid", "DEBIAN_DIAG\n$report")
+            }.start()
+        }
+        val cmd = intent.getStringExtra("debian_cmd")?.trim().orEmpty()
+        if (cmd.isEmpty()) return
+        Thread {
+            val result = ActionExecutor.shell(
+                command = cmd,
+                timeoutMs = 600_000L,
+                maxChars = 64_000,
+                requestedBackend = "debian",
+                show = true,
+            )
+            android.util.Log.d(
+                "LLDroid",
+                "DEBIAN_CMD exit=${result.exitCode} backend=${result.backend} " +
+                    "terminal=${result.terminalId}\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}",
+            )
+        }.start()
     }
 
     override fun onStop() {
@@ -104,7 +157,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class OverlayScreen { SETTINGS, CHATS, LICENSES }
+enum class OverlayScreen { SETTINGS, CHATS, LICENSES, TERMINAL }
 
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
@@ -144,6 +197,15 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
     }
 
     val canGoBack = stack.isNotEmpty()
+
+    val terminalRequest = TerminalStore.openRequest
+    LaunchedEffect(terminalRequest) {
+        if (terminalRequest != null) {
+            TerminalStore.selectedId = terminalRequest
+            push(OverlayScreen.TERMINAL)
+            TerminalStore.consumeOpenRequest()
+        }
+    }
 
     // BackHandler только для API < 33 (там нет предиктивного back).
     BackHandler(enabled = canGoBack && Build.VERSION.SDK_INT < 33) { pop() }
@@ -222,6 +284,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                             onSettings = { push(OverlayScreen.SETTINGS) },
                         )
                         OverlayScreen.LICENSES -> LicensesScreen(onBack = { pop() })
+                        OverlayScreen.TERMINAL -> TerminalScreen(onBack = { pop() })
                     }
                 }
                 if (!isTop) {
@@ -506,6 +569,13 @@ fun ToolCardView(card: ToolCard, stateKey: String = "") {
                         softWrap = false,
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
+                }
+                if (card.terminalId != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { TerminalStore.requestOpen(card.terminalId) },
+                    ) {
+                        Text(AppText.t("Открыть терминал"))
+                    }
                 }
             }
         }

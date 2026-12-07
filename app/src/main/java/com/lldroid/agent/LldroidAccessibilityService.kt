@@ -292,7 +292,10 @@ class LldroidAccessibilityService : AccessibilityService() {
             is AgentCore.AgentEvent.Thinking ->
                 AgentSession.appendThinking(agentId, event.text.take(300))
             is AgentCore.AgentEvent.ToolCall ->
-                AgentSession.appendCard(agentId, ToolCard(event.title, event.detail, event.ok))
+                AgentSession.appendCard(
+                    agentId,
+                    ToolCard(event.title, event.detail, event.ok, event.terminalId),
+                )
             is AgentCore.AgentEvent.Note ->
                 AgentSession.appendThinking(agentId, event.text)
             is AgentCore.AgentEvent.Reply ->

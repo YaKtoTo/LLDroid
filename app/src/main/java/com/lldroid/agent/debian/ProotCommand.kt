@@ -37,7 +37,7 @@ object ProotCommand {
         require(loader.isFile) { "libproot_loader.so is missing from nativeLibraryDir" }
 
         stageLibraries(context)
-        prepareRootfs(spec.rootfs)
+        prepareRootfs(context, spec.rootfs)
         writeResolvConf(context, spec.rootfs)
 
         val rootfs = spec.rootfs.absolutePath
@@ -53,6 +53,7 @@ object ProotCommand {
             "-b", "/dev/urandom:/dev/random",
             "-b", "/proc",
             "-b", "/sys",
+            "-b", "$rootfs/.l2s:$rootfs/.l2s",
             "-b", "$rootfs/tmp:/dev/shm",
             "-b", "$rootfs/sys/.empty:/sys/fs/selinux",
             "-b", "$rootfs/proc/.loadavg:/proc/loadavg",
@@ -124,7 +125,7 @@ object ProotCommand {
         target.setWritable(false, false)
     }
 
-    private fun prepareRootfs(rootfs: File) {
+    private fun prepareRootfs(context: Context, rootfs: File) {
         File(rootfs, ".l2s").mkdirs()
         File(rootfs, "tmp").mkdirs()
         File(rootfs, "dev").mkdirs()
@@ -138,6 +139,27 @@ object ProotCommand {
         }
         writeFakeProc(rootfs)
         writeHosts(rootfs)
+        installGuestHelpers(context, rootfs)
+    }
+
+    private fun installGuestHelpers(context: Context, rootfs: File) {
+        val bin = File(rootfs, "usr/local/bin")
+        bin.mkdirs()
+        val helpers = mapOf(
+            "debian/lldroid-priv.sh" to "lldroid-priv",
+            "debian/sudo.sh" to "sudo",
+        )
+        for ((asset, name) in helpers) {
+            val target = File(bin, name)
+            try {
+                context.assets.open(asset).use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                Os.chmod(target.absolutePath, 0x1ED) // 0755
+            } catch (e: Throwable) {
+                android.util.Log.w("LLDroid", "cannot install $name helper: ${e.message}")
+            }
+        }
     }
 
     private fun writeFakeProc(rootfs: File) {

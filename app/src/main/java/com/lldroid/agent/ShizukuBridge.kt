@@ -58,7 +58,7 @@ object ShizukuBridge {
             binding = true
             bindLatch = CountDownLatch(1)
             val args = Shizuku.UserServiceArgs(ComponentName(ctx, ShellService::class.java))
-                .version(1)
+                .version(2)
                 .processNameSuffix("shell")
                 .daemon(true)
             try {
@@ -109,6 +109,38 @@ object ShizukuBridge {
         } catch (e: Throwable) {
             Log.w("LLDroid", "shizuku exec failed: ${e.message}")
             null
+        }
+    }
+
+    /**
+     * Streaming execution through the Shizuku UserService. The binder call
+     * blocks until the command exits; call it from an IO thread.
+     */
+    fun execStream(
+        command: String,
+        workDir: String?,
+        timeoutMs: Long,
+        onOutput: (String, Boolean) -> Unit,
+    ): Int? {
+        if (!ensureBound()) return null
+        val svc = service ?: return null
+        val callback = object : IExecCallback.Stub() {
+            override fun onOutput(chunk: String?, stderr: Boolean) {
+                if (chunk != null) onOutput(chunk, stderr)
+            }
+        }
+        return try {
+            svc.execStream(command, workDir, timeoutMs.toInt(), callback)
+        } catch (e: Throwable) {
+            Log.w("LLDroid", "shizuku execStream failed: ${e.message}")
+            null
+        }
+    }
+
+    fun cancel() {
+        try {
+            service?.cancel()
+        } catch (_: Throwable) {
         }
     }
 }

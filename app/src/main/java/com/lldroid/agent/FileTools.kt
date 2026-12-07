@@ -1,6 +1,7 @@
 package com.lldroid.agent
 
 import android.os.Environment
+import com.lldroid.agent.debian.DebianPaths
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -158,7 +159,12 @@ object FileTools {
     private fun resolve(path: String): File? {
         val srv = LldroidAccessibilityService.instance ?: return null
         if (path.isBlank()) return null
-        val candidate = if (path.startsWith("/")) File(path) else File(srv.filesDir, path)
+        val candidate = when {
+            path == "/workspace" || path.startsWith("/workspace/") ->
+                File(DebianPaths.workspace, path.removePrefix("/workspace").trimStart('/'))
+            path.startsWith("/") -> File(path)
+            else -> File(srv.filesDir, path)
+        }
         val canonical = try {
             candidate.canonicalFile
         } catch (_: Exception) {

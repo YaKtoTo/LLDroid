@@ -1,6 +1,8 @@
 package com.lldroid.agent.debian
 
 import android.content.Context
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,10 +52,34 @@ object DebianManager {
     fun isReady(): Boolean =
         ::appContext.isInitialized && readMarker() != null && File(DebianPaths.rootfs, "bin/bash").isFile
 
+    fun applicationContext(): Context {
+        check(::appContext.isInitialized) { "DebianManager.init was not called" }
+        return appContext
+    }
+
     fun abi(): DebianAbi? = DebianAbi.forDevice()
+
+    fun pageSize(): Long = try {
+        Os.sysconf(OsConstants._SC_PAGESIZE)
+    } catch (_: Throwable) {
+        4096L
+    }
+
+    /**
+     * The official Debian rootfs is built for 4 KB pages. Android 15/16
+     * devices with 16 KB pages cannot load its glibc; fail early with a clear
+     * message instead of a cryptic ELF loader error.
+     */
+    fun isPageSizeSupported(): Boolean = pageSize() == 4096L
 
     fun install(force: Boolean = false) {
         if (installJob?.isActive == true) return
+        if (!isPageSizeSupported()) {
+            _state.value = DebianStatus.Failed(
+                "Debian requires 4 KB memory pages; this device uses ${pageSize()} bytes.",
+            )
+            return
+        }
         if (!force && isReady()) {
             scope.launch { refresh() }
             return

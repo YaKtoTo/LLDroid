@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -37,6 +38,9 @@ fun DebianSettingsSection() {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var output by remember { mutableStateOf("") }
+    var defaultShell by remember { mutableStateOf(SettingsManager.debianShellDefault) }
+    var usePrivileges by remember { mutableStateOf(SettingsManager.debianUsePrivileges) }
+    val lastTerminal = TerminalStore.sessions.lastOrNull()
     val abi = remember { DebianAbi.forDevice() }
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
 
@@ -151,6 +155,71 @@ fun DebianSettingsSection() {
             ) {
                 Text(AppText.t("Удалить"))
             }
+        }
+    }
+
+    if (lastTerminal != null) {
+        OutlinedButton(
+            onClick = { TerminalStore.requestOpen(lastTerminal.id) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(AppText.t("Открыть последний терминал"))
+        }
+    }
+
+    if (state is DebianStatus.Ready) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    AppText.t("Shell по умолчанию — Debian"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    AppText.t("Для Android-команд агент использует backend=android."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = defaultShell,
+                onCheckedChange = {
+                    defaultShell = it
+                    SettingsManager.debianShellDefault = it
+                },
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    AppText.t("Разрешить Debian использовать root/Shizuku"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    AppText.t(
+                        "lldroid-priv и sudo для Android-команд используют те же root/Shizuku, " +
+                            "что включены выше. Каждая команда пишется в аудит.",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = usePrivileges,
+                onCheckedChange = {
+                    usePrivileges = it
+                    SettingsManager.debianUsePrivileges = it
+                },
+            )
         }
     }
 

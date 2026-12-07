@@ -5,15 +5,19 @@ import android.util.Log
 import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Executes commands inside a prepared Debian rootfs through PRoot. */
 object DebianRuntime {
+    private val running = ConcurrentHashMap<String, Process>()
+
     fun exec(
         context: Context,
         spec: ProotCommand.Spec,
         timeoutMs: Long = 120_000L,
         maxChars: Int = 200_000,
+        sessionId: String? = null,
         onOutput: ((text: String, stderr: Boolean) -> Unit)? = null,
     ): DebianResult {
         if (spec.command.isBlank()) {
@@ -21,6 +25,7 @@ object DebianRuntime {
         }
         return try {
             val process = ProotCommand.processBuilder(context, spec).start()
+            if (sessionId != null) running[sessionId] = process
             val stdout = StringBuilder()
             val stderr = StringBuilder()
 
@@ -56,6 +61,7 @@ object DebianRuntime {
                 process.destroyForcibly()
                 outThread.join(2_000)
                 errThread.join(2_000)
+                if (sessionId != null) running.remove(sessionId)
                 val note = "timed out after ${timeoutMs}ms"
                 return DebianResult(
                     exitCode = 124,
@@ -66,6 +72,7 @@ object DebianRuntime {
             }
             outThread.join(2_000)
             errThread.join(2_000)
+            if (sessionId != null) running.remove(sessionId)
             DebianResult(
                 exitCode = process.exitValue(),
                 stdout = stdout.toString().take(maxChars),
@@ -73,9 +80,14 @@ object DebianRuntime {
                 timedOut = false,
             )
         } catch (e: Throwable) {
+            if (sessionId != null) running.remove(sessionId)
             Log.w("LLDroid", "Debian exec failed: ${e.message}")
             DebianResult(1, "", e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    fun cancel(sessionId: String) {
+        running.remove(sessionId)?.destroyForcibly()
     }
 
     /** Runs the PRoot binary itself, without a rootfs. */
