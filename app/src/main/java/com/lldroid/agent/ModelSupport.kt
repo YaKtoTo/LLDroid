@@ -20,6 +20,13 @@ internal object ModelSupport {
                 model.contains("llava", ignoreCase = true) ||
                 model.contains("vila", ignoreCase = true) ||
                 model.contains("multimodal", ignoreCase = true) ||
+                model.contains("nvclip", ignoreCase = true) ||
+                model.contains("paligemma", ignoreCase = true) ||
+                model.contains("fuyu", ignoreCase = true) ||
+                model.contains("kosmos", ignoreCase = true) ||
+                model.contains("cosmos", ignoreCase = true) ||
+                model.contains("omni", ignoreCase = true) ||
+                model.contains("video", ignoreCase = true) ||
                 model.contains("vl", ignoreCase = true)
             ProviderKind.OPENAI,
             ProviderKind.CLAUDE,
