@@ -37,6 +37,7 @@
 
 ## Приложение
 
+- [ ] Debian-среда: M0 (PRoot + rootfs + apt + sudo) проверен на arm64; дальше — shell-бэкенд, read-only терминал, мост root/Shizuku, x86/armv7 smoke.
 - [x] Локализация RU/EN: переключатель в настройках, перевод интерфейса, чата, ошибок и уведомлений.
 - [x] Tesseract OCR: `resultIterator is null` — перед итератором вызывается `getUTF8Text()`, есть fallback на plain text.
 - [x] Живой тест `file_copy`/`file_move`/`file_mkdir` на устройстве: копия, переименование и листинг папки проверены через `adb`.

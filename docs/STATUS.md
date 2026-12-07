@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Версия 0.6.0: NVIDIA NIM (Android + Python), TTL-кэш списков моделей 6 ч с автообновлением, versionCode 8
+Версия 0.7.0 (в работе): встроенная Debian-среда на PRoot, установка rootfs, apt и sudo; M0-спайк на arm64
 
 ## Что работает сейчас
 
@@ -38,6 +38,7 @@
 | **Android App** | Файловые инструменты: `file_list` (с recursive), `file_read`, `file_write`, `file_move`, `file_copy`, `file_mkdir`; только app filesDir и `/sdcard`/`/storage/emulated/0` | `FileTools.kt`, `AgentCore.kt` | ✅ |
 | **Android App** | Веб-поиск: `web_search` через провайдера из настроек — DeepSeek Search API (ключ DeepSeek из раздела API), SearXNG (локальный JSON API), Exa, Tavily, Brave, Serper; DuckDuckGo/Bing — fallback без ключа. `webfetch` (text/HTML, лимиты, блок localhost/private). Выбор провайдера, endpoint и ключ — в Settings | `WebTools.kt`, `SearchProvider.kt`, `WebSearchSettingsSection.kt`, `AgentCore.kt`, `app/build.gradle.kts` | ✅ |
 | **Android App** | Shell: `cwd` в app dir или `/sdcard`, `timeout_ms` до 120 с, `privileged` root/Shizuku при включении, раздельные stdout/stderr и truncated-флаги; verify получает tool evidence, а не только экран | `ActionExecutor.kt`, `AgentCore.kt` | ✅ |
+| **Android App** | Debian-среда (M0): PRoot 5.1.107.104 + loader/talloc/shmem из Termux в `jniLibs` для arm64/armv7/x86/x86_64, `extractNativeLibs`, скачивание и SHA-256 rootfs Debian 13 trixie slim (debuerreotype), in-process распаковка, `apt-get update`, установка `sudo`, fake-root, `/sdcard` и `/workspace`; live на Xiaomi 2311DRK48G (Android 16): PRoot 5.1.107.104, Debian 13.7, `sudo -n id` → uid 0. План и грабли — `docs/DEBIAN.md` | `debian/`, `DebianSettingsSection.kt`, `tools/fetch_debian_runtime.py`, `jniLibs/`, `app/build.gradle.kts`, `AndroidManifest.xml` | ✅ (M0) |
 | **Android App** | tessdata (rus+eng, 7.6 МБ) вшиты в APK (`assets/tessdata`), скачивание — только запасной путь | `assets/tessdata/`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Движок Tesseract4Android 4.9.0 (Tesseract 5.5.1 LSTM) через JitPack: tess-two 9.1.0 содержал Tesseract 3.05 без LSTM и молча не грузил fast-модели | `app/build.gradle.kts`, `settings.gradle.kts`, `TesseractVisionProvider.kt` | ✅ |
 | **Android App** | Разделение thinking/ответа (схлопывающийся «Ход мыслей»); действие `reply` для диалога; запрет трогать свой UI (без указаний про HOME — модель решает сама); короткие заголовки tool-карточек | `AgentCore.kt`, `ChatModels.kt`, `MainActivity.kt` | ✅ |

@@ -1,0 +1,196 @@
+{
+  "comment": "Pinned Termux binaries for the embedded Debian runtime. Run tools/fetch_debian_runtime.py to refresh.",
+  "versions": {
+    "proot": "5.1.107.104",
+    "talloc": "2.5.0",
+    "shmem": "0.7"
+  },
+  "packages": [
+    {
+      "name": "proot",
+      "termux_abi": "aarch64",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_aarch64.deb",
+      "sha256": "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db"
+    },
+    {
+      "name": "proot",
+      "termux_abi": "arm",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_arm.deb",
+      "sha256": "d5117623f77031659bc5c9c356a54a7e2fe14759428348b01655845bf7c44f5c"
+    },
+    {
+      "name": "proot",
+      "termux_abi": "i686",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_i686.deb",
+      "sha256": "abef39d022a3620004e01946052b3229dc7654db2ed0c59c9f579ec7c36a9c36"
+    },
+    {
+      "name": "proot",
+      "termux_abi": "x86_64",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_x86_64.deb",
+      "sha256": "4d921259207f8eb12e454771de21591427233a8a06cdd1352a33673d658d0eef"
+    },
+    {
+      "name": "talloc",
+      "termux_abi": "aarch64",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb",
+      "sha256": "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7"
+    },
+    {
+      "name": "talloc",
+      "termux_abi": "arm",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_arm.deb",
+      "sha256": "98ace4f1fcbb04b75e859a12b689a9ae4ac91ff8fd34ab221e5359c95ba47f52"
+    },
+    {
+      "name": "talloc",
+      "termux_abi": "i686",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_i686.deb",
+      "sha256": "7994c6c6ec74a117630f5e8e88273bd701c4e475e638b69826879a32916f5e64"
+    },
+    {
+      "name": "talloc",
+      "termux_abi": "x86_64",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_x86_64.deb",
+      "sha256": "b8c6d95f20075dc1f9ec6573575b2444e8d526e48e0d8d6d5cf4e071e6e06530"
+    },
+    {
+      "name": "shmem",
+      "termux_abi": "aarch64",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb",
+      "sha256": "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6"
+    },
+    {
+      "name": "shmem",
+      "termux_abi": "arm",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_arm.deb",
+      "sha256": "5832fd11dca9be2a288dd8fbc2b2799b289c812c7a8764f1f8234c425aa64ce5"
+    },
+    {
+      "name": "shmem",
+      "termux_abi": "i686",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_i686.deb",
+      "sha256": "e9ccecee1aeed7dd70ac93bf44a6ba1bf6d4cb9559aabeb086acdc89accb4ba4"
+    },
+    {
+      "name": "shmem",
+      "termux_abi": "x86_64",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_x86_64.deb",
+      "sha256": "ffa9e4c87467b158b148d0ff92dda796aa038276c2075af3269cdcdb06f25797"
+    }
+  ],
+  "files": [
+    {
+      "abi": "arm64-v8a",
+      "file": "libproot.so",
+      "bytes": "295928",
+      "sha256": "4fa812a21d9459ab9ac36eab0aec25de7e67f9c5e14e23dc9bb36942698dbb99",
+      "source": "proot 5.1.107.104 (aarch64)"
+    },
+    {
+      "abi": "arm64-v8a",
+      "file": "libproot_loader.so",
+      "bytes": "18136",
+      "sha256": "1da54355333cca3fb6ee10e3b82a24df24fb230c99241ce83809bf9e240609b5",
+      "source": "proot 5.1.107.104 (aarch64)"
+    },
+    {
+      "abi": "arm64-v8a",
+      "file": "libtalloc.so",
+      "bytes": "33592",
+      "sha256": "742b438c4d09e276985a61d44164c9de207b6d8cc268f3018cb3001961bcb309",
+      "source": "talloc 2.5.0 (aarch64)"
+    },
+    {
+      "abi": "arm64-v8a",
+      "file": "libandroid-shmem.so",
+      "bytes": "14432",
+      "sha256": "84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731",
+      "source": "shmem 0.7 (aarch64)"
+    },
+    {
+      "abi": "armeabi-v7a",
+      "file": "libproot.so",
+      "bytes": "195796",
+      "sha256": "d68366767d082ae5b6f00ca18b5f63cad2bf0a8bbede692ec10e8939be98d445",
+      "source": "proot 5.1.107.104 (arm)"
+    },
+    {
+      "abi": "armeabi-v7a",
+      "file": "libproot_loader.so",
+      "bytes": "5632",
+      "sha256": "7c3d9f74b8c8a87c46766d8bbeebeabf24cc4de507690ab04ba7f0190a598500",
+      "source": "proot 5.1.107.104 (arm)"
+    },
+    {
+      "abi": "armeabi-v7a",
+      "file": "libtalloc.so",
+      "bytes": "21168",
+      "sha256": "a376ac7cbd18e6777657328c701b4979610473811761edc0fdb0ec388d8504af",
+      "source": "talloc 2.5.0 (arm)"
+    },
+    {
+      "abi": "armeabi-v7a",
+      "file": "libandroid-shmem.so",
+      "bytes": "11028",
+      "sha256": "ef35602fa6c8bca9081af1594fabeacbd98b6e8921dd6be54484291933b8040f",
+      "source": "shmem 0.7 (arm)"
+    },
+    {
+      "abi": "x86",
+      "file": "libproot.so",
+      "bytes": "281844",
+      "sha256": "4a73bf2f8f62e8d7321c57b5041e837b7008a331980c4468cfb49dab9d1c60a2",
+      "source": "proot 5.1.107.104 (i686)"
+    },
+    {
+      "abi": "x86",
+      "file": "libproot_loader.so",
+      "bytes": "6052",
+      "sha256": "8edc6f1cf6d0fe8bd9f47c416a2e770fd046bf3fd81f2739e2826344fab1d947",
+      "source": "proot 5.1.107.104 (i686)"
+    },
+    {
+      "abi": "x86",
+      "file": "libtalloc.so",
+      "bytes": "30172",
+      "sha256": "5645127eb513ce6ce74793701182c00e62015367ea463c75879c62c05924c570",
+      "source": "talloc 2.5.0 (i686)"
+    },
+    {
+      "abi": "x86",
+      "file": "libandroid-shmem.so",
+      "bytes": "12368",
+      "sha256": "85e80294b21e90cf02024d27a1f76fb37c81b633a6e532015db943cb27e92445",
+      "source": "shmem 0.7 (i686)"
+    },
+    {
+      "abi": "x86_64",
+      "file": "libproot.so",
+      "bytes": "313800",
+      "sha256": "454aeada4f38e2005610266fb11dbf3bf2f35081a505770effc50d61ce577265",
+      "source": "proot 5.1.107.104 (x86_64)"
+    },
+    {
+      "abi": "x86_64",
+      "file": "libproot_loader.so",
+      "bytes": "18368",
+      "sha256": "a836b0569c84b1661333d16bacf6b396ff08fea816a5c936a82e08ddeeca8341",
+      "source": "proot 5.1.107.104 (x86_64)"
+    },
+    {
+      "abi": "x86_64",
+      "file": "libtalloc.so",
+      "bytes": "32536",
+      "sha256": "7fa6722a4320495b1b85832fc7fd02de0cb367b45f116c1921b2830a6936da90",
+      "source": "talloc 2.5.0 (x86_64)"
+    },
+    {
+      "abi": "x86_64",
+      "file": "libandroid-shmem.so",
+      "bytes": "14368",
+      "sha256": "092926060298acd3778e6239033d7aef1280dcb59aebe021a3719612e6a3465f",
+      "source": "shmem 0.7 (x86_64)"
+    }
+  ]
+}

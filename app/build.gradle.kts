@@ -12,8 +12,8 @@ android {
         applicationId = "com.lldroid.agent"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.7.0"
     }
 
     buildTypes {
@@ -44,6 +44,14 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    packaging {
+        jniLibs {
+            // PRoot is executed from nativeLibraryDir; Android must extract the
+            // lib*.so files instead of leaving them compressed inside the APK.
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {
@@ -64,6 +72,7 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0")
     implementation("org.commonmark:commonmark-ext-task-list-items:0.24.0")
     implementation("org.commonmark:commonmark-ext-autolink:0.24.0")
+    implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("cz.adaptech.tesseract4android:tesseract4android-openmp:4.9.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")

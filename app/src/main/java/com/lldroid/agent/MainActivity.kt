@@ -1263,6 +1263,8 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                 } else null,
             )
 
+            DebianSettingsSection()
+
             Spacer(modifier = Modifier.height(16.dp))
 
             HorizontalDivider()
