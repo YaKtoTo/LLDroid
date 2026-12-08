@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.lldroid.agent.debian.DebianAbi
 import com.lldroid.agent.debian.DebianManager
 import com.lldroid.agent.debian.DebianStatus
+import com.lldroid.agent.debian.QemuRuntime
 import kotlinx.coroutines.launch
 
 @Composable
@@ -90,14 +91,22 @@ fun DebianSettingsSection() {
     )
 
     val installing = state is DebianStatus.Installing
-    if (!DebianManager.isPageSizeSupported()) {
+    val pageMode = remember { DebianManager.pageSizeMode() }
+    val pageProblem = remember { DebianManager.pageSizeProblem() }
+    if (pageProblem != null) {
+        Text(
+            text = pageProblem,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    } else if (pageMode == QemuRuntime.Mode.QEMU) {
         Text(
             text = AppText.f(
-                "Debian требует страницы памяти 4 КБ; на этом устройстве {0} байт.",
+                "Страницы памяти {0} байт: работает qemu-фоллбэк (медленнее, чем на 4 КБ).",
                 DebianManager.pageSize(),
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     if (installing) {

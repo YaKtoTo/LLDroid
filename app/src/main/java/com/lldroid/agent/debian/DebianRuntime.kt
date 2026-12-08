@@ -34,17 +34,26 @@ object DebianRuntime {
                 target: StringBuilder,
                 isErr: Boolean,
             ): Thread = Thread {
+                val filter = DebianOutputFilter()
                 try {
                     InputStreamReader(input, Charsets.UTF_8).use { reader ->
                         val buffer = CharArray(4096)
                         while (true) {
                             val read = reader.read(buffer)
                             if (read <= 0) break
-                            val chunk = String(buffer, 0, read)
+                            val chunk = filter.accept(String(buffer, 0, read))
+                            if (chunk.isEmpty()) continue
                             synchronized(target) {
                                 if (target.length < maxChars) target.append(chunk)
                             }
                             onOutput?.invoke(chunk, isErr)
+                        }
+                        val tail = filter.flush()
+                        if (tail.isNotEmpty()) {
+                            synchronized(target) {
+                                if (target.length < maxChars) target.append(tail)
+                            }
+                            onOutput?.invoke(tail, isErr)
                         }
                     }
                 } catch (_: Throwable) {

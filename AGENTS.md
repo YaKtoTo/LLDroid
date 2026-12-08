@@ -107,7 +107,9 @@ PCADB mode requires `adb devices` showing a connected phone.
   - Never set `PROOT_NO_SECCOMP` (any value disables seccomp and breaks apt `rename`).
   - Keep `-b <rootfs>/.l2s:<rootfs>/.l2s`; without the self-bind perl/dpkg hardlinks fail.
   - Extract the rootfs in-process (commons-compress); Android blocks raw `fork`, and external tar under PRoot is fragile.
-  - Debian rootfs requires 4 KB pages; 16 KB-page Android devices are rejected with a clear message.
+  - **16 KB page size:** the Debian rootfs is 4 KB-only, so 16 KB devices run PRoot with `-q <nativeLibraryDir>/libqemu-user.so` (qemu-user 11.1.4 from Termux) and `PROOT_FORCE_FOREIGN_BINARY=1`. qemu is bundled for `arm64-v8a`/`x86_64` only; 4 KB devices never use it. Its bionic libraries are assets under `assets/debian/qemu/<abi>/` and are staged to `filesDir/linux/lib` under SONAME names. Do not add `-q` on 4 KB, do not drop the force-foreign flag, and keep the bundled ELFs 16 KB aligned (`scripts/check_debian_runtime.py` enforces p_align ≥ 0x4000).
+  - qemu mode cannot change ids (`setgroups`/`setresuid` are not emulated for the emulator process): apt sandbox is disabled via `/etc/apt/apt.conf.d/99lldroid-qemu` (`APT::Sandbox::User "root"`) and the `sudo` wrapper runs guest commands directly when `LLDROID_SUDO_DIRECT=1`. Keep both; real `sudo` fails with `PERM_SUDOERS` under qemu.
+  - bionic inside the guest prints `failed to find generated linker configuration` on every qemu exec; `DebianOutputFilter` removes it. Do not treat it as an error.
   - The bridge uses loopback TCP + per-process token and the same deny-list as `privileged=true`; there are no dangerous-command confirmations by project decision (audit only). Terminal logs persist in `filesDir/terminal`.
-  - Licenses: PRoot GPL-2.0, talloc LGPL-3.0, libandroid-shmem BSD-3-Clause, commons-compress Apache-2.0; `scripts/check_debian_runtime.py` verifies pinned binaries.
+  - Licenses: PRoot GPL-2.0, qemu-user GPL-2.0 plus its LGPL/GPL/MIT/BSD libraries, talloc LGPL-3.0, libandroid-shmem BSD-3-Clause, commons-compress Apache-2.0; `scripts/check_debian_runtime.py` verifies pinned binaries and 16 KB alignment.
 - **Settings persistence:** `SettingsManager` (SharedPreferences). Language, active provider, per-provider key/model, cached model lists, custom providers, action limit, root/Shizuku flags.

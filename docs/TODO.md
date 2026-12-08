@@ -37,7 +37,9 @@
 
 ## Приложение
 
-- [ ] Debian-среда: arm64/x86/x86_64 проверены live (apt, sudo, gcc/git/python, /sdcard, терминал с историей, Shizuku-мост UID 2000); armv7 — нужен 32-битный ARM API 29+; 16 KB pages — Debian glibc не грузится, установка блокируется; подтверждений опасных host-команд нет by design.
+- [x] 16 KB page size: qemu-user 11.1.4 (Termux) как runner PRoot `-q` для arm64/x86_64, 4 KB-путь без изменений; live на x86_64-эмуляторе API 36 `ps16k` (apt, sudo, gcc/git/python, hello.c, `/sdcard`, `/workspace`). Ограничения режима: медленнее, apt-sandbox off, `sudo` — wrapper без смены пользователя; в `docs/DEBIAN.md` §3.3/§16.
+- [ ] 16 KB arm64: live-тест на реальном устройстве (бинарники qemu-user-aarch64 уже в APK); сейчас проверен только x86_64-эмулятор.
+- [ ] Debian-среда: arm64/x86/x86_64 проверены live (apt, sudo, gcc/git/python, /sdcard, терминал с историей, Shizuku-мост UID 2000); armv7 — нужен 32-битный ARM API 29+; подтверждений опасных host-команд нет by design.
 - [x] Локализация RU/EN: переключатель в настройках, перевод интерфейса, чата, ошибок и уведомлений.
 - [x] Tesseract OCR: `resultIterator is null` — перед итератором вызывается `getUTF8Text()`, есть fallback на plain text.
 - [x] Живой тест `file_copy`/`file_move`/`file_mkdir` на устройстве: копия, переименование и листинг папки проверены через `adb`.

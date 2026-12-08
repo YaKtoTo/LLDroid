@@ -1,8 +1,6 @@
 package com.lldroid.agent.debian
 
 import android.content.Context
-import android.system.Os
-import android.system.OsConstants
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * app data; PRoot runs as the app UID and only fakes root inside the guest.
  */
 object DebianManager {
-    private const val PROVISION_VERSION = 1
+    private const val PROVISION_VERSION = 2
     private const val MAX_LOG = 512 * 1024
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,25 +57,41 @@ object DebianManager {
 
     fun abi(): DebianAbi? = DebianAbi.forDevice()
 
-    fun pageSize(): Long = try {
-        Os.sysconf(OsConstants._SC_PAGESIZE)
-    } catch (_: Throwable) {
-        4096L
-    }
+    fun pageSize(): Long = QemuRuntime.pageSize()
+
+    /** Native PRoot path on 4 KB devices, qemu-user fallback on 16 KB devices. */
+    fun pageSizeMode(): QemuRuntime.Mode = QemuRuntime.mode(
+        context = if (::appContext.isInitialized) appContext else null,
+        abi = abi(),
+        pageSize = pageSize(),
+    )
 
     /**
-     * The official Debian rootfs is built for 4 KB pages. Android 15/16
-     * devices with 16 KB pages cannot load its glibc; fail early with a clear
-     * message instead of a cryptic ELF loader error.
+     * Null when the device page size is supported. The official Debian rootfs
+     * is built for 4 KB pages, so 16 KB devices need the bundled qemu-user
+     * runner; without it the guest glibc cannot be loaded at all.
      */
-    fun isPageSizeSupported(): Boolean = pageSize() == 4096L
+    fun pageSizeProblem(): String? {
+        if (pageSizeMode() != QemuRuntime.Mode.UNSUPPORTED) return null
+        val size = pageSize()
+        val abi = abi()
+        return when {
+            abi == null -> "No supported ABI on this device"
+            !abi.qemuUser ->
+                "Debian requires 4 KB memory pages; ${abi.label} builds have no " +
+                    "16 KB qemu fallback (this device uses $size bytes)."
+            else ->
+                "qemu-user fallback is not bundled for ${abi.androidAbi}; " +
+                    "this device uses $size-byte pages. Reinstall the app."
+        }
+    }
 
+    fun isPageSizeSupported(): Boolean = pageSizeProblem() == null
     fun install(force: Boolean = false) {
         if (installJob?.isActive == true) return
-        if (!isPageSizeSupported()) {
-            _state.value = DebianStatus.Failed(
-                "Debian requires 4 KB memory pages; this device uses ${pageSize()} bytes.",
-            )
+        val pageProblem = pageSizeProblem()
+        if (pageProblem != null) {
+            _state.value = DebianStatus.Failed(pageProblem)
             return
         }
         if (!force && isReady()) {
@@ -130,6 +144,20 @@ object DebianManager {
     /** Returns a human-readable report for Settings → Diagnostics. */
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
         val sb = StringBuilder()
+        val mode = pageSizeMode()
+        val qemuLabel = when (mode) {
+            QemuRuntime.Mode.NATIVE -> "native"
+            QemuRuntime.Mode.QEMU -> "qemu-user fallback"
+            QemuRuntime.Mode.UNSUPPORTED -> "unsupported"
+        }
+        sb.append("Pages: ${pageSize()} bytes ($qemuLabel)\n")
+        if (mode == QemuRuntime.Mode.QEMU) {
+            val abi = abi()
+            val version = if (abi != null) QemuRuntime.version(appContext, abi) else null
+            sb.append("qemu: ").append(version ?: "not available").append("\n\n")
+        } else {
+            sb.append("\n")
+        }
         val version = DebianRuntime.prootVersion(appContext)
         sb.append("PRoot: exit=${version.exitCode}\n")
         sb.append(version.stdout.trim().ifBlank { version.stderr.trim() }).append("\n\n")

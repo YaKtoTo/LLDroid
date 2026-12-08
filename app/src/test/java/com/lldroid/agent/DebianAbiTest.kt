@@ -42,4 +42,13 @@ class DebianAbiTest {
             assertTrue(abi.url.endsWith("/trixie/slim/oci/blobs/rootfs.tar.gz"))
         }
     }
+
+    @Test
+    fun only64BitAbisHaveQemuFallback() {
+        assertTrue(DebianAbi.ARM64.qemuUser)
+        assertTrue(DebianAbi.X86_64.qemuUser)
+        // 16 KB page-size Android devices are 64-bit only.
+        assertEquals(false, DebianAbi.ARM.qemuUser)
+        assertEquals(false, DebianAbi.X86.qemuUser)
+    }
 }

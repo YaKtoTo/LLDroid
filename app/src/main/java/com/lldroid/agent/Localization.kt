@@ -419,4 +419,5 @@ private val DEBIAN_EN = mapOf(
     "Удалить Debian?" to "Delete Debian?",
     "Будут удалены rootfs и установленные пакеты. /workspace сохранится." to "The rootfs and installed packages will be removed. /workspace is kept.",
     "Debian требует страницы памяти 4 КБ; на этом устройстве {0} байт." to "Debian requires 4 KB memory pages; this device uses {0} bytes.",
+    "Страницы памяти {0} байт: работает qemu-фоллбэк (медленнее, чем на 4 КБ)." to "Memory pages: {0} bytes; the qemu-user fallback is active (slower than 4 KB).",
 )

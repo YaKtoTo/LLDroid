@@ -14,10 +14,17 @@ import java.nio.charset.StandardCharsets
  * PRoot itself and its loader must be executed from nativeLibraryDir (Android
  * W^X). Guest binaries are loaded by PROOT_LOADER, so they never hit
  * execute_no_trans on app_data_file.
+ *
+ * On 16 KB page-size devices the guest glibc cannot be loaded by the kernel /
+ * guest dynamic loader, so PRoot is started in qemu mode (`-q`): every guest
+ * exec goes through the bundled qemu-user binary instead. See [QemuRuntime].
  */
 object ProotCommand {
     private const val DEFAULT_PATH =
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+    /** Guest apt configuration used only when the qemu runner is active. */
+    private const val APT_QEMU_CONF = "APT::Sandbox::User \"root\";\n"
 
     data class Spec(
         val abi: DebianAbi,
@@ -28,6 +35,99 @@ object ProotCommand {
         val extraEnv: Map<String, String> = emptyMap(),
     )
 
+    /**
+     * Fully resolved PRoot invocation. Kept free of Android types so the
+     * argument/env contract can be unit-tested on the JVM.
+     */
+    data class Plan(
+        val proot: String,
+        val loader: String,
+        val rootfs: String,
+        val workspace: String,
+        val cwd: String,
+        val command: String,
+        val qemu: String? = null,
+        val libraryDir: String = "",
+        val libDir: String = "",
+        val prootTmp: String = "",
+        val extraEnv: Map<String, String> = emptyMap(),
+    ) {
+        val usesQemu: Boolean get() = qemu != null
+
+        fun arguments(): List<String> {
+            val args = mutableListOf(
+                proot,
+                "-0",
+                "-r", rootfs,
+                "-w", cwd,
+                "--link2symlink",
+                "--sysvipc",
+                "--kill-on-exit",
+                "-b", "/dev",
+                "-b", "/dev/urandom:/dev/random",
+                "-b", "/proc",
+                "-b", "/sys",
+                "-b", "$rootfs/.l2s:$rootfs/.l2s",
+                "-b", "$rootfs/tmp:/dev/shm",
+                "-b", "$rootfs/sys/.empty:/sys/fs/selinux",
+                "-b", "$rootfs/proc/.loadavg:/proc/loadavg",
+                "-b", "$rootfs/proc/.stat:/proc/stat",
+                "-b", "$rootfs/proc/.uptime:/proc/uptime",
+                "-b", "$rootfs/proc/.version:/proc/version",
+                "-b", "$rootfs/proc/.vmstat:/proc/vmstat",
+                "-b", "/storage",
+                "-b", "/storage/emulated/0:/sdcard",
+                "-b", "$workspace:/workspace",
+            )
+            qemu?.let {
+                args += "-q"
+                args += it
+            }
+            args += listOf(
+                "/usr/bin/env",
+                "-i",
+                "HOME=/root",
+                "USER=root",
+                "LOGNAME=root",
+                "SHELL=/bin/bash",
+                "LANG=C.UTF-8",
+                "LC_ALL=C.UTF-8",
+                "TERM=dumb",
+                "TMPDIR=/tmp",
+                "TZ=UTC",
+                "DEBIAN_FRONTEND=noninteractive",
+                "APT_LISTCHANGES_FRONTEND=none",
+                "PATH=$DEFAULT_PATH",
+            )
+            if (usesQemu) {
+                // The guest is already fake root; real sudo cannot switch ids
+                // under qemu, so the wrapper executes commands directly.
+                args += "LLDROID_SUDO_DIRECT=1"
+                args += "LLDROID_QEMU=1"
+            }
+            for ((key, value) in extraEnv) {
+                args += "$key=$value"
+            }
+            args += listOf("/bin/bash", "-lc", command)
+            return args
+        }
+
+        fun environment(): Map<String, String> = buildMap {
+            // PRoot must not see PROOT_NO_SECCOMP: any value disables seccomp
+            // and breaks apt's rename() emulation.
+            put("LD_LIBRARY_PATH", listOf(libDir, libraryDir).filter { it.isNotEmpty() }.joinToString(":"))
+            put("PROOT_LOADER", loader)
+            put("PROOT_TMP_DIR", prootTmp)
+            put("PROOT_L2S_DIR", "$rootfs/.l2s")
+            if (usesQemu) {
+                // Guest binaries are the host architecture on arm64/x86_64;
+                // PRoot would otherwise treat them as native "mixed mode"
+                // programs and skip qemu.
+                put("PROOT_FORCE_FOREIGN_BINARY", "1")
+            }
+        }
+    }
+
     fun processBuilder(context: Context, spec: Spec): ProcessBuilder {
         DebianPaths.ensure()
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
@@ -36,65 +136,37 @@ object ProotCommand {
         require(proot.isFile) { "libproot.so is missing from nativeLibraryDir" }
         require(loader.isFile) { "libproot_loader.so is missing from nativeLibraryDir" }
 
+        // PRoot's own libraries are staged first: libandroid-shmem.so is shared
+        // with the qemu runtime and must not be overwritten later.
         stageLibraries(context)
-        prepareRootfs(context, spec.rootfs)
+        val qemu = if (QemuRuntime.requiresQemu()) {
+            QemuRuntime.prepare(context, spec.abi)
+        } else {
+            null
+        }
+        prepareRootfs(context, spec.rootfs, spec.abi)
         writeResolvConf(context, spec.rootfs)
 
-        val rootfs = spec.rootfs.absolutePath
-        val args = mutableListOf(
-            proot.absolutePath,
-            "-0",
-            "-r", rootfs,
-            "-w", spec.cwd,
-            "--link2symlink",
-            "--sysvipc",
-            "--kill-on-exit",
-            "-b", "/dev",
-            "-b", "/dev/urandom:/dev/random",
-            "-b", "/proc",
-            "-b", "/sys",
-            "-b", "$rootfs/.l2s:$rootfs/.l2s",
-            "-b", "$rootfs/tmp:/dev/shm",
-            "-b", "$rootfs/sys/.empty:/sys/fs/selinux",
-            "-b", "$rootfs/proc/.loadavg:/proc/loadavg",
-            "-b", "$rootfs/proc/.stat:/proc/stat",
-            "-b", "$rootfs/proc/.uptime:/proc/uptime",
-            "-b", "$rootfs/proc/.version:/proc/version",
-            "-b", "$rootfs/proc/.vmstat:/proc/vmstat",
-            "-b", "/storage",
-            "-b", "/storage/emulated/0:/sdcard",
-            "-b", "${spec.workspace.absolutePath}:/workspace",
-            "/usr/bin/env",
-            "-i",
-            "HOME=/root",
-            "USER=root",
-            "LOGNAME=root",
-            "SHELL=/bin/bash",
-            "LANG=C.UTF-8",
-            "LC_ALL=C.UTF-8",
-            "TERM=dumb",
-            "TMPDIR=/tmp",
-            "TZ=UTC",
-            "DEBIAN_FRONTEND=noninteractive",
-            "APT_LISTCHANGES_FRONTEND=none",
-            "PATH=$DEFAULT_PATH",
+        val plan = Plan(
+            proot = proot.absolutePath,
+            loader = loader.absolutePath,
+            rootfs = spec.rootfs.absolutePath,
+            workspace = spec.workspace.absolutePath,
+            cwd = spec.cwd,
+            command = spec.command,
+            qemu = qemu?.absolutePath,
+            libraryDir = nativeDir.absolutePath,
+            libDir = DebianPaths.libDir.absolutePath,
+            prootTmp = DebianPaths.prootTmp.absolutePath,
+            extraEnv = spec.extraEnv,
         )
-        for ((key, value) in spec.extraEnv) {
-            args += "$key=$value"
-        }
-        args += listOf("/bin/bash", "-lc", spec.command)
 
-        val pb = ProcessBuilder(args)
+        val pb = ProcessBuilder(plan.arguments())
         pb.directory(spec.rootfs)
         pb.redirectErrorStream(false)
         val env = pb.environment()
-        // PRoot must not see PROOT_NO_SECCOMP: any value disables seccomp and
-        // breaks apt's rename() emulation.
         env.remove("PROOT_NO_SECCOMP")
-        env["LD_LIBRARY_PATH"] = "${DebianPaths.libDir.absolutePath}:${nativeDir.absolutePath}"
-        env["PROOT_LOADER"] = loader.absolutePath
-        env["PROOT_TMP_DIR"] = DebianPaths.prootTmp.absolutePath
-        env["PROOT_L2S_DIR"] = File(spec.rootfs, ".l2s").absolutePath
+        env.putAll(plan.environment())
         return pb
     }
 
@@ -125,7 +197,7 @@ object ProotCommand {
         target.setWritable(false, false)
     }
 
-    private fun prepareRootfs(context: Context, rootfs: File) {
+    private fun prepareRootfs(context: Context, rootfs: File, abi: DebianAbi) {
         File(rootfs, ".l2s").mkdirs()
         File(rootfs, "tmp").mkdirs()
         File(rootfs, "dev").mkdirs()
@@ -139,7 +211,26 @@ object ProotCommand {
         }
         writeFakeProc(rootfs)
         writeHosts(rootfs)
+        configureApt(rootfs, abi)
         installGuestHelpers(context, rootfs)
+    }
+
+    /**
+     * Under qemu the guest cannot drop privileges (setgroups/seteuid are not
+     * emulated by PRoot for the emulator process), so apt's `_apt` sandbox
+     * would fail. Run apt's methods as root inside the fake-root environment.
+     */
+    private fun configureApt(rootfs: File, abi: DebianAbi) {
+        val confDir = File(rootfs, "etc/apt/apt.conf.d")
+        val target = File(confDir, "99lldroid-qemu")
+        if (abi.qemuUser && QemuRuntime.requiresQemu()) {
+            confDir.mkdirs()
+            if (!target.isFile || target.readText() != APT_QEMU_CONF) {
+                target.writeText(APT_QEMU_CONF, StandardCharsets.UTF_8)
+            }
+        } else if (target.isFile) {
+            target.delete()
+        }
     }
 
     private fun installGuestHelpers(context: Context, rootfs: File) {

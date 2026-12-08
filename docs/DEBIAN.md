@@ -27,12 +27,13 @@
 | Вопрос | Решение |
 |---|---|
 | Runtime | PRoot 5.1.107.104 + loader, talloc 2.5.0, libandroid-shmem 0.7 (Termux), без патчей |
+| 16 KB pages | qemu-user 11.1.4 (Termux) как runner для PRoot `-q`; 4 KB устройства без qemu |
 | Rootfs | Debian 13 trixie slim (debuerreotype), скачивание при установке, SHA-256 |
 | UID среды | app-UID + fake-root внутри proot; rootfs остаётся app-owned |
 | Root/Shizuku | только через мост для host-команд; не весь proot |
 | Мост | полный функционал host-команд, тот же deny-list; без диалогов подтверждения (по решению проекта), аудит |
 | Терминал | read-only в v1: поток, «Стоп», «Копировать», история переживает перезапуск |
-| ABI | `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`; релиз после smoke на всех четырёх |
+| ABI | `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`; qemu только для 64-битных |
 | Версия | 0.7.0, versionCode 9 |
 | Коннектор/Python core | не трогаем |
 
@@ -54,7 +55,8 @@
 - `libproot.so` — `proot`;
 - `libproot_loader.so` — `libexec/proot/loader`;
 - `libtalloc.so` — `libtalloc.so.2.5.0`;
-- `libandroid-shmem.so`.
+- `libandroid-shmem.so`;
+- `libqemu-user.so` — qemu-user (только `arm64-v8a`, `x86_64`), см. §3.3.
 
 Сборка:
 
@@ -109,6 +111,53 @@ libproot.so
 - DNS: только IPv4 из Android + публичные fallback; `resolv.conf` обновляется перед сессией.
 - `/etc/hosts`, `/etc/resolv.conf` пишутся в rootfs перед запуском.
 - `TZ=UTC`; при необходимости агент ставит `tzdata`.
+
+### 3.3 16 KB page size: qemu-user
+
+Официальный Debian rootfs собран под 4 KB страницы. На Android 15/16 с 16 KB
+`libc.so.6` не загружается: glibc-загрузчик (`ld-linux`) маппит сегменты по
+`AT_PAGESZ` хоста и падает с `ELF load command address/offset not page-aligned`.
+PRoot это не лечит: маппинг делает сам гостевой ld.so.
+
+Решение — qemu-user как runner PRoot (`-q`):
+
+```
+libproot.so -0 -r <rootfs> -q <nativeLibraryDir>/libqemu-user.so ...
+  PROOT_FORCE_FOREIGN_BINARY=1
+```
+
+- PRoot переписывает каждый guest `execve` в `qemu -0 <argv0> <program>`;
+  qemu сам грузит 4 KB ELF (свой загрузчик), сообщает гостю `AT_PAGESZ=4096`
+  и транслирует syscall'ы через PRoot.
+- `PROOT_FORCE_FOREIGN_BINARY=1` обязателен: на arm64/x86_64 гость и хост
+  совпадают по архитектуре, иначе PRoot считает бинарник «host ELF» и запускает
+  его напрямую (mixed mode) мимо qemu.
+- `PROOT_NO_SECCOMP` по-прежнему не выставляется; `PROOT_LOADER`,
+  `PROOT_TMP_DIR`, `.l2s`, все bind-монтирования сохраняются.
+- qemu-бинарник и его bionic-библиотеки — 16 KB aligned сборки Termux
+  (проверяется `scripts/check_debian_runtime.py`). Бинарник лежит в
+  `nativeLibraryDir` (`libqemu-user.so`, исполняется через execve), библиотеки —
+  в `assets/debian/qemu/<abi>/` и распаковываются в `filesDir/linux/lib` под
+  именами SONAME (`libglib-2.0.so.0`, …) при первом запуске на 16 KB.
+- 4 KB устройства qemu не используют: ни `-q`, ни распаковки, скорость не
+  меняется. qemu есть только для `arm64-v8a` и `x86_64`.
+
+Ограничения режима qemu (осознанные, документированы в UI и промпте):
+
+- Медленнее: TCG-эмуляция + ptrace. `apt-get update` — десятки секунд,
+  установка gcc/git/python3 — несколько минут.
+- PRoot не эмулирует `setgroups`/`setresuid` для процесса-эмулятора, поэтому
+  настоящий `sudo` не стартует, а apt-sandbox `_apt` падает. В qemu-режиме:
+  - `/etc/apt/apt.conf.d/99lldroid-qemu` с `APT::Sandbox::User "root";`
+    (apt работает от fake-root);
+  - wrapper `sudo` получает `LLDROID_SUDO_DIRECT=1` и выполняет команду
+    напрямую (гость и так fake-root). Host-команды по-прежнему идут через
+    `lldroid-priv`.
+- bionic в гостевом rootfs не находит `/linkerconfig/ld.config.txt` и пишет
+  warning на каждый exec; `DebianOutputFilter` вырезает эту строку из
+  stdout/stderr и лога установки.
+- QEMU — GPL-2.0, его библиотеки — LGPL/GPL/MIT/BSD; тексты и ссылки в
+  `THIRD_PARTY_NOTICES.txt`, пины SHA-256 в `tools/debian-runtime.json`.
 
 ## 4. Rootfs и установка
 
@@ -165,6 +214,8 @@ cacheDir/debian-rootfs-<abi>.tar.gz
 - `/etc/sudoers.d/90-lldroid`: `ALL ALL=(ALL:ALL) NOPASSWD: ALL`.
 - Проверка `sudo -n id` → uid 0.
 - Если real sudo не работает в fake-root — wrapper, но пакет и sudoers остаются.
+- В qemu-режиме (16 KB) apt-sandbox отключён (`APT::Sandbox::User "root"`),
+  `sudo` — wrapper с `LLDROID_SUDO_DIRECT=1` (см. §3.3).
 - `/etc/resolv.conf`, `/etc/hosts`, `/etc/environment`.
 - `apt-get clean` не обязателен; списки оставляем для удобства.
 
@@ -280,6 +331,8 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 Раздел «Linux-среда (Debian)»:
 
 - статус, версия, ABI, занятое место;
+- на 16 KB-устройствах — строка «Страницы памяти 16384 байт: работает
+  qemu-фоллбэк (медленнее, чем на 4 КБ)»; на 32-битных ABI — понятная ошибка;
 - «Установить» с прогрессом, «Переустановить», «Удалить» (workspace сохраняется);
 - «Открыть терминал», «Диагностика»;
 - «Shell по умолчанию — Debian»;
@@ -296,6 +349,10 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 - Приложение — Apache-2.0.
 - PRoot — GPL-2.0, talloc — LGPL, libandroid-shmem — BSD-3-Clause,
   commons-compress — Apache-2.0.
+- qemu-user (16 KB fallback) — GPL-2.0; его библиотеки — LGPL-2.1/LGPL-3.0/
+  GPL-2.0/MIT/BSD/Zlib. Бинарники не патчим; публикуем
+  `tools/fetch_debian_runtime.py`, SHA-256, ссылки на исходники Termux и QEMU,
+  полные тексты в `THIRD_PARTY_NOTICES.txt` (GPL-2.0, LGPL-2.1, LGPL-3.0).
 - Бинарники не патчим; публикуем `tools/fetch_debian_runtime.py`, SHA-256,
   ссылки на исходники Termux, полные тексты в `THIRD_PARTY_NOTICES.txt`.
 - APK не содержит rootfs; Debian скачивается, его лицензии внутри образа.
@@ -306,14 +363,17 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 
 ## 11. Мульти-ABI
 
-| ABI | Native libs | Rootfs | Тест |
-|---|---|---|---|
-| arm64-v8a | proot aarch64 | trixie slim arm64 | телефон |
-| armeabi-v7a | proot arm | trixie slim armhf | ARMv7-эмулятор/32-битный телефон |
-| x86 | proot i686 | trixie slim i386 | API 30 x86 emulator |
-| x86_64 | proot x86_64 | trixie slim amd64 | API 36 x86_64 emulator |
+| ABI | Native libs | Rootfs | qemu (16 KB) | Тест |
+|---|---|---|---|---|
+| arm64-v8a | proot aarch64 | trixie slim arm64 | qemu-user-aarch64 | телефон |
+| armeabi-v7a | proot arm | trixie slim armhf | нет (32-бит) | ARMv7-эмулятор/32-битный телефон |
+| x86 | proot i686 | trixie slim i386 | нет (32-бит) | API 30 x86 emulator |
+| x86_64 | proot x86_64 | trixie slim amd64 | qemu-user-x86-64 | API 36 x86_64 emulator |
 
 - Выбор по `Build.SUPPORTED_ABIS`, предпочтение 64-битной.
+- 16 KB page size встречается только на 64-битных Android, поэтому qemu
+  собирается только для `arm64-v8a`/`x86_64`; на 32-битных при 16 KB установка
+  отклоняется с понятным сообщением.
 - **Release gate:** PR/merge/APK 0.7.0 только после smoke на всех четырёх.
 - `x86` 32-bit поддерживается наравне; отдельного сообщения «недоступно» нет.
 
@@ -323,6 +383,9 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 
 - выбор ABI и манифест rootfs (URL/SHA/commit);
 - сборка argv proot: флаги, mount, env, cwd, quoting, отсутствие `PROOT_NO_SECCOMP`;
+- qemu-режим: `-q`, `PROOT_FORCE_FOREIGN_BINARY`, `LLDROID_SUDO_DIRECT`,
+  отсутствие qemu на 4 KB, режимы `pageSizeMode`;
+- фильтр вывода qemu (bionic linker warning), в том числе на разрезанных чанках;
 - распаковка tar: path traversal, symlink/hardlink, режимы;
 - TerminalBuffer: ANSI, `\r`, backspace, UTF-8, обрезка;
 - состояние установки: resume, битый marker, отмена;
@@ -339,6 +402,9 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 - symlink/hardlink в `/workspace` работают, в `/sdcard` — нет;
 - apt install с `show=true`: поток, «Стоп», повторное открытие, уведомление;
 - мост: Shizuku on/off, root отсутствует, `pm list`, подтверждение/cancel, аудит.
+- 16 KB (qemu): `getconf PAGE_SIZE` → 4096 внутри гостя при 16384 снаружи,
+  `apt-get update`, `apt-get install git gcc python3 libc6-dev`, сборка hello,
+  `/sdcard`, `sudo -n id`, отсутствие linker-warning в выводе.
 
 ### Регрессии
 
@@ -366,6 +432,8 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
       `sudo pm list packages` работает. Подтверждений нет by design.
 - [ ] **M4. Мульти-ABI.** arm64, x86 и x86_64 проверены live. armv7 ждёт
       32-битное ARM-устройство или эмулятор с API 29+ (готовых образов нет).
+     16 KB: qemu-фоллбэк реализован, x86_64-эмулятор `ps16k` проверен live;
+     arm64-бинарники в APK, live-теста на 16 KB arm64 нет.
 - [x] **История терминала.** Логи и metadata в `filesDir/terminal`; после
       перезапуска «Открыть последний терминал» и карточки открывают сессию.
 - [ ] **M5. Релиз.** Тесты, docs/STATUS/AGENTS, CI, APK 0.7.0 (versionCode 9),
@@ -378,7 +446,8 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 | arm64-v8a | Xiaomi 2311DRK48G, Android 16, 4 KB | Debian 13.7, PRoot 5.1.107.104, apt, sudo, gcc/git/python, /sdcard, bridge Shizuku UID 2000 |
 | x86_64 | emulator API 36, 4 KB | Debian 13.8, uname/id/sudo, /workspace |
 | x86 | emulator API 30, 4 KB | Debian 13.8, uname/id/sudo, /workspace |
-| x86_64 | emulator API 36, 16 KB | ❌ Debian glibc требует 4 KB pages; приложение теперь блокирует установку с понятным сообщением |
+| x86_64 | emulator API 36, 16 KB (`ps16k`) | ✅ qemu-user 11.1.4: установка, `uname`, `id`, `sudo -n id` → 0, `apt-get update`, `git`/`gcc`/`python3`/`libc6-dev`, hello.c, `/sdcard`, `/workspace`; гость видит PAGE_SIZE 4096 |
+| arm64-v8a | 16 KB реальное устройство | qemu-user-aarch64 в APK, путь тот же, live-тест не проводился (нет устройства) |
 | armeabi-v7a | нет устройства/образа | ожидает тест |
 
 ## 14. Риски
@@ -388,13 +457,15 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 | proot/loader на Xiaomi/Android 16 | M0 spike; known-good на targetSdk 35/36; при провале — стоп и пересмотр |
 | Shizuku AIDL/кэш UserService | version bump, live-тест; при сбое мост отключается с ошибкой |
 | armv7 нечем проверить | ARMv7-эмулятор или 32-битный телефон; без этого релиз не выпускаем |
+| 16 KB: qemu медленный и не 100% syscalls | документированная деградация; 4 KB без изменений; apt-sandbox и sudo обходятся wrapper'ом |
+| 16 KB: qemu-библиотеки устареют/сломаются | SHA-256 в манифесте, `check_debian_runtime.py` проверяет ELF-машину и p_align ≥ 16 KB |
 | l2s и npm/hardlink | известное ограничение; при необходимости compat-shim позже |
 | `sudo` postinst / groupadd | seed группы, shadow-lite divert, wrapper |
 | CA-сертификаты | apt sources http; ca-certificates агент ставит сам; тест git https |
 | GitHub с телефона | SHA-пин, retry, позже зеркало |
 | Фон/килл при установке | кэш tar, resume, предупреждение; при необходимости wake lock/FGS |
 | Мост и недоверенный guest-код | токен, подтверждения, аудит, документация |
-| Размер data | `extractNativeLibs` + ~30 МБ; 37 ГБ свободно |
+| Размер data | `extractNativeLibs` + ~30 МБ rootfs + до ~16 МБ qemu-библиотек (только 16 KB) |
 
 ## 15. Definition of Done
 
@@ -409,10 +480,18 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 
 ## 16. Известные ограничения
 
-- **16 KB page size:** официальный Debian rootfs собран под 4 KB страницы. На
-  Android 15/16 с 16 KB `libc.so.6` не грузится (`ELF load command address/offset
-  not page-aligned`). Приложение определяет размер страницы и отказывает в
-  установке с понятным сообщением. Пересборка rootfs под 16 KB — отдельная задача.
+- **16 KB page size:** официальный Debian rootfs собран под 4 KB страницы; его
+  glibc-загрузчик падает на 16 KB (`ELF load command address/offset not
+  page-aligned`). Приложение запускает среду через qemu-user (`proot -q`,
+  §3.3): работает, но медленнее. Ограничения режима:
+  - настоящий `sudo` не стартует (PRoot не эмулирует setgroups/setresuid для
+    qemu-процесса) — используется wrapper с `LLDROID_SUDO_DIRECT=1`, команды
+    выполняются от fake-root без смены пользователя;
+  - apt-sandbox `_apt` отключён (`APT::Sandbox::User "root"`);
+  - bionic-warning про `/linkerconfig` вырезается фильтром.
+  qemu собран только для `arm64-v8a`/`x86_64`; на 32-битных ABI при 16 KB
+  установка отклоняется с понятным сообщением. arm64-путь в APK есть, но live
+  проверен только x86_64-эмулятор.
 - **armv7:** код, native libs и rootfs готовы, но нет 32-битного ARM-устройства
   с Android 10+ или образа эмулятора API 29+. Релизный гейт не закрыт.
 - **Подтверждений опасных host-команд нет** by design: мост использует

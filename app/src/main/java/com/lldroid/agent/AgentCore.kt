@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.lldroid.agent.debian.DebianAbi
 import com.lldroid.agent.debian.DebianManager
+import com.lldroid.agent.debian.QemuRuntime
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -38,13 +39,20 @@ object AgentCore {
         val debianReady = DebianManager.isReady()
         val debianLine = if (debianReady) {
             val abi = DebianAbi.forDevice()?.label ?: "unknown"
+            val qemuNote = if (DebianManager.pageSizeMode() == QemuRuntime.Mode.QEMU) {
+                " This device uses 16 KB memory pages, so Debian runs through a qemu-user " +
+                    "emulator: commands are noticeably slower (apt installs can take minutes). " +
+                    "sudo runs commands as fake root without switching users."
+            } else {
+                ""
+            }
             "Linux shell: Debian 13 ($abi) is installed. `shell` defaults to Debian. " +
                 "/workspace is the project directory with full Unix permissions; /sdcard is " +
                 "shared Android storage (FUSE: no symlinks/hardlinks/exec bits, do not build or " +
                 "keep git repos there). Install tools with apt/pip/npm; sudo is available inside " +
                 "Debian (it is already fake-root). Use backend=\"android\" for pm/am/settings/" +
                 "dumpsys/logcat and other Android commands. show=true opens a read-only " +
-                "terminal window with the live output."
+                "terminal window with the live output." + qemuNote
         } else {
             "Linux shell: Debian is not installed. shell runs on Android; if the task needs " +
                 "apt, compilers, git or Python, tell the user to install Linux in Settings → " +

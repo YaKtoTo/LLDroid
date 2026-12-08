@@ -4,6 +4,11 @@
 # Guest commands use the real sudo (inside PRoot the process is already fake
 # root). Android host commands (pm/am/settings/... or /system, /data paths)
 # are forwarded to the root/Shizuku bridge via lldroid-priv.
+#
+# On 16 KB page-size devices the environment runs through qemu-user. PRoot
+# does not emulate setgroups/setresuid for the emulator process, so the real
+# sudo cannot start; LLDROID_SUDO_DIRECT=1 tells this wrapper to execute guest
+# commands directly (the guest is already fake root).
 set -u
 
 args=("$@")
@@ -31,6 +36,13 @@ done
 
 cmd="${args[$idx]:-}"
 if [ -z "$cmd" ]; then
+  if [ "${LLDROID_SUDO_DIRECT:-0}" = "1" ]; then
+    # qemu mode: sudo -v/-l/-k have nothing to manage without real sudo.
+    case " ${args[*]} " in
+      *" -l "*|*" --list "*) echo "LLDroid Debian (qemu fallback): commands run as fake root";;
+    esac
+    exit 0
+  fi
   exec /usr/bin/sudo "$@"
 fi
 
@@ -39,6 +51,12 @@ case "$cmd" in
     exec /usr/local/bin/lldroid-priv "${args[@]:$idx}"
     ;;
 esac
+
+if [ "${LLDROID_SUDO_DIRECT:-0}" = "1" ]; then
+  # qemu mode: PRoot cannot emulate setgroups/setresuid for the emulator
+  # process, so the real sudo fails. The guest already runs as fake root.
+  exec "${args[@]:$idx}"
+fi
 
 if command -v "$cmd" >/dev/null 2>&1; then
   exec /usr/bin/sudo "$@"
