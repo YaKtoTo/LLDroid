@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import android.os.Environment
 import android.provider.Settings
@@ -56,10 +57,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import com.lldroid.agent.ui.theme.LldroidTheme
 import com.lldroid.agent.connector.ConnectorApprovalDialog
 import com.lldroid.agent.connector.ConnectorSettingsSection
@@ -1225,22 +1226,48 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             var limit by remember { mutableStateOf(SettingsManager.actionLimit) }
+            var sliderPosition by remember {
+                mutableStateOf(ActionLimitScale.positionForLimit(limit))
+            }
+            val hapticView = LocalView.current
+            var lastTick by remember { mutableStateOf(ActionLimitScale.tickIndex(sliderPosition)) }
             Text(
-                AppText.f("Текущий лимит: {0}", limit),
+                AppText.f(
+                    "Текущий лимит: {0}",
+                    if (limit == SettingsManager.UNLIMITED_ACTION_LIMIT) {
+                        AppText.t("Безлимит")
+                    } else {
+                        limit.toString()
+                    },
+                ),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Slider(
-                value = limit.toFloat(),
-                onValueChange = {
-                    limit = it.roundToInt()
-                        .coerceIn(SettingsManager.MIN_ACTION_LIMIT, SettingsManager.MAX_ACTION_LIMIT)
+                value = sliderPosition.toFloat(),
+                onValueChange = { raw ->
+                    val snapped = ActionLimitScale.snapPosition(raw)
+                    val tick = ActionLimitScale.tickIndex(snapped)
+                    if (tick != lastTick) {
+                        lastTick = tick
+                        // Системный тактильный отклик на каждое деление шкалы:
+                        // на LRA-моторах SEGMENT_TICK даёт чёткий «тик».
+                        hapticView.performHapticFeedback(
+                            if (Build.VERSION.SDK_INT >= 34) {
+                                HapticFeedbackConstants.SEGMENT_TICK
+                            } else {
+                                HapticFeedbackConstants.CLOCK_TICK
+                            },
+                        )
+                    }
+                    sliderPosition = snapped
+                    limit = ActionLimitScale.limitForPosition(snapped)
                 },
                 onValueChangeFinished = {
                     SettingsManager.actionLimit = limit
                 },
                 valueRange = SettingsManager.MIN_ACTION_LIMIT.toFloat()..
-                        SettingsManager.MAX_ACTION_LIMIT.toFloat(),
-                steps = (SettingsManager.MAX_ACTION_LIMIT - SettingsManager.MIN_ACTION_LIMIT) / 10 - 1,
+                        ActionLimitScale.UNLIMITED_POSITION.toFloat(),
+                steps = ActionLimitScale.SLIDER_STEPS,
                 modifier = Modifier.fillMaxWidth(),
             )
 

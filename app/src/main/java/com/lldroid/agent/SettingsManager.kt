@@ -2,6 +2,7 @@ package com.lldroid.agent
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlin.math.roundToInt
 
 object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
@@ -26,6 +27,9 @@ object SettingsManager {
     const val MAX_ACTION_LIMIT = 500
     const val DEFAULT_ACTION_LIMIT = 100
 
+    /** «Безлимит»: агент не ограничен числом шагов. */
+    const val UNLIMITED_ACTION_LIMIT = Int.MAX_VALUE
+
     private lateinit var prefs: SharedPreferences
 
     fun init(context: Context) {
@@ -42,15 +46,21 @@ object SettingsManager {
         get() {
             try {
                 if (!isInitialized) return DEFAULT_ACTION_LIMIT
-                return prefs.getInt(KEY_ACTION_LIMIT, DEFAULT_ACTION_LIMIT)
-                    .coerceIn(MIN_ACTION_LIMIT, MAX_ACTION_LIMIT)
+                val stored = prefs.getInt(KEY_ACTION_LIMIT, DEFAULT_ACTION_LIMIT)
+                if (stored == UNLIMITED_ACTION_LIMIT) return UNLIMITED_ACTION_LIMIT
+                return stored.coerceIn(MIN_ACTION_LIMIT, MAX_ACTION_LIMIT)
             } catch (_: Exception) {
                 return DEFAULT_ACTION_LIMIT
             }
         }
         set(value) {
+            val stored = if (value == UNLIMITED_ACTION_LIMIT) {
+                UNLIMITED_ACTION_LIMIT
+            } else {
+                value.coerceIn(MIN_ACTION_LIMIT, MAX_ACTION_LIMIT)
+            }
             prefs.edit()
-                .putInt(KEY_ACTION_LIMIT, value.coerceIn(MIN_ACTION_LIMIT, MAX_ACTION_LIMIT))
+                .putInt(KEY_ACTION_LIMIT, stored)
                 .apply()
         }
 
@@ -384,5 +394,51 @@ object SettingsManager {
             // Миграция не должна ронять запуск.
         }
     }
+}
+
+/**
+ * Шкала слайдера «Лимит действий»: 10..500 шагом 10 плюс одно деление
+ * «Безлимит» сразу после 500. Позиция шкалы — число от 10 до 510;
+ * 510 означает [SettingsManager.UNLIMITED_ACTION_LIMIT].
+ *
+ * Чистые функции без Android-зависимостей, чтобы их можно было покрыть JVM-тестами.
+ */
+object ActionLimitScale {
+    const val STEP = 10
+
+    /** Позиция слайдера, соответствующая «Безлимит». */
+    const val UNLIMITED_POSITION = SettingsManager.MAX_ACTION_LIMIT + STEP
+
+    /** Промежуточных делений 49: 50 интервалов по 10 дают 51 позицию. */
+    const val SLIDER_STEPS = (UNLIMITED_POSITION - SettingsManager.MIN_ACTION_LIMIT) / STEP - 1
+
+    /** Привязывает значение слайдера к ближайшему делению 10..510. */
+    fun snapPosition(value: Float): Int =
+        ((value / STEP).roundToInt() * STEP)
+            .coerceIn(SettingsManager.MIN_ACTION_LIMIT, UNLIMITED_POSITION)
+
+    /** Лимит для позиции шкалы: 510 → безлимит, иначе 10..500. */
+    fun limitForPosition(position: Int): Int {
+        val snapped = snapPosition(position.toFloat())
+        return if (snapped >= UNLIMITED_POSITION) {
+            SettingsManager.UNLIMITED_ACTION_LIMIT
+        } else {
+            snapped
+        }
+    }
+
+    /** Позиция шкалы для сохранённого лимита. */
+    fun positionForLimit(limit: Int): Int {
+        if (limit == SettingsManager.UNLIMITED_ACTION_LIMIT) return UNLIMITED_POSITION
+        val clamped = limit.coerceIn(
+            SettingsManager.MIN_ACTION_LIMIT,
+            SettingsManager.MAX_ACTION_LIMIT,
+        )
+        return snapPosition(clamped.toFloat())
+    }
+
+    /** Номер дискретного деления — для тактильного отклика на каждое деление. */
+    fun tickIndex(position: Int): Int =
+        (snapPosition(position.toFloat()) - SettingsManager.MIN_ACTION_LIMIT) / STEP
 }
 
