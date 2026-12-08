@@ -1,7 +1,7 @@
 # Debian-среда в LLDroid — план и архитектура
 
 > Рабочий документ. Обновляется по мере реализации.
-> Ветка: `feat/debian-env`. Релиз: `0.7.0` (`versionCode 9`).
+> Ветка: `feat/debian-env`. Релиз: `0.7.1` (`versionCode 10`) — патч поверх базовой Debian-среды 0.7.0.
 
 ## 1. Цель
 
@@ -34,7 +34,7 @@
 | Мост | полный функционал host-команд, тот же deny-list; без диалогов подтверждения (по решению проекта), аудит |
 | Терминал | read-only в v1: поток, «Стоп», «Копировать», история переживает перезапуск |
 | ABI | `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`; qemu только для 64-битных |
-| Версия | 0.7.0, versionCode 9 |
+| Версия | 0.7.1, versionCode 10 (патч 0.7.x) |
 | Коннектор/Python core | не трогаем |
 
 ### Почему не весь proot от root
@@ -374,7 +374,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 - 16 KB page size встречается только на 64-битных Android, поэтому qemu
   собирается только для `arm64-v8a`/`x86_64`; на 32-битных при 16 KB установка
   отклоняется с понятным сообщением.
-- **Release gate:** PR/merge/APK 0.7.0 только после smoke на всех четырёх.
+- **Release gate:** PR/merge/APK 0.7.1 только после smoke на всех четырёх.
 - `x86` 32-bit поддерживается наравне; отдельного сообщения «недоступно» нет.
 
 ## 12. Тестирование
@@ -414,7 +414,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 
 ### Live
 
-- APK 0.7.0 на телефон; установка среды; задача «поставь git и собери hello.c»;
+- APK 0.7.1 на телефон; установка среды; задача «поставь git и собери hello.c»;
   окно терминала; `/sdcard`; мост через Shizuku.
 
 ## 13. Этапы
@@ -436,7 +436,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
      arm64-бинарники в APK, live-теста на 16 KB arm64 нет.
 - [x] **История терминала.** Логи и metadata в `filesDir/terminal`; после
       перезапуска «Открыть последний терминал» и карточки открывают сессию.
-- [ ] **M5. Релиз.** Тесты, docs/STATUS/AGENTS, CI, APK 0.7.0 (versionCode 9),
+- [ ] **M5. Релиз.** Тесты, docs/STATUS/AGENTS, CI, APK 0.7.1 (versionCode 10),
       установка на телефон, PR, merge, master CI.
 
 ### Live-проверки
@@ -475,7 +475,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 - Опасные host-команды подтверждаются (или отключаются тумблером).
 - armv7, x86, x86_64 проходят smoke до релиза.
 - Нет регрессий Python/connector/Android; CI, legal, secret scan зелёные.
-- APK 0.7.0 установлен на телефон; docs/STATUS/AGENTS обновлены.
+- APK 0.7.1 установлен на телефон; docs/STATUS/AGENTS обновлены.
 - Rootfs и workspace переживают `adb install -r`; удаление Linux не удаляет workspace.
 
 ## 16. Известные ограничения

@@ -6,7 +6,7 @@
 
 ## Последний коммит
 
-Версия 0.7.0 (в работе): Debian-среда на PRoot, shell/терминал, root/Shizuku-мост; arm64/x86/x86_64 live, 16 KB через qemu-user (x86_64-эмулятор live), armv7 pending
+Версия 0.7.1: Debian-среда на PRoot, shell/терминал, root/Shizuku-мост, 16 KB через qemu-user, безлимит действий и тактильные тики; arm64/x86/x86_64 live, armv7 pending
 
 ## Что работает сейчас
 

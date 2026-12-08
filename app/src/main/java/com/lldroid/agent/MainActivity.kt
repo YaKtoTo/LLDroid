@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import android.os.Environment
 import android.provider.Settings
@@ -593,6 +592,7 @@ fun PrivilegedToggleCard(
     available: Boolean,
     onRequest: (() -> Unit)? = null,
 ) {
+    val view = LocalView.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -621,7 +621,14 @@ fun PrivilegedToggleCard(
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                Switch(checked = use && available, onCheckedChange = onUse, enabled = available)
+                Switch(
+                    checked = use && available,
+                    onCheckedChange = {
+                        Haptics.tick(view)
+                        onUse(it)
+                    },
+                    enabled = available,
+                )
             }
             Text(
                 description,
@@ -1249,15 +1256,8 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                     val tick = ActionLimitScale.tickIndex(snapped)
                     if (tick != lastTick) {
                         lastTick = tick
-                        // Системный тактильный отклик на каждое деление шкалы:
-                        // на LRA-моторах SEGMENT_TICK даёт чёткий «тик».
-                        hapticView.performHapticFeedback(
-                            if (Build.VERSION.SDK_INT >= 34) {
-                                HapticFeedbackConstants.SEGMENT_TICK
-                            } else {
-                                HapticFeedbackConstants.CLOCK_TICK
-                            },
-                        )
+                        // Системный тактильный отклик на каждое деление шкалы.
+                        Haptics.tick(hapticView)
                     }
                     sliderPosition = snapped
                     limit = ActionLimitScale.limitForPosition(snapped)

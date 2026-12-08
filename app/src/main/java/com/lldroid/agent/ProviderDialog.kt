@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -41,6 +42,7 @@ internal fun ProviderDialog(
     onSaved: (ProviderConfig) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     var name by remember { mutableStateOf(initial?.label.orEmpty()) }
     var baseUrl by remember { mutableStateOf(initial?.baseUrl.orEmpty()) }
     var apiKey by remember {
@@ -193,7 +195,10 @@ internal fun ProviderDialog(
                     }
                     Switch(
                         checked = vision,
-                        onCheckedChange = { vision = it },
+                        onCheckedChange = {
+                            Haptics.tick(view)
+                            vision = it
+                        },
                     )
                 }
                 error?.let {

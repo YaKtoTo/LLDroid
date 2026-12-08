@@ -26,15 +26,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.lldroid.agent.AppText
+import com.lldroid.agent.Haptics
 import kotlinx.coroutines.delay
 
 /** Секция настроек коннектора в общем экране настроек. */
 @Composable
 fun ConnectorSettingsSection() {
     val context = LocalContext.current
+    val view = LocalView.current
     val state = ConnectorService.state
     val status = ConnectorService.statusText
 
@@ -125,6 +128,7 @@ fun ConnectorSettingsSection() {
         Switch(
             checked = enabled,
             onCheckedChange = { on ->
+                Haptics.tick(view)
                 if (on) {
                     val trimmed = url.trim()
                     if (trimmed.isBlank()) {
@@ -253,6 +257,7 @@ private fun SwitchRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val view = LocalView.current
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(
@@ -261,6 +266,12 @@ private fun SwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = {
+                Haptics.tick(view)
+                onCheckedChange(it)
+            },
+        )
     }
 }

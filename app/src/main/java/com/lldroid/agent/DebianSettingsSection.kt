@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.lldroid.agent.debian.DebianAbi
@@ -40,6 +41,7 @@ fun DebianSettingsSection() {
     val state by DebianManager.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val view = LocalView.current
     var output by remember { mutableStateOf("") }
     var defaultShell by remember { mutableStateOf(SettingsManager.debianShellDefault) }
     var usePrivileges by remember { mutableStateOf(SettingsManager.debianUsePrivileges) }
@@ -210,6 +212,7 @@ fun DebianSettingsSection() {
             Switch(
                 checked = defaultShell,
                 onCheckedChange = {
+                    Haptics.tick(view)
                     defaultShell = it
                     SettingsManager.debianShellDefault = it
                 },
@@ -238,6 +241,7 @@ fun DebianSettingsSection() {
             Switch(
                 checked = usePrivileges,
                 onCheckedChange = {
+                    Haptics.tick(view)
                     usePrivileges = it
                     SettingsManager.debianUsePrivileges = it
                 },
