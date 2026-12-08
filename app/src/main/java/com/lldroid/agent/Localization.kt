@@ -214,6 +214,7 @@ object AppText {
         "Лимит действий" to "Action limit",
         "Максимум шагов агента на одну задачу." to "Maximum agent steps per task.",
         "Текущий лимит: {0}" to "Current limit: {0}",
+        "Безлимит" to "Unlimited",
         "Расширенный доступ" to "Advanced access",
         "Привилегированные бэкенды для shell: logcat и диагностика с полными правами." to
             "Privileged shell backends: logcat and diagnostics with full rights.",
@@ -274,6 +275,8 @@ object AppText {
         "НЕ сработало" to "did not work",
         "Не удалось подтвердить результат за {0} шагов. Проверьте экран вручную." to
             "Could not confirm the result in {0} steps. Check the screen manually.",
+        "Не удалось подтвердить результат. Проверьте экран вручную." to
+            "Could not confirm the result. Check the screen manually.",
         "без пояснения" to "no reason",
         "Служба доступности недоступна" to "Accessibility service is unavailable",
         "Не удалось получить скриншот" to "Failed to capture a screenshot",

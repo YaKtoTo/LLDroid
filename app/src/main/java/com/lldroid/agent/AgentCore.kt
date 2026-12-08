@@ -121,7 +121,9 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
             var webCalls = 0
             val evidence = StringBuilder()
             val maxIters = SettingsManager.actionLimit
+            val unlimited = maxIters == SettingsManager.UNLIMITED_ACTION_LIMIT
 
+            // Безлимит: Int.MAX_VALUE в 1..maxIters не переполняется и не ограничивает цикл.
             for (iter in 1..maxIters) {
                 val uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
                 val currentApp = extractPackage(LldroidAccessibilityService.getUiTree())
@@ -448,6 +450,11 @@ Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|press_key
                     " Hint: you already tried this $repeatCount times with no progress — try a DIFFERENT approach (BACK, HOME, scroll, search)."
                 } else ""
                 messages.put(msg("user", "Tool $label: ${if (ok) "OK" else "FAIL"} ($noteModel).$repeatHint"))
+            }
+            if (unlimited) {
+                return@withContext AppText.t(
+                    "Не удалось подтвердить результат. Проверьте экран вручную.",
+                )
             }
             return@withContext AppText.f(
                 "Не удалось подтвердить результат за {0} шагов. Проверьте экран вручную.",
