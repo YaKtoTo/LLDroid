@@ -11,6 +11,7 @@ class LldroidApp : Application() {
         ShizukuBridge.init(this)
         ConnectorSettings.init(this)
         DebianManager.init(this)
+        TerminalStore.init(this)
         AppText.select(SettingsManager.language)
     }
 }

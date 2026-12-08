@@ -30,8 +30,8 @@
 | Rootfs | Debian 13 trixie slim (debuerreotype), скачивание при установке, SHA-256 |
 | UID среды | app-UID + fake-root внутри proot; rootfs остаётся app-owned |
 | Root/Shizuku | только через мост для host-команд; не весь proot |
-| Мост | полный функционал host-команд, тот же deny-list; опасные команды — с подтверждением |
-| Терминал | read-only в v1: поток, «Стоп», «Копировать», история |
+| Мост | полный функционал host-команд, тот же deny-list; без диалогов подтверждения (по решению проекта), аудит |
+| Терминал | read-only в v1: поток, «Стоп», «Копировать», история переживает перезапуск |
 | ABI | `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`; релиз после smoke на всех четырёх |
 | Версия | 0.7.0, versionCode 9 |
 | Коннектор/Python core | не трогаем |
@@ -211,13 +211,12 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 - Shizuku: `IShellService.execStream` (AIDL callback) + `cancel`; версия UserService +1.
 - Выбор как в `ActionExecutor`: root → Shizuku → ошибка.
 - Тот же deny-list, что у `privileged=true` shell; для Debian разрешены `sudo`/`lldroid-priv`.
-- Опасные команды (`pm install`, `pm uninstall`, `settings put/delete`, `am start`, `rm`,
-  `chmod`, `chown`, `setprop`) — подтверждение в приложении/уведомлении.
-  Read-only (`pm list`, `getprop`, `dumpsys`, `id`, `ls`, `cat`) — автоматически.
-- Тумблер «Полный автомат без подтверждений».
+- Подтверждений опасных host-команд нет по решению проекта: мост даёт полный
+  функционал, каждая команда пишется в аудит. Если команда ломает дистрибутив,
+  пользователь переустанавливает среду; `/workspace` сохраняется.
 - Тумблер «Разрешить Debian использовать root/Shizuku», по умолчанию включён,
   если глобальные `useRoot`/`useShizuku` включены.
-- Аудит: `filesDir/linux/bridge-audit.log` (время, session, argv, backend, exit, approval).
+- Аудит: `filesDir/linux/bridge-audit.log` (время, session, argv, backend, exit).
 - Отмена: «Стоп» убивает proot и отменяет host-команду по session id.
 - Root/Shizuku выключены → понятная ошибка, без тихого fallback.
 
@@ -364,9 +363,11 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
       и открыл терминал.
 - [x] **M3. Мост.** AIDL `execStream`/`cancel`, сервер, helper, sudo-wrapper,
       аудит, cancel. Live: Shizuku 13.5.4, `lldroid-priv id` → uid 2000,
-      `sudo pm list packages` работает. Подтверждения опасных команд — следующий этап.
+      `sudo pm list packages` работает. Подтверждений нет by design.
 - [ ] **M4. Мульти-ABI.** arm64, x86 и x86_64 проверены live. armv7 ждёт
       32-битное ARM-устройство или эмулятор с API 29+ (готовых образов нет).
+- [x] **История терминала.** Логи и metadata в `filesDir/terminal`; после
+      перезапуска «Открыть последний терминал» и карточки открывают сессию.
 - [ ] **M5. Релиз.** Тесты, docs/STATUS/AGENTS, CI, APK 0.7.0 (versionCode 9),
       установка на телефон, PR, merge, master CI.
 
@@ -414,10 +415,11 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
   установке с понятным сообщением. Пересборка rootfs под 16 KB — отдельная задача.
 - **armv7:** код, native libs и rootfs готовы, но нет 32-битного ARM-устройства
   с Android 10+ или образа эмулятора API 29+. Релизный гейт не закрыт.
-- **Подтверждения опасных host-команд** ещё не реализованы: мост использует
-  deny-list и аудит, но `pm install`/`settings put` выполняются без диалога.
-- **История терминала** живёт в памяти процесса; после перезапуска карточка
-  tool-вызова не откроет старую сессию.
+- **Подтверждений опасных host-команд нет** by design: мост использует
+  deny-list и аудит, а сломанный дистрибутив переустанавливается без потери
+  `/workspace`.
+- **История терминала** сохраняется в `filesDir/terminal` (последние 20 сессий)
+  и доступна после перезапуска приложения.
 - **PRoot — не песочница.** Гостевая среда имеет доступ к app-data и `/sdcard`;
   мост даёт root/Shizuku для явных host-команд.
 

@@ -37,7 +37,7 @@
 
 ## Приложение
 
-- [ ] Debian-среда: arm64/x86/x86_64 проверены live (apt, sudo, gcc/git/python, /sdcard, терминал, Shizuku-мост UID 2000); armv7 — нужен 32-битный ARM API 29+; 16 KB pages — Debian glibc не грузится, установка блокируется; подтверждения опасных host-команд и история терминала — следующие шаги.
+- [ ] Debian-среда: arm64/x86/x86_64 проверены live (apt, sudo, gcc/git/python, /sdcard, терминал с историей, Shizuku-мост UID 2000); armv7 — нужен 32-битный ARM API 29+; 16 KB pages — Debian glibc не грузится, установка блокируется; подтверждений опасных host-команд нет by design.
 - [x] Локализация RU/EN: переключатель в настройках, перевод интерфейса, чата, ошибок и уведомлений.
 - [x] Tesseract OCR: `resultIterator is null` — перед итератором вызывается `getUTF8Text()`, есть fallback на plain text.
 - [x] Живой тест `file_copy`/`file_move`/`file_mkdir` на устройстве: копия, переименование и листинг папки проверены через `adb`.

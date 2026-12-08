@@ -108,6 +108,6 @@ PCADB mode requires `adb devices` showing a connected phone.
   - Keep `-b <rootfs>/.l2s:<rootfs>/.l2s`; without the self-bind perl/dpkg hardlinks fail.
   - Extract the rootfs in-process (commons-compress); Android blocks raw `fork`, and external tar under PRoot is fragile.
   - Debian rootfs requires 4 KB pages; 16 KB-page Android devices are rejected with a clear message.
-  - The bridge uses loopback TCP + per-process token and the same deny-list as `privileged=true`; dangerous-command confirmations are still TODO.
+  - The bridge uses loopback TCP + per-process token and the same deny-list as `privileged=true`; there are no dangerous-command confirmations by project decision (audit only). Terminal logs persist in `filesDir/terminal`.
   - Licenses: PRoot GPL-2.0, talloc LGPL-3.0, libandroid-shmem BSD-3-Clause, commons-compress Apache-2.0; `scripts/check_debian_runtime.py` verifies pinned binaries.
 - **Settings persistence:** `SettingsManager` (SharedPreferences). Language, active provider, per-provider key/model, cached model lists, custom providers, action limit, root/Shizuku flags.
