@@ -432,7 +432,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
       `sudo pm list packages` работает. Подтверждений нет by design.
 - [ ] **M4. Мульти-ABI.** arm64, x86 и x86_64 проверены live. armv7 ждёт
       32-битное ARM-устройство или эмулятор с API 29+ (готовых образов нет).
-     16 KB: qemu-фоллбэк реализован, x86_64-эмулятор `ps16k` проверен live;
+     16 KB: qemu-фоллбэк реализован, x86_64-эмулятор `xbridge_api36` проверен live;
      arm64-бинарники в APK, live-теста на 16 KB arm64 нет.
 - [x] **История терминала.** Логи и metadata в `filesDir/terminal`; после
       перезапуска «Открыть последний терминал» и карточки открывают сессию.
@@ -446,7 +446,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 | arm64-v8a | Xiaomi 2311DRK48G, Android 16, 4 KB | Debian 13.7, PRoot 5.1.107.104, apt, sudo, gcc/git/python, /sdcard, bridge Shizuku UID 2000 |
 | x86_64 | emulator API 36, 4 KB | Debian 13.8, uname/id/sudo, /workspace |
 | x86 | emulator API 30, 4 KB | Debian 13.8, uname/id/sudo, /workspace |
-| x86_64 | emulator API 36, 16 KB (`ps16k`) | ✅ qemu-user 11.1.4: установка, `uname`, `id`, `sudo -n id` → 0, `apt-get update`, `git`/`gcc`/`python3`/`libc6-dev`, hello.c, `/sdcard`, `/workspace`; гость видит PAGE_SIZE 4096 |
+| x86_64 | emulator API 36, 16 KB (`xbridge_api36`) | ✅ qemu-user 11.1.4: установка, `uname`, `id`, `sudo -n id` → 0, `apt-get update`, `git`/`gcc`/`python3`/`libc6-dev`, hello.c, `/sdcard`, `/workspace`; гость видит PAGE_SIZE 4096 |
 | arm64-v8a | 16 KB реальное устройство | qemu-user-aarch64 в APK, путь тот же, live-тест не проводился (нет устройства) |
 | armeabi-v7a | нет устройства/образа | ожидает тест |
 
