@@ -15,6 +15,8 @@ class QemuRuntimeTest {
             QemuRuntime.mode(context = null, abi = DebianAbi.X86_64, pageSize = 4096),
         )
         assertFalse(QemuRuntime.requiresQemu(4096))
+        // Only page sizes above 4 KB need the emulator.
+        assertFalse(QemuRuntime.requiresQemu(2048))
     }
 
     @Test

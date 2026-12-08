@@ -62,7 +62,7 @@ object QemuRuntime {
         abi: DebianAbi?,
         pageSize: Long = pageSize(),
     ): Mode {
-        if (pageSize == PAGE_SIZE_4K) return Mode.NATIVE
+        if (pageSize <= PAGE_SIZE_4K) return Mode.NATIVE
         if (abi == null || !abi.qemuUser || context == null) return Mode.UNSUPPORTED
         return if (isBundled(context, abi)) Mode.QEMU else Mode.UNSUPPORTED
     }
@@ -71,7 +71,7 @@ object QemuRuntime {
      * True when the regular PRoot path cannot work and the qemu runner must be
      * used. 4 KB devices keep the unchanged, faster path.
      */
-    fun requiresQemu(pageSize: Long = pageSize()): Boolean = pageSize != PAGE_SIZE_4K
+    fun requiresQemu(pageSize: Long = pageSize()): Boolean = pageSize > PAGE_SIZE_4K
 
     fun isSupported(abi: DebianAbi): Boolean = abi.qemuUser
 
