@@ -430,10 +430,11 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 - [x] **M3. Мост.** AIDL `execStream`/`cancel`, сервер, helper, sudo-wrapper,
       аудит, cancel. Live: Shizuku 13.5.4, `lldroid-priv id` → uid 2000,
       `sudo pm list packages` работает. Подтверждений нет by design.
-- [ ] **M4. Мульти-ABI.** arm64, x86 и x86_64 проверены live. armv7 ждёт
-      32-битное ARM-устройство или эмулятор с API 29+ (готовых образов нет).
-     16 KB: qemu-фоллбэк реализован, x86_64-эмулятор `xbridge_api36` проверен live;
-     arm64-бинарники в APK, live-теста на 16 KB arm64 нет.
+- [x] **M4. Мульти-ABI.** arm64, armv7, x86 и x86_64 проверены live.
+      armv7: Redmi 6, LineageOS Android 10 / API 29, `armv7l` — Debian 13.8,
+      PRoot native, apt, sudo, gcc/git/python, `/sdcard`, hello.c.
+      16 KB: qemu-фоллбэк реализован, x86_64-эмулятор `xbridge_api36` проверен live;
+      arm64-бинарники в APK, live-теста на 16 KB arm64 нет.
 - [x] **История терминала.** Логи и metadata в `filesDir/terminal`; после
       перезапуска «Открыть последний терминал» и карточки открывают сессию.
 - [ ] **M5. Релиз.** Тесты, docs/STATUS/AGENTS, CI, APK 0.7.1 (versionCode 10),
@@ -448,7 +449,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 | x86 | emulator API 30, 4 KB | Debian 13.8, uname/id/sudo, /workspace |
 | x86_64 | emulator API 36, 16 KB (`xbridge_api36`) | ✅ qemu-user 11.1.4: установка, `uname`, `id`, `sudo -n id` → 0, `apt-get update`, `git`/`gcc`/`python3`/`libc6-dev`, hello.c, `/sdcard`, `/workspace`; гость видит PAGE_SIZE 4096 |
 | arm64-v8a | 16 KB реальное устройство | qemu-user-aarch64 в APK, путь тот же, live-тест не проводился (нет устройства) |
-| armeabi-v7a | нет устройства/образа | ожидает тест |
+| armeabi-v7a | Redmi 6, LineageOS 10 / API 29, 4 KB | Debian 13.8, `armv7l`, native PRoot, `sudo -n id` → 0, apt, git 2.47.3, gcc 14.2, python 3.13.5, hello.c, `/sdcard`, `/workspace`, `dpkg --audit` пуст |
 
 ## 14. Риски
 
@@ -456,7 +457,7 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 |---|---|
 | proot/loader на Xiaomi/Android 16 | M0 spike; known-good на targetSdk 35/36; при провале — стоп и пересмотр |
 | Shizuku AIDL/кэш UserService | version bump, live-тест; при сбое мост отключается с ошибкой |
-| armv7 нечем проверить | ARMv7-эмулятор или 32-битный телефон; без этого релиз не выпускаем |
+| armv7 собран/протестирован | Redmi 6 LineageOS 10 / API 29: live apt, sudo, gcc/git/python, hello.c |
 | 16 KB: qemu медленный и не 100% syscalls | документированная деградация; 4 KB без изменений; apt-sandbox и sudo обходятся wrapper'ом |
 | 16 KB: qemu-библиотеки устареют/сломаются | SHA-256 в манифесте, `check_debian_runtime.py` проверяет ELF-машину и p_align ≥ 16 KB |
 | l2s и npm/hardlink | известное ограничение; при необходимости compat-shim позже |
@@ -492,8 +493,10 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
   qemu собран только для `arm64-v8a`/`x86_64`; на 32-битных ABI при 16 KB
   установка отклоняется с понятным сообщением. arm64-путь в APK есть, но live
   проверен только x86_64-эмулятор.
-- **armv7:** код, native libs и rootfs готовы, но нет 32-битного ARM-устройства
-  с Android 10+ или образа эмулятора API 29+. Релизный гейт не закрыт.
+- **armv7:** проверен live на Redmi 6 (LineageOS 10 / API 29, `armv7l`):
+  native PRoot, apt, sudo, gcc/git/python, `/sdcard`; release gate закрыт.
+- **16 KB arm64:** qemu-бинарник в APK и путь тот же, что x86_64, но live-теста
+  на реальном arm64-устройстве с 16 KB нет.
 - **Подтверждений опасных host-команд нет** by design: мост использует
   deny-list и аудит, а сломанный дистрибутив переустанавливается без потери
   `/workspace`.
@@ -504,5 +507,5 @@ NOT_INSTALLED → DOWNLOADING → VERIFYING → EXTRACTING → PROVISIONING
 
 ## 17. Открытые вопросы
 
-- 32-битный ARM-телефон для armv7 или ARMv7-эмулятор.
+- Нет блокирующих. arm64 16 KB live — по возможности на реальном устройстве.
 - Подтверждения опасных host-команд по умолчанию включены (тумблер «полный автомат» есть).
