@@ -56,13 +56,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import com.lldroid.agent.ui.theme.LldroidTheme
 import com.lldroid.agent.connector.ConnectorApprovalDialog
 import com.lldroid.agent.connector.ConnectorSettingsSection
+import com.lldroid.agent.debian.DebianManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -96,6 +97,58 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        handleDebugIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDebugIntent(intent)
+    }
+
+    /** Debug-only hook for on-device Debian smoke tests via `am start --es debian_cmd ...`. */
+    private fun handleDebugIntent(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        if (intent.getBooleanExtra("debian_install", false)) {
+            DebianManager.install()
+            Thread {
+                var last = ""
+                repeat(180) {
+                    val state = DebianManager.state.value.toString()
+                    if (state != last) {
+                        last = state
+                        android.util.Log.d("LLDroid", "DEBIAN_STATE $state")
+                    }
+                    if (DebianManager.isReady()) {
+                        android.util.Log.d("LLDroid", "DEBIAN_READY")
+                        return@Thread
+                    }
+                    Thread.sleep(2_000)
+                }
+            }.start()
+        }
+        if (intent.getBooleanExtra("debian_diag", false)) {
+            Thread {
+                val report = kotlinx.coroutines.runBlocking { DebianManager.diagnostics() }
+                android.util.Log.d("LLDroid", "DEBIAN_DIAG\n$report")
+            }.start()
+        }
+        val cmd = intent.getStringExtra("debian_cmd")?.trim().orEmpty()
+        if (cmd.isEmpty()) return
+        Thread {
+            val result = ActionExecutor.shell(
+                command = cmd,
+                timeoutMs = 600_000L,
+                maxChars = 64_000,
+                requestedBackend = "debian",
+                show = true,
+            )
+            android.util.Log.d(
+                "LLDroid",
+                "DEBIAN_CMD exit=${result.exitCode} backend=${result.backend} " +
+                    "terminal=${result.terminalId}\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}",
+            )
+        }.start()
     }
 
     override fun onStop() {
@@ -104,7 +157,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class OverlayScreen { SETTINGS, CHATS, LICENSES }
+enum class OverlayScreen { SETTINGS, CHATS, LICENSES, TERMINAL }
 
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
@@ -144,6 +197,15 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
     }
 
     val canGoBack = stack.isNotEmpty()
+
+    val terminalRequest = TerminalStore.openRequest
+    LaunchedEffect(terminalRequest) {
+        if (terminalRequest != null) {
+            TerminalStore.selectedId = terminalRequest
+            push(OverlayScreen.TERMINAL)
+            TerminalStore.consumeOpenRequest()
+        }
+    }
 
     // BackHandler только для API < 33 (там нет предиктивного back).
     BackHandler(enabled = canGoBack && Build.VERSION.SDK_INT < 33) { pop() }
@@ -222,6 +284,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                             onSettings = { push(OverlayScreen.SETTINGS) },
                         )
                         OverlayScreen.LICENSES -> LicensesScreen(onBack = { pop() })
+                        OverlayScreen.TERMINAL -> TerminalScreen(onBack = { pop() })
                     }
                 }
                 if (!isTop) {
@@ -507,6 +570,13 @@ fun ToolCardView(card: ToolCard, stateKey: String = "") {
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
                 }
+                if (card.terminalId != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { TerminalStore.requestOpen(card.terminalId) },
+                    ) {
+                        Text(AppText.t("Открыть терминал"))
+                    }
+                }
             }
         }
     }
@@ -522,6 +592,7 @@ fun PrivilegedToggleCard(
     available: Boolean,
     onRequest: (() -> Unit)? = null,
 ) {
+    val view = LocalView.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -550,7 +621,14 @@ fun PrivilegedToggleCard(
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                Switch(checked = use && available, onCheckedChange = onUse, enabled = available)
+                Switch(
+                    checked = use && available,
+                    onCheckedChange = {
+                        Haptics.tick(view)
+                        onUse(it)
+                    },
+                    enabled = available,
+                )
             }
             Text(
                 description,
@@ -1155,22 +1233,41 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             var limit by remember { mutableStateOf(SettingsManager.actionLimit) }
+            var sliderPosition by remember {
+                mutableStateOf(ActionLimitScale.positionForLimit(limit))
+            }
+            val hapticView = LocalView.current
+            var lastTick by remember { mutableStateOf(ActionLimitScale.tickIndex(sliderPosition)) }
             Text(
-                AppText.f("Текущий лимит: {0}", limit),
+                AppText.f(
+                    "Текущий лимит: {0}",
+                    if (limit == SettingsManager.UNLIMITED_ACTION_LIMIT) {
+                        AppText.t("Безлимит")
+                    } else {
+                        limit.toString()
+                    },
+                ),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Slider(
-                value = limit.toFloat(),
-                onValueChange = {
-                    limit = it.roundToInt()
-                        .coerceIn(SettingsManager.MIN_ACTION_LIMIT, SettingsManager.MAX_ACTION_LIMIT)
+                value = sliderPosition.toFloat(),
+                onValueChange = { raw ->
+                    val snapped = ActionLimitScale.snapPosition(raw)
+                    val tick = ActionLimitScale.tickIndex(snapped)
+                    if (tick != lastTick) {
+                        lastTick = tick
+                        // Системный тактильный отклик на каждое деление шкалы.
+                        Haptics.tick(hapticView)
+                    }
+                    sliderPosition = snapped
+                    limit = ActionLimitScale.limitForPosition(snapped)
                 },
                 onValueChangeFinished = {
                     SettingsManager.actionLimit = limit
                 },
                 valueRange = SettingsManager.MIN_ACTION_LIMIT.toFloat()..
-                        SettingsManager.MAX_ACTION_LIMIT.toFloat(),
-                steps = (SettingsManager.MAX_ACTION_LIMIT - SettingsManager.MIN_ACTION_LIMIT) / 10 - 1,
+                        ActionLimitScale.UNLIMITED_POSITION.toFloat(),
+                steps = ActionLimitScale.SLIDER_STEPS,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1262,6 +1359,8 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                     { ShizukuBridge.request() }
                 } else null,
             )
+
+            DebianSettingsSection()
 
             Spacer(modifier = Modifier.height(16.dp))
 

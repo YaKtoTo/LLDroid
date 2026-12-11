@@ -2,6 +2,7 @@ package com.lldroid.agent
 
 import android.app.Application
 import com.lldroid.agent.connector.ConnectorSettings
+import com.lldroid.agent.debian.DebianManager
 
 class LldroidApp : Application() {
     override fun onCreate() {
@@ -9,6 +10,8 @@ class LldroidApp : Application() {
         SettingsManager.init(this)
         ShizukuBridge.init(this)
         ConnectorSettings.init(this)
+        DebianManager.init(this)
+        TerminalStore.init(this)
         AppText.select(SettingsManager.language)
     }
 }

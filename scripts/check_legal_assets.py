@@ -29,6 +29,15 @@ MARKERS = (
     "Tesseract",
     "Leptonica",
     "Shizuku",
+    "PRoot",
+    "qemu-user",
+    "GLib",
+    "GnuTLS",
+    "GNU LESSER GENERAL PUBLIC LICENSE",
+    "GNU GENERAL PUBLIC LICENSE",
+    "libtalloc",
+    "libandroid-shmem",
+    "Apache Commons Compress",
 )
 
 

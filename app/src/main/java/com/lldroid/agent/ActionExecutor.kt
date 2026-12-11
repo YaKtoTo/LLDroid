@@ -11,6 +11,11 @@ import android.os.Bundle
 import android.os.Environment
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import com.lldroid.agent.debian.DebianAbi
+import com.lldroid.agent.debian.DebianManager
+import com.lldroid.agent.debian.DebianPaths
+import com.lldroid.agent.debian.DebianRuntime
+import com.lldroid.agent.debian.ProotCommand
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -184,17 +189,19 @@ object ActionExecutor {
         val backend: String = "plain",
         val stdoutTruncated: Boolean = false,
         val stderrTruncated: Boolean = false,
+        val terminalId: String? = null,
     )
 
     private val SHELL_DENY_RE = listOf(
         Regex("""\brm\s+(?:-[^\s]*\s+)*/(?:\s|$|;)"""),
         Regex("""\bdd\b""", RegexOption.IGNORE_CASE),
         Regex("""\bsu\b"""),
-        Regex("""\b(sudo|run-as)\b"""),
+        Regex("""\b(run-as)\b"""),
         Regex("""\b(reboot|shutdown|halt|poweroff|mkfs|mke2fs|mount|umount)\b""", RegexOption.IGNORE_CASE),
         Regex(""":\s*\(\s*\)\s*\{"""),
         Regex("""\b(chmod|chown)\s+.*\s+/(?:\s|$|;)"""),
     )
+    private val SUDO_RE = Regex("""\b(sudo|run-as)\b""")
 
     /** Команды, которым нужны привилегии — авто-эскалация на root/Shizuku. */
     private val PRIVILEGED_PREFIXES = listOf("logcat")
@@ -202,10 +209,14 @@ object ActionExecutor {
     private fun normCmd(s: String): String =
         s.lowercase().replace(Regex("""['"`\\]+"""), "").replace(Regex("""\s+"""), " ")
 
-    private fun isBlocked(command: String): Boolean {
+    private fun isBlocked(command: String, allowSudo: Boolean = false): Boolean {
         val n = " ${normCmd(command)} "
-        return SHELL_DENY_RE.any { it.containsMatchIn(n) }
+        if (SHELL_DENY_RE.any { it.containsMatchIn(n) }) return true
+        return !allowSudo && SUDO_RE.containsMatchIn(n)
     }
+
+    /** Policy check used by the Debian → Android privilege bridge. */
+    fun isBridgeBlocked(command: String): Boolean = isBlocked(command)
 
     @Volatile private var rootCache: Boolean? = null
     @Volatile private var rootCacheAt = 0L
@@ -253,13 +264,36 @@ object ActionExecutor {
         maxChars: Int = 4000,
         cwd: String? = null,
         privileged: Boolean = false,
+        requestedBackend: String = "auto",
+        show: Boolean = false,
     ): ShellResult {
-        val srv = a11y ?: return ShellResult("", "service unavailable", 1)
         if (command.isBlank()) return ShellResult("", "empty command", 1)
-        if (isBlocked(command)) {
+        val request = requestedBackend.trim().lowercase()
+        val debianReady = DebianManager.isReady()
+        val useDebian = when (request) {
+            "debian" -> true
+            "android" -> false
+            else -> debianReady && SettingsManager.debianShellDefault
+        }
+        if (request == "debian" && !debianReady) {
+            return ShellResult("", "Debian is not installed. Open Settings → Linux.", 126)
+        }
+        if (useDebian && privileged) {
+            return ShellResult(
+                "",
+                "privileged host commands must use backend=android; inside Debian use sudo/lldroid-priv",
+                126,
+            )
+        }
+        if (isBlocked(command, allowSudo = useDebian)) {
             Log.w("LLDroid", "shell blocked by policy: ${command.take(120)}")
             return ShellResult("", "blocked by policy: ${command.take(120)}", 126)
         }
+        if (useDebian) {
+            return shellDebian(command, timeoutMs, maxChars, cwd, show)
+        }
+
+        val srv = a11y ?: return ShellResult("", "service unavailable", 1)
         val backend = if (privileged) {
             when {
                 SettingsManager.useRoot && rootAvailable() -> "root"
@@ -275,15 +309,30 @@ object ActionExecutor {
         }
         val workDir = resolveWorkDir(srv, cwd)
             ?: return ShellResult("", "cwd is not allowed or does not exist: ${cwd ?: "?"}", 126)
+        val title = shellTitle(command)
+
         if (backend == "shizuku") {
             val shizukuWorkDir = if (cwd.isNullOrBlank()) null else workDir.absolutePath
             val r = ShizukuBridge.exec(command, shizukuWorkDir)
             if (r != null && !(r.exitCode != 0 && r.err.contains("not bound"))) {
-                return ShellResult(r.out.take(maxChars), r.err.take(maxChars), r.exitCode, "shizuku")
+                val session = TerminalStore.start(title, command, "shizuku")
+                if (r.out.isNotBlank()) session.append(r.out)
+                if (r.err.isNotBlank()) session.append("\n" + r.err)
+                session.finish(r.exitCode)
+                if (show) TerminalStore.requestOpen(session.id)
+                return ShellResult(
+                    r.out.take(maxChars),
+                    r.err.take(maxChars),
+                    r.exitCode,
+                    "shizuku",
+                    terminalId = session.id,
+                )
             }
             Log.w("LLDroid", "shizuku exec unavailable, falling back to plain")
         }
         val effectiveBackend = if (backend == "shizuku") "plain" else backend
+        val session = TerminalStore.start(title, command, effectiveBackend)
+        if (show) TerminalStore.requestOpen(session.id)
         return try {
             val proc = when (effectiveBackend) {
                 "root" -> ProcessBuilder(
@@ -298,6 +347,7 @@ object ActionExecutor {
                     .redirectErrorStream(false)
                     .start()
             }
+            session.cancel = { proc.destroyForcibly() }
             val out = StringBuilder()
             val err = StringBuilder()
             var outTruncated = false
@@ -308,6 +358,7 @@ object ActionExecutor {
             ): Thread = Thread {
                 try {
                     stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
+                        session.append(line + "\n")
                         synchronized(sb) {
                             if (sb.length < maxChars) {
                                 sb.appendLine(line)
@@ -334,7 +385,15 @@ object ActionExecutor {
                 t2.join(2000)
                 val timeoutNote = "timed out after ${timeoutMs}ms"
                 val errText = (err.toString().trim() + "\n" + timeoutNote).trim()
-                return ShellResult(out.toString(), errText, 124, effectiveBackend)
+                session.append("\n" + timeoutNote + "\n")
+                session.finish(124, wasTimedOut = true)
+                return ShellResult(
+                    out.toString(),
+                    errText,
+                    124,
+                    effectiveBackend,
+                    terminalId = session.id,
+                )
             }
             t1.join()
             t2.join()
@@ -342,11 +401,68 @@ object ActionExecutor {
             var e = err.toString().take(maxChars)
             if (outTruncated) o += "\n...[stdout truncated at $maxChars chars]"
             if (errTruncated) e += "\n...[stderr truncated at $maxChars chars]"
-            ShellResult(o, e, proc.exitValue(), effectiveBackend)
+            session.finish(proc.exitValue())
+            ShellResult(o, e, proc.exitValue(), effectiveBackend, terminalId = session.id)
         } catch (e: Exception) {
-            ShellResult("", "exec error: ${e.message}", 1, effectiveBackend)
+            session.append("\nexec error: ${e.message}\n")
+            session.finish(1)
+            ShellResult("", "exec error: ${e.message}", 1, effectiveBackend, terminalId = session.id)
         }
     }
+
+    private fun shellDebian(
+        command: String,
+        timeoutMs: Long,
+        maxChars: Int,
+        cwd: String?,
+        show: Boolean,
+    ): ShellResult {
+        val abi = DebianAbi.forDevice()
+            ?: return ShellResult("", "unsupported ABI", 126)
+        val guestCwd = when {
+            cwd.isNullOrBlank() -> "/workspace"
+            cwd.trim().startsWith("/") -> cwd.trim()
+            else -> return ShellResult("", "Debian cwd must be an absolute guest path", 126)
+        }
+        val session = TerminalStore.start(shellTitle(command), command, "debian")
+        session.cancel = {
+            DebianRuntime.cancel(session.id)
+            PrivilegeBridge.cancel(session.id)
+        }
+        if (show) TerminalStore.requestOpen(session.id)
+        PrivilegeBridge.ensureStarted(DebianManager.applicationContext())
+        return try {
+            val result = DebianRuntime.exec(
+                context = DebianManager.applicationContext(),
+                spec = ProotCommand.Spec(
+                    abi = abi,
+                    rootfs = DebianPaths.rootfs,
+                    workspace = DebianPaths.workspace,
+                    command = command,
+                    cwd = guestCwd,
+                    extraEnv = PrivilegeBridge.env(session.id),
+                ),
+                timeoutMs = timeoutMs.coerceIn(1_000L, 600_000L),
+                maxChars = 256_000,
+                sessionId = session.id,
+            ) { chunk, _ -> session.append(chunk) }
+            session.finish(result.exitCode, result.timedOut)
+            ShellResult(
+                stdout = result.stdout.take(maxChars),
+                stderr = result.stderr.take(maxChars),
+                exitCode = result.exitCode,
+                backend = "debian",
+                terminalId = session.id,
+            )
+        } catch (e: Exception) {
+            session.append("\nexec error: ${e.message}\n")
+            session.finish(1)
+            ShellResult("", "exec error: ${e.message}", 1, "debian", terminalId = session.id)
+        }
+    }
+
+    private fun shellTitle(command: String): String =
+        "shell: " + command.replace('\n', ' ').trim().take(64)
 
     private fun resolveWorkDir(srv: LldroidAccessibilityService, cwd: String?): File? {
         val candidate = if (cwd.isNullOrBlank()) srv.filesDir else File(cwd)

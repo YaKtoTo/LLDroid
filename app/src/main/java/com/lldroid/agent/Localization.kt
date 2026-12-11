@@ -30,7 +30,7 @@ object AppText {
 
     val isRu: Boolean get() = language == AppLanguage.RU
 
-    fun t(ru: String): String = if (isRu) ru else EN[ru] ?: ru
+    fun t(ru: String): String = if (isRu) ru else EN[ru] ?: DEBIAN_EN[ru] ?: ru
 
     fun f(ruTemplate: String, vararg args: Any): String {
         var text = t(ruTemplate)
@@ -214,6 +214,7 @@ object AppText {
         "Лимит действий" to "Action limit",
         "Максимум шагов агента на одну задачу." to "Maximum agent steps per task.",
         "Текущий лимит: {0}" to "Current limit: {0}",
+        "Безлимит" to "Unlimited",
         "Расширенный доступ" to "Advanced access",
         "Привилегированные бэкенды для shell: logcat и диагностика с полными правами." to
             "Privileged shell backends: logcat and diagnostics with full rights.",
@@ -274,6 +275,8 @@ object AppText {
         "НЕ сработало" to "did not work",
         "Не удалось подтвердить результат за {0} шагов. Проверьте экран вручную." to
             "Could not confirm the result in {0} steps. Check the screen manually.",
+        "Не удалось подтвердить результат. Проверьте экран вручную." to
+            "Could not confirm the result. Check the screen manually.",
         "без пояснения" to "no reason",
         "Служба доступности недоступна" to "Accessibility service is unavailable",
         "Не удалось получить скриншот" to "Failed to capture a screenshot",
@@ -379,3 +382,45 @@ object AppText {
     )
 }
 
+
+
+private val DEBIAN_EN = mapOf(
+    "Linux-среда (Debian)" to "Linux environment (Debian)",
+    "Debian внутри приложения: apt, компиляторы, Python, git и работа с /sdcard. Root/Shizuku не обязательны." to "Debian inside the app: apt, compilers, Python, git and /sdcard access. Root/Shizuku are optional.",
+    "Архитектура: {0}" to "Architecture: {0}",
+    "не поддерживается на этом устройстве" to "not supported on this device",
+    "Не установлена" to "Not installed",
+    "Готово: Debian {0}, {1}" to "Ready: Debian {0}, {1}",
+    "Ошибка: {0}" to "Error: {0}",
+    "Подготовка…" to "Preparing…",
+    "Проверка SHA-256…" to "Verifying SHA-256…",
+    "Распаковка…" to "Extracting…",
+    "apt-get update…" to "apt-get update…",
+    "Используем скачанный образ…" to "Using the downloaded image…",
+    "Установить" to "Install",
+    "Диагностика" to "Diagnostics",
+    "Удалить" to "Delete",
+    "Открыть последний терминал" to "Open last terminal",
+    "Нет доступа ко всем файлам: /sdcard будет доступен частично. Выдайте «Все файлы» в настройках Android." to "No all-files access: /sdcard will be partially available. Grant All files access in Android settings.",
+    "Открыть настройки доступа" to "Open access settings",
+    "Shell по умолчанию — Debian" to "Default shell: Debian",
+    "Для Android-команд агент использует backend=android." to "For Android commands the agent uses backend=android.",
+    "Разрешить Debian использовать root/Shizuku" to "Allow Debian to use root/Shizuku",
+    "lldroid-priv и sudo для Android-команд используют те же root/Shizuku, что включены выше. Каждая команда пишется в аудит." to "lldroid-priv and sudo for Android commands use the same root/Shizuku enabled above. Every command is audited.",
+    "Открыть терминал" to "Open terminal",
+    "Терминал" to "Terminal",
+    "Сессия терминала не найдена." to "Terminal session not found.",
+    "выполняется…" to "running…",
+    "таймаут" to "timed out",
+    "exit {0}" to "exit {0}",
+    "Стоп" to "Stop",
+    "Копировать" to "Copy",
+    "Показан только конец вывода." to "Showing the end of the output only.",
+    "(пусто)" to "(empty)",
+    "Распаковка: {0} файлов ({1})" to "Extracting: {0} files ({1})",
+    "Скачивание: {0} МБ / {1} МБ" to "Downloading: {0} MB / {1} MB",
+    "Удалить Debian?" to "Delete Debian?",
+    "Будут удалены rootfs и установленные пакеты. /workspace сохранится." to "The rootfs and installed packages will be removed. /workspace is kept.",
+    "Debian требует страницы памяти 4 КБ; на этом устройстве {0} байт." to "Debian requires 4 KB memory pages; this device uses {0} bytes.",
+    "Страницы памяти {0} байт: работает qemu-фоллбэк (медленнее, чем на 4 КБ)." to "Memory pages: {0} bytes; the qemu-user fallback is active (slower than 4 KB).",
+)

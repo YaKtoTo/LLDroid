@@ -1,2 +1,8 @@
 LLDroid
 Copyright 2026 Александр Бурмутаев
+
+This product includes PRoot (GPL-2.0-or-later), qemu-user (GPL-2.0) with its
+runtime libraries (LGPL-2.1, LGPL-3.0/GPL-2.0, GPL-2.0, MIT, BSD and Zlib
+licensed), libtalloc (LGPL-3.0-or-later), libandroid-shmem (BSD-3-Clause) and
+Apache Commons Compress (Apache-2.0).
+See THIRD_PARTY_NOTICES.txt for the full texts and source links.
