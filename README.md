@@ -307,7 +307,7 @@ LLDroid/
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a PR, run `ruff`, `mypy`, and `pytest`; for the Android part, make sure the project builds with JDK 17. The project is maintained in Russian.
+Issues and pull requests are welcome. CI runs `ruff`, `mypy`, `pytest`, the connector tests, `assembleDebug` + `testDebugUnitTest` on JDK 17, and the legal/runtime checks. You can run the same commands locally before pushing, but CI is the gate. The project is maintained in Russian.
 
 ## License
 

@@ -303,7 +303,7 @@ LLDroid/
 
 ## Участие
 
-Issues и pull request'ы приветствуются. Перед PR прогоните `ruff`, `mypy` и `pytest`; для Android-части убедитесь, что проект собирается на JDK 17. Проект ведётся на русском языке.
+Issues и pull request'ы приветствуются. CI сам прогоняет `ruff`, `mypy`, `pytest`, тесты коннектора, `assembleDebug` + `testDebugUnitTest` на JDK 17 и проверки legal/runtime. Локально можно прогнать те же команды до push, но финальный гейт — CI. Проект ведётся на русском языке.
 
 ## Лицензия
 
