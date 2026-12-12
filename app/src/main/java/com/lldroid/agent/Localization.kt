@@ -123,6 +123,7 @@ object AppText {
         "Показать полностью" to "Show full",
         "Копировать" to "Copy",
         "Скопировано" to "Copied",
+        "Действия с сообщением" to "Message actions",
         "Чат" to "Chat",
         "Название" to "Name",
         "Сохранить" to "Save",
@@ -215,6 +216,7 @@ object AppText {
         "Максимум шагов агента на одну задачу." to "Maximum agent steps per task.",
         "Текущий лимит: {0}" to "Current limit: {0}",
         "Безлимит" to "Unlimited",
+        "Не ограничивать число шагов агента." to "Do not cap the agent's step count.",
         "Расширенный доступ" to "Advanced access",
         "Привилегированные бэкенды для shell: logcat и диагностика с полными правами." to
             "Privileged shell backends: logcat and diagnostics with full rights.",

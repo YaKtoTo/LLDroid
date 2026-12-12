@@ -2,7 +2,6 @@ package com.lldroid.agent
 
 import android.content.Context
 import android.content.SharedPreferences
-import kotlin.math.roundToInt
 
 object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
@@ -397,48 +396,33 @@ object SettingsManager {
 }
 
 /**
- * Шкала слайдера «Лимит действий»: 10..500 шагом 10 плюс одно деление
- * «Безлимит» сразу после 500. Позиция шкалы — число от 10 до 510;
- * 510 означает [SettingsManager.UNLIMITED_ACTION_LIMIT].
+ * Шкала слайдера «Лимит действий»: 10..500 шагом 10, ровно 50 позиций.
+ * «Безлимит» — отдельный переключатель и в шкалу не входит.
  *
  * Чистые функции без Android-зависимостей, чтобы их можно было покрыть JVM-тестами.
  */
 object ActionLimitScale {
     const val STEP = 10
 
-    /** Позиция слайдера, соответствующая «Безлимит». */
-    const val UNLIMITED_POSITION = SettingsManager.MAX_ACTION_LIMIT + STEP
+    /** Количество позиций шкалы: 10, 20, ..., 500. */
+    const val POSITIONS =
+        (SettingsManager.MAX_ACTION_LIMIT - SettingsManager.MIN_ACTION_LIMIT) / STEP + 1
 
-    /** Промежуточных делений 49: 50 интервалов по 10 дают 51 позицию. */
-    const val SLIDER_STEPS = (UNLIMITED_POSITION - SettingsManager.MIN_ACTION_LIMIT) / STEP - 1
+    /** Индекс последней позиции (500). */
+    const val MAX_INDEX = POSITIONS - 1
 
-    /** Привязывает значение слайдера к ближайшему делению 10..510. */
-    fun snapPosition(value: Float): Int =
-        ((value / STEP).roundToInt() * STEP)
-            .coerceIn(SettingsManager.MIN_ACTION_LIMIT, UNLIMITED_POSITION)
-
-    /** Лимит для позиции шкалы: 510 → безлимит, иначе 10..500. */
-    fun limitForPosition(position: Int): Int {
-        val snapped = snapPosition(position.toFloat())
-        return if (snapped >= UNLIMITED_POSITION) {
-            SettingsManager.UNLIMITED_ACTION_LIMIT
-        } else {
-            snapped
-        }
-    }
-
-    /** Позиция шкалы для сохранённого лимита. */
-    fun positionForLimit(limit: Int): Int {
-        if (limit == SettingsManager.UNLIMITED_ACTION_LIMIT) return UNLIMITED_POSITION
+    /** Индекс позиции для сохранённого лимита; «Безлимит» — последняя позиция. */
+    fun indexForLimit(limit: Int): Int {
+        if (limit == SettingsManager.UNLIMITED_ACTION_LIMIT) return MAX_INDEX
         val clamped = limit.coerceIn(
             SettingsManager.MIN_ACTION_LIMIT,
             SettingsManager.MAX_ACTION_LIMIT,
         )
-        return snapPosition(clamped.toFloat())
+        return ((clamped - SettingsManager.MIN_ACTION_LIMIT) / STEP).coerceIn(0, MAX_INDEX)
     }
 
-    /** Номер дискретного деления — для тактильного отклика на каждое деление. */
-    fun tickIndex(position: Int): Int =
-        (snapPosition(position.toFloat()) - SettingsManager.MIN_ACTION_LIMIT) / STEP
+    /** Лимит для индекса шкалы: 0 → 10, 49 → 500. */
+    fun limitForIndex(index: Int): Int =
+        SettingsManager.MIN_ACTION_LIMIT + index.coerceIn(0, MAX_INDEX) * STEP
 }
 

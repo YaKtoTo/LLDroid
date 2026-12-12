@@ -1,14 +1,13 @@
 package com.lldroid.agent
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class ActionLimitScaleTest {
     @Test
-    fun scaleHasOneExtraDivisionAfterFiveHundred() {
-        assertEquals(510, ActionLimitScale.UNLIMITED_POSITION)
-        assertEquals(49, ActionLimitScale.SLIDER_STEPS)
+    fun scaleHasFiftyPositions() {
+        assertEquals(50, ActionLimitScale.POSITIONS)
+        assertEquals(49, ActionLimitScale.MAX_INDEX)
     }
 
     @Test
@@ -17,56 +16,46 @@ class ActionLimitScaleTest {
         assertEquals(500, SettingsManager.MAX_ACTION_LIMIT)
         assertEquals(100, SettingsManager.DEFAULT_ACTION_LIMIT)
         assertEquals(Int.MAX_VALUE, SettingsManager.UNLIMITED_ACTION_LIMIT)
-        assertEquals(100, ActionLimitScale.limitForPosition(100))
     }
 
     @Test
-    fun regularPositionsMapToTheirLimits() {
-        assertEquals(10, ActionLimitScale.limitForPosition(10))
-        assertEquals(100, ActionLimitScale.limitForPosition(100))
-        assertEquals(500, ActionLimitScale.limitForPosition(500))
+    fun firstMiddleAndLastPositions() {
+        assertEquals(10, ActionLimitScale.limitForIndex(0))
+        assertEquals(100, ActionLimitScale.limitForIndex(9))
+        assertEquals(500, ActionLimitScale.limitForIndex(49))
     }
 
     @Test
-    fun unlimitedPositionMapsToUnlimitedLimit() {
+    fun limitsMapBackToTheirIndices() {
+        assertEquals(0, ActionLimitScale.indexForLimit(10))
+        assertEquals(9, ActionLimitScale.indexForLimit(100))
+        assertEquals(49, ActionLimitScale.indexForLimit(500))
+    }
+
+    @Test
+    fun unlimitedMapsToLastFinitePosition() {
         assertEquals(
-            SettingsManager.UNLIMITED_ACTION_LIMIT,
-            ActionLimitScale.limitForPosition(510),
+            ActionLimitScale.MAX_INDEX,
+            ActionLimitScale.indexForLimit(SettingsManager.UNLIMITED_ACTION_LIMIT),
         )
     }
 
     @Test
-    fun unlimitedLimitMapsToLastPosition() {
-        assertEquals(
-            510,
-            ActionLimitScale.positionForLimit(SettingsManager.UNLIMITED_ACTION_LIMIT),
-        )
-        assertEquals(500, ActionLimitScale.positionForLimit(500))
+    fun everyIndexAddsExactlyTen() {
+        for (index in 0 until ActionLimitScale.MAX_INDEX) {
+            assertEquals(
+                10,
+                ActionLimitScale.limitForIndex(index + 1) -
+                    ActionLimitScale.limitForIndex(index),
+            )
+        }
     }
 
     @Test
-    fun rawSliderValueSnapsToNearestDivision() {
-        assertEquals(100, ActionLimitScale.snapPosition(104f))
-        assertEquals(110, ActionLimitScale.snapPosition(106f))
-        assertEquals(510, ActionLimitScale.snapPosition(508f))
-    }
-
-    @Test
-    fun storedLimitIsClampedInsideRegularRange() {
-        assertEquals(10, ActionLimitScale.positionForLimit(0))
-        assertEquals(500, ActionLimitScale.positionForLimit(9_999))
-    }
-
-    @Test
-    fun tickIndexChangesOncePerDivision() {
-        val ticks = (10..510 step 10).map { ActionLimitScale.tickIndex(it) }
-        assertEquals(51, ticks.size)
-        assertEquals(51, ticks.distinct().size)
-        assertEquals(0, ActionLimitScale.tickIndex(10))
-        assertEquals(50, ActionLimitScale.tickIndex(510))
-        assertNotEquals(
-            ActionLimitScale.tickIndex(500),
-            ActionLimitScale.tickIndex(510),
-        )
+    fun outOfRangeValuesClamp() {
+        assertEquals(10, ActionLimitScale.limitForIndex(-5))
+        assertEquals(500, ActionLimitScale.limitForIndex(999))
+        assertEquals(0, ActionLimitScale.indexForLimit(0))
+        assertEquals(49, ActionLimitScale.indexForLimit(9_999))
     }
 }

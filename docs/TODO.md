@@ -16,7 +16,7 @@
 - [x] Android P1: hash oracle — SHA-256 по redacted snapshot, OTP/2FA-эвристики, SystemUI/шторка исключены, latest snapshot не инвалидируется.
 - [x] Live-проверка treeHash на устройстве: 64 hex, смена/стабильность, password/OTP-ввод не меняет hash.
 - [x] Android P1: `DEVICE_LOCKED` для snapshot/capture/shell (allow-while-locked off), snapshot TTL 1500 мс + foreground/rotation/treeHash + инвалидация после действия, memory quotas (cache 1 MiB/64, artifacts 24 MiB/5 мин, inline 1 MiB), shell argv-allowlist + approval на каждый вызов, auth lockout 5/5 мин + device-side expiresAt.
-- [x] Android P2: input per-package blocklist, pairing code encrypted + clipboard убран + FLAG_SECURE, responseCache `method+id`, cleanup на stop/destroy/reconnect, `event.stopped.reason`, `input.sensitive`/`tap.durationMs`, API29 `screen.capture` → `UNSUPPORTED`, POST_NOTIFICATIONS fallback, RU/EN строки.
+- [x] Android P2: input per-package blocklist, pairing code encrypted + clipboard убран, responseCache `method+id`, cleanup на stop/destroy/reconnect, `event.stopped.reason`, `input.sensitive`/`tap.durationMs`, API29 `screen.capture` → `UNSUPPORTED`, POST_NOTIFICATIONS fallback, RU/EN строки. Глобальный `FLAG_SECURE` снят в 0.8: приложение снова можно скриншотить и демонстрировать.
 - [ ] Остаточные P2: OkHttp 4.12 не умеет frame cap до аллокации; autofill hints недоступны в AccessibilityNodeInfo; `input.key ENTER` в части приложений не отправляет форму; при выключенных notifications approval доступен только в in-app dialog (background → TIMEOUT).
 - [x] Contract: полная per-method LACP schema + 45 examples + jsonschema/contract tests в CI; CLI camelCase; artifact strictness (id/offset/nextOffset/eof/sha/size).
 - [x] ACK split-brain: pending-token сохраняется до ACK; если ACK потерян, следующий hello с этим токеном принимается и promotes в current. Rotation при потере ACK требует re-pair (documented residual).
@@ -63,3 +63,72 @@
 
 - [x] CI для `assembleDebug`, `ruff`, `mypy`, `pytest` (`.github/workflows/ci.yml`).
 - [ ] Ротация/хранение ключей в CI, если появится автоматическая сборка.
+
+## 0.8
+
+### Агент
+
+- [ ] Дерево доступности: клики/ввод/скролл по `node`/`text`/`rid`, сверка подписи и отказ при устаревшем снимке.
+- [ ] Пакетные действия: несколько шагов одним ответом, `wait_for`/`wait_gone`, остановка на первой ошибке, лимит шагов.
+- [ ] Память между сессиями: факты/предпочтения/пути, инструменты `memory_*`, экран «Память»; без паролей и 2FA.
+- [ ] Сжатие сессии: бюджет контекста, обрезка старых UI-дампов, summary старых сообщений.
+- [ ] Retry LLM: повторы на 408/429/5xx/IOException, `Retry-After`, отменяемый HTTP-вызов.
+
+### Чат и UX
+
+- [ ] Очередь сообщений: можно писать и отправлять, пока агент работает; сообщения копятся и уходят после завершения текущего run.
+- [ ] Очередь: чипы над композером с превью, счётчиком, «отправить сейчас» и удалением; очередь переживает перезапуск.
+- [ ] Отмена: стоп текущего run (очередь остаётся), удаление конкретного сообщения из очереди, «отменить и отправить это».
+- [ ] Копирование: кнопка «Копировать» у сообщения (текст + Markdown, блоки кода), копирование сообщения пользователя, toast/haptic.
+- [ ] Действия с сообщением: long-press/меню — копировать, повторить (агент), изменить и отправить (пользователь), удалить.
+- [ ] Regenerate/retry: повтор последнего ответа и кнопка «Повторить» на ошибке сети.
+- [ ] Edit and resend: изменить сообщение пользователя, обрезать историю после него и запустить заново (с подтверждением).
+- [ ] Черновики: текст композера сохраняется per-chat и переживает переключение/перезапуск.
+- [ ] Кнопка «вниз» и индикатор непрочитанного, когда лента прокручена вверх.
+- [ ] Статусы сообщений: queued / running / done / error / stopped, время и модель.
+
+## После 0.8
+
+### 0.8.1
+
+- [ ] Checkpoint/resume: сохранять состояние run (task, messages, evidence, счётчики) и предлагать «Продолжить» после смерти процесса.
+- [ ] `screen_diff`: компактный дифф добавленных/удалённых элементов после действия.
+- [ ] Shell background/TTY: `background`, лог в файл, `shell_logs`, `shell_kill`, `script -qec` для pty.
+- [ ] Файлы: `file_read` с `offset`, `file_grep`, `file_tail`; потоковая запись до 1 МБ.
+- [ ] Local web opt-in: разрешить private/local адреса только по настройке, с предупреждением.
+- [ ] `ask_user`: пауза run, вопрос в чат, продолжение после ответа (логины/2FA/разрешения).
+- [ ] Share/export: чат в Markdown/JSON и отдельное сообщение через Android share sheet.
+- [ ] Ветки: edit-and-resend создаёт ветку, переключение между ветками.
+- [ ] Модель в композере: быстрый выбор модели для следующего сообщения.
+- [ ] Мультивыбор сообщений: копировать/удалить несколько подряд.
+- [ ] Поиск по текущему чату с подсветкой и переходом между совпадениями.
+
+### 0.9
+
+- [ ] Скиллы: локальные пакеты (Markdown + manifest), индекс в system prompt,
+      инструмент `skill(name)`, импорт из файла/URL, экран «Скиллы».
+- [ ] MCP-клиент: Streamable HTTP/SSE, конфиг серверов, `tools/list` → инструменты агента,
+      `mcp_call`, таймауты, allow-list, экран «MCP».
+- [ ] Фоновые/отложенные задачи: WorkManager + foreground-уведомление, best-effort.
+- [ ] Уведомления и буфер обмена: NotificationListener, `ACTION_COPY/PASTE`.
+- [ ] Очередь задач: несколько задач подряд, статусы, отмена.
+- [ ] OCR: upscale, psm, мелкий текст и иконки.
+- [ ] Вложения: изображения/файлы, камера, голосовой ввод.
+- [ ] Slash-команды: `/new`, `/stop`, `/model`, `/clear`, `/compact`, `/memory`.
+- [ ] Поиск по всем чатам, pin/archive/folders.
+- [ ] Уведомление о завершении фонового run.
+
+### 1.0
+
+- [ ] Сабагенты: дочерние сессии со своим контекстом, моделью и набором инструментов;
+      родитель ставит задачу и получает результат; параллельный запуск, лимиты,
+      отмена и просмотр шагов.
+- [ ] SMS, звонки, камера, микрофон.
+- [ ] MCP-сервер поверх LACP-коннектора.
+- [ ] Видео/непрерывное наблюдение экрана.
+
+### Не делаем автоматически
+
+- Пароли, 2FA и платёжные данные: только `ask_user` + ручной ввод, без хранения секретов.
+- Выдача runtime-разрешений за пользователя: Android не позволяет, только deep link в настройки.
+- `exec`/symlink на `/sdcard`: ограничение FUSE, сборка только в `/workspace`.

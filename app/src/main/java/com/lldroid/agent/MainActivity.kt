@@ -1,10 +1,11 @@
 package com.lldroid.agent
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import android.os.Environment
 import android.provider.Settings
 import android.content.Intent
@@ -21,6 +22,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -29,6 +31,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -38,9 +41,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.animation.*
@@ -54,6 +59,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
@@ -67,6 +74,7 @@ import com.lldroid.agent.debian.DebianManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val notifPermission = registerForActivityResult(
@@ -75,10 +83,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE,
-        )
         SettingsManager.init(applicationContext)
         AgentSession.init(applicationContext)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -487,7 +491,7 @@ fun MainScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
             ) {
                 OutlinedTextField(
                     value = input,
@@ -498,22 +502,50 @@ fun MainScreen(
                     singleLine = false,
                     minLines = 1,
                     maxLines = 6,
+                    shape = RoundedCornerShape(24.dp),
                 )
-                if (isRunning) {
-                    Button(
-                        onClick = { agentManager.stop() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Text(AppText.t("Стоп"))
-                    }
-                } else {
-                    Button(
-                        onClick = { send() },
-                        enabled = input.isNotBlank(),
-                    ) {
-                        Text(AppText.t("Отправить"))
+                AnimatedContent(
+                    targetState = isRunning,
+                    transitionSpec = {
+                        (fadeIn(tween(120)) + scaleIn(initialScale = 0.8f)) togetherWith
+                            (fadeOut(tween(90)) + scaleOut(targetScale = 0.8f))
+                    },
+                    label = "composer-send",
+                ) { running ->
+                    if (running) {
+                        FilledIconButton(
+                            onClick = { agentManager.stop() },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .semantics {
+                                    contentDescription = AppText.t("Остановить")
+                                },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(MaterialTheme.colorScheme.onErrorContainer),
+                            )
+                        }
+                    } else {
+                        FilledIconButton(
+                            onClick = { send() },
+                            enabled = input.isNotBlank(),
+                            shape = CircleShape,
+                            modifier = Modifier.size(52.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = AppText.t("Отправить"),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -817,9 +849,60 @@ fun ChatBubble(msg: ChatMessage) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+                if (!msg.streaming && msg.plainText().isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        MessageActions(msg)
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun MessageActions(msg: ChatMessage) {
+    var expanded by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = AppText.t("Действия с сообщением"),
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(AppText.t("Копировать")) },
+                onClick = {
+                    expanded = false
+                    copyMessage(ctx, msg)
+                },
+            )
+        }
+    }
+}
+
+private fun copyMessage(context: Context, msg: ChatMessage) {
+    val text = msg.plainText()
+    if (text.isBlank()) return
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("LLDroid", text))
+    android.widget.Toast.makeText(
+        context,
+        AppText.t("Скопировано"),
+        android.widget.Toast.LENGTH_SHORT,
+    ).show()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1233,43 +1316,100 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             var limit by remember { mutableStateOf(SettingsManager.actionLimit) }
-            var sliderPosition by remember {
-                mutableStateOf(ActionLimitScale.positionForLimit(limit))
+            var unlimited by remember {
+                mutableStateOf(limit == SettingsManager.UNLIMITED_ACTION_LIMIT)
+            }
+            var index by remember {
+                mutableStateOf(ActionLimitScale.indexForLimit(limit))
             }
             val hapticView = LocalView.current
-            var lastTick by remember { mutableStateOf(ActionLimitScale.tickIndex(sliderPosition)) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        AppText.t("Безлимит"),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        AppText.t("Не ограничивать число шагов агента."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = unlimited,
+                    onCheckedChange = { checked ->
+                        unlimited = checked
+                        limit = if (checked) {
+                            SettingsManager.UNLIMITED_ACTION_LIMIT
+                        } else {
+                            ActionLimitScale.limitForIndex(index)
+                        }
+                        SettingsManager.actionLimit = limit
+                        Haptics.tick(hapticView)
+                    },
+                )
+            }
             Text(
                 AppText.f(
                     "Текущий лимит: {0}",
-                    if (limit == SettingsManager.UNLIMITED_ACTION_LIMIT) {
-                        AppText.t("Безлимит")
-                    } else {
-                        limit.toString()
-                    },
+                    if (unlimited) AppText.t("Безлимит") else limit.toString(),
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Slider(
-                value = sliderPosition.toFloat(),
-                onValueChange = { raw ->
-                    val snapped = ActionLimitScale.snapPosition(raw)
-                    val tick = ActionLimitScale.tickIndex(snapped)
-                    if (tick != lastTick) {
-                        lastTick = tick
-                        // Системный тактильный отклик на каждое деление шкалы.
-                        Haptics.tick(hapticView)
-                    }
-                    sliderPosition = snapped
-                    limit = ActionLimitScale.limitForPosition(snapped)
-                },
-                onValueChangeFinished = {
-                    SettingsManager.actionLimit = limit
-                },
-                valueRange = SettingsManager.MIN_ACTION_LIMIT.toFloat()..
-                        ActionLimitScale.UNLIMITED_POSITION.toFloat(),
-                steps = ActionLimitScale.SLIDER_STEPS,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (!unlimited) {
+                val sliderColors = SliderDefaults.colors()
+                Slider(
+                    value = index.toFloat(),
+                    onValueChange = { raw ->
+                        val newIndex = raw.roundToInt()
+                            .coerceIn(0, ActionLimitScale.MAX_INDEX)
+                        if (newIndex != index) {
+                            index = newIndex
+                            limit = ActionLimitScale.limitForIndex(newIndex)
+                            // Системный тактильный отклик на каждое деление шкалы.
+                            Haptics.tick(hapticView)
+                        }
+                    },
+                    onValueChangeFinished = {
+                        SettingsManager.actionLimit = limit
+                    },
+                    valueRange = 0f..ActionLimitScale.MAX_INDEX.toFloat(),
+                    // Без точек: 50 делений на телефоне всё равно не читаются.
+                    steps = 0,
+                    colors = sliderColors,
+                    track = { sliderState ->
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            colors = sliderColors,
+                            enabled = true,
+                            drawStopIndicator = null,
+                            // Без зазора у ползунка: иначе короткий край шкалы
+                            // рядом с началом/концом просто не рисуется.
+                            thumbTrackGapSize = 0.dp,
+                            trackInsideCornerSize = 0.dp,
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        ActionLimitScale.limitForIndex(0).toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        ActionLimitScale.limitForIndex(ActionLimitScale.MAX_INDEX).toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
