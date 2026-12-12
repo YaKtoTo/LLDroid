@@ -7,6 +7,22 @@ enum class ChatRole {
     AGENT,
 }
 
+enum class MessageStatus {
+    QUEUED,
+    RUNNING,
+    DONE,
+    ERROR,
+    STOPPED,
+}
+
+/** Сообщение, которое ждёт завершения текущего run. */
+@Immutable
+data class QueuedMessage(
+    val id: Long,
+    val text: String,
+    val createdAt: Long,
+)
+
 @Immutable
 data class ToolCard(
     val title: String,
@@ -34,6 +50,7 @@ data class ChatMessage(
     val parts: List<ChatPart> = emptyList(),
     val streaming: Boolean = false,
     val createdAt: Long = 0L,
+    val status: MessageStatus = MessageStatus.DONE,
 ) {
     fun plainText(): String = parts
         .filterIsInstance<ChatPart.Text>()
@@ -48,6 +65,9 @@ data class Conversation(
     val createdAt: Long,
     val updatedAt: Long,
     val messages: List<ChatMessage>,
+    val queued: List<QueuedMessage> = emptyList(),
+    val draft: String = "",
+    val titleGenerated: Boolean = false,
 )
 
 @Immutable

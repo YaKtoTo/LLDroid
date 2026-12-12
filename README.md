@@ -37,31 +37,47 @@ The project consists of two independent parts.
 ### Agent
 
 - Runs the conversation itself: plan, tool calls, verification against a fresh screen.
-- Per-task step limit (10–500) and a deny-list of dangerous shell commands.
-- Does not control its own chat UI — the chat stays under user control.
+- Per-task step limit (10-500) or unlimited, plus batched actions: several taps/swipes/waits in one model turn instead of one round-trip per click.
+- Taps, text input and scrolling by accessibility node (`node`, `text`, `rid`) with a coordinate fallback; `wait_for`, `wait_gone` and `scroll_to` for animations, toasts and long lists.
+- Persistent memory between chats: facts, preferences and paths; secrets are rejected by policy.
+- In-run context compression: old UI snapshots collapse instead of flooding the context window.
+- Automatic LLM retries with backoff on network errors, 408/425/429/5xx and `Retry-After`.
+- Does not control its own chat UI - the chat stays under user control.
 - Provider picker: Gemini, Claude, OpenAI, DeepSeek or NVIDIA NIM, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded, and refreshed automatically after a 6-hour TTL.
 - Remote connector for external agents: WSS, JSON-RPC 2.0 and a typed command set, independent of the LLM chat.
-- Stop from the chat, the notification, or a long press on the floating badge.
+- Stop from the chat, the notification, or the stop square on the floating badge. The badge is draggable, snaps to the screen edge and can be closed with ×.
 
 ### Interface
 
 - OpenCode-style chat: thoughts and tool calls in chronological order.
 - Markdown in agent replies: GFM headings, lists, task lists, tables, blockquotes, links, inline styles and fenced code with syntax highlighting and a copy button. Images are loaded inline; raw HTML stays text.
 - Steps between two answers collapse into one line: «12 calls · 3 thoughts — Tap ×5, Shell ×2».
-- Conversation history: Today / Yesterday / Earlier groups, auto titles, rename and delete.
+- Conversation history: Today / Yesterday / Earlier groups, AI-generated short titles, rename and delete.
+- Message queue: type and send while the agent is running; queued messages start automatically after the current run, survive a restart and can be removed or sent immediately.
+- Per-message actions: copy the full Markdown answer (and user messages), status (queued/running/done/error/stopped), stop and retry.
+- Drafts per chat, jump-to-latest button with an unread badge, rounded composer with a circular send button.
 - In-app language switch: Russian and English for the interface, labels, settings and notifications. The agent replies in the user's language; existing messages keep their original language.
 - Material Expressive 3, predictive back, smooth screen transitions.
-- Floating status bubble over other apps: spinner while running, done when finished.
+- Floating status bubble over other apps: draggable, snaps to the edge, shows a progress arc while running, has stop and close buttons, and can be disabled in Settings.
 
 ### Observation and actions
 
-- Default observation: a compact accessibility tree with text, classes, resource IDs and bounds.
+- Default observation: a compact accessibility tree with text, classes, resource IDs, bounds and toggle state (`[ON]`/`[OFF]`).
 - The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, or a multimodal `see` call for image-capable providers.
-- File tools: list, read, write, move, copy and mkdir inside the app storage and `/sdcard`.
-- Web tools: `web_search` through the provider configured in Settings — DeepSeek Search API (reuses the DeepSeek key), local SearXNG, or Exa, Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts.
+- File tools: list, read (with offset paging), regex grep, tail, write (up to 1M chars), move, copy and mkdir inside the app storage and `/sdcard`.
+- Web tools: `web_search` through the provider configured in Settings - DeepSeek Search API (reuses the DeepSeek key), local SearXNG, or Exa, Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts by default; a Settings switch allows localhost/LAN for dev servers.
+- Clipboard get/set, permission deep links, and `request_permission` for files/accessibility/overlay/notifications.
 - Shell: `cwd` under the app dir or `/sdcard`, timeout up to 120 s, optional `privileged` root/Shizuku when enabled, separate stdout/stderr.
 - Screenshots as artifacts, taps, swipes, text input, system keys, app launches, file access.
 - Shell with three backends: plain, root (`su`), and Shizuku (shell UID). Privileges escalate automatically for `logcat`.
+
+### Debian environment
+
+- Debian 13 (trixie) runs inside the app via PRoot for `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`; no root required.
+- `apt`, `sudo`, `gcc`, `git`, `python3`, `/workspace` and `/sdcard` work out of the box; the rootfs is SHA-pinned and verified, then extracted in-process.
+- The terminal is read-only with session history that survives restarts; `shell` can target `debian`, `android` or `auto`.
+- User root/Shizuku is passed into Debian only through `PrivilegeBridge` (`lldroid-priv`/`sudo`), with an audit trail.
+- 16 KB page-size devices use a bundled qemu-user 11.1.4 runner; 4 KB devices use native PRoot. arm64 16 KB is pending a physical device.
 
 ### Privacy
 
@@ -242,7 +258,12 @@ LLDroid/
 │       ├── ProviderDialog.kt         add/edit OpenAI-compatible provider
 │       ├── LicensesScreen.kt         offline license viewer
 │       ├── ModelSupport.kt           vision heuristics and migration
-│       ├── FileTools.kt              file list/read/write/move/copy
+│       ├── FileTools.kt              file list/read/grep/tail/write/move/copy
+│       ├── MemoryStore.kt            long-term facts and prompt selection
+│       ├── MemoryScreen.kt           memory editor
+│       ├── TitleGenerator.kt         AI chat titles
+│       ├── OverlayBubble.kt          draggable floating indicator
+│       ├── DeviceTools.kt            clipboard and permission deep links
 │       ├── WebTools.kt               web search and page fetch
 │       ├── SearchProvider.kt         search provider list
 │       ├── WebSearchSettingsSection.kt   search provider settings
@@ -276,8 +297,11 @@ LLDroid/
 
 - The `see` tool needs a vision model: DeepSeek V4.1 Flash accepts images, V4 Pro does not. Settings marks the selected model as vision-capable or not.
 - The default observation is the accessibility tree; OCR and the full tree are opt-in tools chosen by the agent.
-- Web search follows the provider selected in Settings; a local SearXNG needs `search.formats: [html, json]`. `webfetch` blocks local/private hosts.
+- Web search follows the provider selected in Settings; a local SearXNG needs `search.formats: [html, json]`. `webfetch` blocks local/private hosts unless explicitly enabled.
+- Memory stores facts and paths, not secrets: passwords, tokens, 2FA and card data are rejected. Use a password manager for credentials.
 - Privileged shell needs root or Shizuku enabled in Settings; destructive commands stay blocked.
+- Debian arm64 16 KB live testing is still pending a physical device; x86_64 16 KB is verified.
+- A long-lived shell session with a persistent `cwd`/TTY and task resume after process death are planned for 0.8.1.
 - The Python core and the Android app are independent control paths.
 - The remote connector is opt-in; input and shell permissions are separate, shell is off by default. Shell and app launches require a local confirmation.
 

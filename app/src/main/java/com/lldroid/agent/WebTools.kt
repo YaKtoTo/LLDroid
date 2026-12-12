@@ -308,8 +308,9 @@ object WebTools {
             if (parsed.scheme != "http" && parsed.scheme != "https") {
                 return@withContext "ERROR: Only http/https URLs are allowed"
             }
-            if (isPrivateHost(parsed.host)) {
-                return@withContext "ERROR: Local/private network URLs are blocked"
+            if (isPrivateHost(parsed.host) && !SettingsManager.allowLocalWeb) {
+                return@withContext "ERROR: Local/private network URLs are blocked. " +
+                    "Enable Settings → Web → Allow local hosts."
             }
             val request = Request.Builder()
                 .url(parsed)
@@ -322,7 +323,7 @@ object WebTools {
                         return@withContext "ERROR: HTTP ${response.code} for ${response.request.url}"
                     }
                     val finalHost = response.request.url.host
-                    if (isPrivateHost(finalHost)) {
+                    if (isPrivateHost(finalHost) && !SettingsManager.allowLocalWeb) {
                         return@withContext "ERROR: Redirect to a local/private host is blocked"
                     }
                     val contentType = response.header("Content-Type").orEmpty()

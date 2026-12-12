@@ -103,6 +103,53 @@ object ActionExecutor {
         }
     }
 
+    fun tapNode(
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        callback: (Boolean) -> Unit,
+    ) {
+        val srv = a11y ?: run { callback(false); return }
+        try {
+            callback(srv.clickUiElement(nodeIndex, label, rid))
+        } catch (e: Exception) {
+            Log.w("LLDroid", "tapNode failed: ${e.message}")
+            callback(false)
+        }
+    }
+
+    fun setTextNode(
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        value: String,
+        callback: (Boolean) -> Unit,
+    ) {
+        val srv = a11y ?: run { callback(false); return }
+        try {
+            callback(srv.setUiElementText(nodeIndex, label, rid, value))
+        } catch (e: Exception) {
+            Log.w("LLDroid", "setTextNode failed: ${e.message}")
+            callback(false)
+        }
+    }
+
+    fun scrollNode(
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        forward: Boolean,
+        callback: (Boolean) -> Unit,
+    ) {
+        val srv = a11y ?: run { callback(false); return }
+        try {
+            callback(srv.scrollUiElement(nodeIndex, label, rid, forward))
+        } catch (e: Exception) {
+            Log.w("LLDroid", "scrollNode failed: ${e.message}")
+            callback(false)
+        }
+    }
+
     fun inputText(text: String, callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
         val root = srv.rootInActiveWindow ?: run { callback(false); return }

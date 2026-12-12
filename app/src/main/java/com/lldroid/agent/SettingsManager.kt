@@ -21,6 +21,11 @@ object SettingsManager {
     private const val KEY_CUSTOM_PROVIDERS = "custom_providers"
     private const val KEY_DEBIAN_SHELL_DEFAULT = "debian_shell_default"
     private const val KEY_DEBIAN_USE_PRIVILEGES = "debian_use_privileges"
+    private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
+    private const val KEY_BUBBLE_X = "bubble_x"
+    private const val KEY_BUBBLE_Y = "bubble_y"
+    private const val KEY_MEMORY_ENABLED = "memory_enabled"
+    private const val KEY_ALLOW_LOCAL_WEB = "allow_local_web"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -40,6 +45,59 @@ object SettingsManager {
     }
 
     val isInitialized: Boolean get() = ::prefs.isInitialized
+
+    /** Плавающий индикатор поверх других приложений. */
+    var bubbleEnabled: Boolean
+        get() = try {
+            if (!isInitialized) true else prefs.getBoolean(KEY_BUBBLE_ENABLED, true)
+        } catch (_: Exception) {
+            true
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putBoolean(KEY_BUBBLE_ENABLED, value).apply()
+        }
+
+    var bubbleX: Int
+        get() = try {
+            if (!isInitialized) -1 else prefs.getInt(KEY_BUBBLE_X, -1)
+        } catch (_: Exception) {
+            -1
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putInt(KEY_BUBBLE_X, value).apply()
+        }
+
+    var bubbleY: Int
+        get() = try {
+            if (!isInitialized) -1 else prefs.getInt(KEY_BUBBLE_Y, -1)
+        } catch (_: Exception) {
+            -1
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putInt(KEY_BUBBLE_Y, value).apply()
+        }
+
+    /** Подмешивать долговременную память в system prompt. */
+    var memoryEnabled: Boolean
+        get() = try {
+            if (!isInitialized) true else prefs.getBoolean(KEY_MEMORY_ENABLED, true)
+        } catch (_: Exception) {
+            true
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putBoolean(KEY_MEMORY_ENABLED, value).apply()
+        }
+
+    /** Разрешить webfetch к localhost/LAN (по умолчанию выключено). */
+    var allowLocalWeb: Boolean
+        get() = try {
+            if (!isInitialized) false else prefs.getBoolean(KEY_ALLOW_LOCAL_WEB, false)
+        } catch (_: Exception) {
+            false
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putBoolean(KEY_ALLOW_LOCAL_WEB, value).apply()
+        }
 
     var actionLimit: Int
         get() {

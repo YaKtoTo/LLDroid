@@ -20,15 +20,20 @@ import kotlinx.coroutines.withContext
  */
 object AgentSession {
     val messages = mutableStateListOf<ChatMessage>()
+    val queue = mutableStateListOf<QueuedMessage>()
     var isRunning by mutableStateOf(false)
     var currentId by mutableStateOf("")
     var chats by mutableStateOf<List<ConvMeta>>(emptyList())
+    var draft by mutableStateOf("")
 
     private var nextId = 1L
+    private var nextQueueId = 1L
     private var title = ""
+    private var titleGenerated = false
     private var createdAt = 0L
     private var appCtx: Context? = null
     private var loaded = false
+    private var titleJob: Job? = null
     private val ioScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob(),
     )
@@ -72,10 +77,15 @@ object AgentSession {
         val conv = ConversationStore.create(ctx)
         currentId = conv.id
         title = ""
+        titleGenerated = false
         createdAt = conv.createdAt
         messages.clear()
         messages.add(greeting())
+        queue.clear()
+        draft = ""
         nextId = 1L
+        nextQueueId = 1L
+        titleJob?.cancel()
         refreshChats()
     }
 
@@ -88,10 +98,16 @@ object AgentSession {
         }
         currentId = conv.id
         title = conv.title
+        titleGenerated = conv.titleGenerated
         createdAt = conv.createdAt
         messages.clear()
         messages.addAll(conv.messages)
+        queue.clear()
+        queue.addAll(conv.queued)
+        draft = conv.draft
         nextId = (messages.maxOfOrNull { it.id } ?: 0L) + 1
+        nextQueueId = (queue.maxOfOrNull { it.id } ?: 0L) + 1
+        titleJob?.cancel()
     }
 
     private fun refreshChats() {
@@ -114,6 +130,9 @@ object AgentSession {
         createdAt = createdAt,
         updatedAt = System.currentTimeMillis(),
         messages = messages.toList(),
+        queued = queue.toList(),
+        draft = draft,
+        titleGenerated = titleGenerated,
     )
 
     /** Немедленное сохранение текущего чата (финал, первое сообщение, смена чата). */
@@ -203,8 +222,11 @@ object AgentSession {
         val clean = newTitle.trim().take(80)
         if (clean.isBlank()) return
         val conv = ConversationStore.load(ctx, id) ?: return
-        ConversationStore.save(ctx, conv.copy(title = clean))
-        if (id == currentId) title = clean
+        ConversationStore.save(ctx, conv.copy(title = clean, titleGenerated = true))
+        if (id == currentId) {
+            title = clean
+            titleGenerated = true
+        }
         refreshChats()
     }
 
@@ -225,6 +247,7 @@ object AgentSession {
                 parts = emptyList(),
                 streaming = true,
                 createdAt = System.currentTimeMillis(),
+                status = MessageStatus.RUNNING,
             ),
         )
         isRunning = true
@@ -240,6 +263,7 @@ object AgentSession {
                 role = ChatRole.USER,
                 parts = listOf(ChatPart.Text(text)),
                 createdAt = System.currentTimeMillis(),
+                status = MessageStatus.DONE,
             ),
         )
         saveNow()
@@ -288,7 +312,27 @@ object AgentSession {
         } else {
             (cur.parts + ChatPart.Text(result)).takeLast(120)
         }
-        messages[idx] = cur.copy(parts = parts, streaming = false)
+        messages[idx] = cur.copy(
+            parts = parts,
+            streaming = false,
+            status = MessageStatus.DONE,
+        )
+        clearStreamingFlags()
+        isRunning = false
+        saveNow()
+    }
+
+    /** Завершение с ошибкой: текст ошибки остаётся в чате, очередь не запускается. */
+    fun finishError(agentId: Long, reason: String) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx >= 0) {
+            val cur = messages[idx]
+            messages[idx] = cur.copy(
+                parts = (cur.parts + ChatPart.Text(reason)).takeLast(120),
+                streaming = false,
+                status = MessageStatus.ERROR,
+            )
+        }
         clearStreamingFlags()
         isRunning = false
         saveNow()
@@ -301,6 +345,7 @@ object AgentSession {
             messages[idx] = cur.copy(
                 parts = (cur.parts + ChatPart.Text(reason)).takeLast(120),
                 streaming = false,
+                status = MessageStatus.STOPPED,
             )
         }
         clearStreamingFlags()
@@ -312,6 +357,84 @@ object AgentSession {
         for (i in messages.indices) {
             if (messages[i].streaming) {
                 messages[i] = messages[i].copy(streaming = false)
+            }
+        }
+    }
+
+    /** Удаляет сообщения начиная с index (для retry/regenerate). */
+    fun truncateFrom(index: Int) {
+        if (index !in messages.indices) return
+        while (messages.size > index) {
+            messages.removeAt(messages.lastIndex)
+        }
+        saveNow()
+    }
+
+    fun updateDraft(text: String) {
+        if (draft == text) return
+        draft = text
+        persistDebounced()
+    }
+
+    fun enqueue(text: String): QueuedMessage {
+        val clean = text.trim()
+        val item = QueuedMessage(
+            id = nextQueueId++,
+            text = clean,
+            createdAt = System.currentTimeMillis(),
+        )
+        queue.add(item)
+        saveNow()
+        return item
+    }
+
+    fun removeQueued(id: Long): Boolean {
+        val removed = queue.removeAll { it.id == id }
+        if (removed) saveNow()
+        return removed
+    }
+
+    fun clearQueue() {
+        if (queue.isEmpty()) return
+        queue.clear()
+        saveNow()
+    }
+
+    fun takeNextQueued(): QueuedMessage? {
+        val next = queue.firstOrNull() ?: return null
+        queue.removeAt(0)
+        saveNow()
+        return next
+    }
+
+    fun requeueFront(item: QueuedMessage) {
+        queue.add(0, item)
+        saveNow()
+    }
+
+    /** Просит модель придумать короткое имя чата; ошибки молча игнорируются. */
+    fun maybeGenerateTitle(task: String, reply: String) {
+        if (titleGenerated) return
+        if (titleJob?.isActive == true) return
+        val conversationId = currentId
+        titleJob = ioScope.launch {
+            val generated = TitleGenerator.generate(task, reply)
+            if (generated == null) {
+                android.util.Log.d("LLDroid", "TITLE: no title generated")
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                if (conversationId != currentId || titleGenerated) {
+                    android.util.Log.d(
+                        "LLDroid",
+                        "TITLE: skipped current=$currentId generated=$titleGenerated",
+                    )
+                    return@withContext
+                }
+                android.util.Log.d("LLDroid", "TITLE apply: $generated")
+                title = generated
+                titleGenerated = true
+                saveNow()
             }
         }
     }

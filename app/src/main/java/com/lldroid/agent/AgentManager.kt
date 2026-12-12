@@ -26,4 +26,43 @@ class AgentManager(private val context: Context) {
             AgentSession.markStopped(AppText.t("Сервис недоступен"))
         }
     }
+
+    /** Повторяет ответ агента: удаляет его и запускает предыдущую задачу заново. */
+    fun retry(agentId: Long) {
+        if (AgentSession.isRunning) return
+        val idx = AgentSession.messages.indexOfFirst { it.id == agentId }
+        if (idx < 0) return
+        var userIdx = -1
+        for (i in idx - 1 downTo 0) {
+            if (AgentSession.messages[i].role == ChatRole.USER) {
+                userIdx = i
+                break
+            }
+        }
+        if (userIdx < 0) return
+        val task = AgentSession.messages[userIdx].plainText()
+        if (task.isBlank()) return
+        AgentSession.truncateFrom(userIdx)
+        runTask(task, AgentSession.historyForLlm())
+    }
+
+    /** Запускает первое сообщение из очереди, если run сейчас не идёт. */
+    fun startQueue() {
+        if (AgentSession.isRunning) return
+        val srv = LldroidAccessibilityService.instance ?: return
+        val next = AgentSession.takeNextQueued() ?: return
+        srv.runAgent(next.text, AgentSession.historyForLlm())
+    }
+
+    /** Убирает сообщение из очереди и выполняет его сейчас (с остановкой текущего run). */
+    fun sendQueuedNow(id: Long) {
+        val item = AgentSession.queue.firstOrNull { it.id == id } ?: return
+        AgentSession.removeQueued(id)
+        val srv = LldroidAccessibilityService.instance ?: return
+        if (AgentSession.isRunning) {
+            srv.stopAgent(item.text)
+        } else {
+            srv.runAgent(item.text, AgentSession.historyForLlm())
+        }
+    }
 }

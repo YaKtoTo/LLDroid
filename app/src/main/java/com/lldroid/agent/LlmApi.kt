@@ -2,16 +2,24 @@ package com.lldroid.agent
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.math.min
+import kotlin.random.Random
 
 /**
  * HTTP-клиент для разных LLM-провайдеров.
@@ -21,6 +29,8 @@ import java.util.concurrent.TimeUnit
  * Anthropic Messages и Google Gemini generateContent.
  */
 object LlmApi {
+    private const val MAX_RETRIES = 4
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -33,6 +43,7 @@ object LlmApi {
         model: String,
         messages: JSONArray,
         maxTokens: Int,
+        onRetry: ((Int, Long, String) -> Unit)? = null,
     ): String {
         val request = when (provider.kind) {
             ProviderKind.OPENAI,
@@ -46,7 +57,7 @@ object LlmApi {
             ProviderKind.CLAUDE -> claude(apiKey, model, messages, maxTokens)
             ProviderKind.GEMINI -> gemini(apiKey, model, messages, maxTokens)
         }
-        return send(provider, request)
+        return send(provider, request, onRetry)
     }
 
     suspend fun describeImage(
@@ -56,6 +67,7 @@ object LlmApi {
         prompt: String,
         png: ByteArray,
         maxTokens: Int = 512,
+        onRetry: ((Int, Long, String) -> Unit)? = null,
     ): String {
         val base64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
         val request = when (provider.kind) {
@@ -70,7 +82,7 @@ object LlmApi {
             ProviderKind.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
             ProviderKind.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
         }
-        return send(provider, request)
+        return send(provider, request, onRetry)
     }
 
     suspend fun listModels(provider: ProviderConfig, apiKey: String): List<String> =
@@ -191,30 +203,87 @@ object LlmApi {
         }
     }
 
-    private suspend fun send(provider: ProviderConfig, request: Request): String {
+    private suspend fun send(
+        provider: ProviderConfig,
+        request: Request,
+        onRetry: ((Int, Long, String) -> Unit)? = null,
+    ): String {
         Log.d("LLDroid", "LLM request: ${provider.id}")
-        val (code, body) = withContext(Dispatchers.IO) {
-            client.newCall(request).execute().use { response ->
-                response.code to (response.body?.string() ?: "")
+        var attempt = 0
+        while (true) {
+            val (code, body, retryAfterMs) = try {
+                executeCall(request)
+            } catch (e: IOException) {
+                if (attempt >= MAX_RETRIES) throw e
+                val wait = backoffMs(attempt)
+                Log.w("LLDroid", "LLM network error, retry ${attempt + 1}: ${e.message}")
+                onRetry?.invoke(attempt + 1, wait, e.message ?: "network")
+                delay(wait)
+                attempt++
+                continue
             }
+            if (code in 200..299) {
+                val text = when (provider.kind) {
+                    ProviderKind.OPENAI,
+                    ProviderKind.DEEPSEEK,
+                    ProviderKind.NVIDIA,
+                    ProviderKind.CUSTOM_OPENAI,
+                    -> parseOpenAi(body)
+                    ProviderKind.CLAUDE -> parseClaude(body)
+                    ProviderKind.GEMINI -> parseGemini(body)
+                }
+                if (text.isBlank()) {
+                    throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
+                }
+                return text
+            }
+            val retryable = code == 408 || code == 425 || code == 429 || code in 500..599
+            if (!retryable || attempt >= MAX_RETRIES) {
+                throw Exception("${provider.label}: HTTP $code — ${errorText(body)}")
+            }
+            val wait = retryAfterMs?.coerceIn(0L, 30_000L) ?: backoffMs(attempt)
+            Log.w("LLDroid", "LLM HTTP $code, retry ${attempt + 1} in ${wait}ms")
+            onRetry?.invoke(attempt + 1, wait, "HTTP $code")
+            delay(wait)
+            attempt++
         }
-        if (code !in 200..299) {
-            throw Exception("${provider.label}: HTTP $code — ${errorText(body)}")
-        }
-        val text = when (provider.kind) {
-            ProviderKind.OPENAI,
-            ProviderKind.DEEPSEEK,
-            ProviderKind.NVIDIA,
-            ProviderKind.CUSTOM_OPENAI,
-            -> parseOpenAi(body)
-            ProviderKind.CLAUDE -> parseClaude(body)
-            ProviderKind.GEMINI -> parseGemini(body)
-        }
-        if (text.isBlank()) {
-            throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
-        }
-        return text
     }
+
+    private suspend fun executeCall(request: Request): Triple<Int, String, Long?> =
+        suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(e))
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        response.use { r ->
+                            val code = r.code
+                            val body = r.body?.string() ?: ""
+                            val retryAfter = r.header("Retry-After")
+                                ?.toLongOrNull()
+                                ?.times(1000L)
+                            if (cont.isActive) {
+                                cont.resumeWith(Result.success(Triple(code, body, retryAfter)))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (cont.isActive) {
+                            cont.resumeWith(Result.failure(e))
+                        }
+                    }
+                }
+            })
+        }
+
+    private fun backoffMs(attempt: Int): Long =
+        min(15_000L, 1_000L shl attempt.coerceIn(0, 4)) +
+            Random.nextLong(0L, 400L)
 
     private fun openAiVision(
         url: String,

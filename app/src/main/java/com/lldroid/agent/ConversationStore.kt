@@ -20,6 +20,9 @@ object ConversationStore {
     private const val MAX_TEXT = 4000
     private const val MAX_THINKING = 1200
     private const val MAX_CONVERSATIONS = 50
+    private const val MAX_QUEUE = 20
+    private const val MAX_QUEUE_TEXT = 4000
+    private const val MAX_DRAFT = 4000
     private const val TMP_MAX_AGE_MS = 60 * 60 * 1000L
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "conversations")
@@ -98,6 +101,7 @@ object ConversationStore {
                         parts = parseParts(m),
                         streaming = false,
                         createdAt = m.optLong("ts", 0L),
+                        status = parseStatus(m.optString("status", "DONE")),
                     ),
                 )
             }
@@ -110,12 +114,30 @@ object ConversationStore {
             val seen = mutableSetOf<Long>()
             var max = cleaned.maxOfOrNull { it.id } ?: 0L
             cleaned.forEachIndexed { i, m -> if (!seen.add(m.id)) cleaned[i] = m.copy(id = ++max) }
+            val queued = mutableListOf<QueuedMessage>()
+            o.optJSONArray("queued")?.let { queueArr ->
+                for (i in 0 until queueArr.length()) {
+                    val q = queueArr.optJSONObject(i) ?: continue
+                    val text = q.optString("text", "").take(MAX_QUEUE_TEXT)
+                    if (text.isBlank()) continue
+                    queued.add(
+                        QueuedMessage(
+                            id = q.optLong("id", i.toLong()),
+                            text = text,
+                            createdAt = q.optLong("createdAt", 0L),
+                        ),
+                    )
+                }
+            }
             Conversation(
                 id = o.optString("id", id),
                 title = o.optString("title", ""),
                 createdAt = o.optLong("createdAt", 0L),
                 updatedAt = o.optLong("updatedAt", 0L),
                 messages = cleaned.takeLast(MAX_MESSAGES),
+                queued = queued.takeLast(MAX_QUEUE),
+                draft = o.optString("draft", "").take(MAX_DRAFT),
+                titleGenerated = o.optBoolean("titleGenerated", false),
             )
         } catch (e: Exception) {
             Log.w(TAG, "conv load failed: $id ${e.message}")
@@ -154,7 +176,17 @@ object ConversationStore {
                         .put("id", m.id)
                         .put("role", m.role.name)
                         .put("ts", m.createdAt)
+                        .put("status", m.status.name)
                         .put("parts", partsArr),
+                )
+            }
+            val queuedArr = JSONArray()
+            for (q in conv.queued.takeLast(MAX_QUEUE)) {
+                queuedArr.put(
+                    JSONObject()
+                        .put("id", q.id)
+                        .put("text", q.text.take(MAX_QUEUE_TEXT))
+                        .put("createdAt", q.createdAt),
                 )
             }
             val tmp = File(dir(ctx), "${conv.id}.${System.nanoTime()}.tmp")
@@ -166,6 +198,9 @@ object ConversationStore {
                     .put("updatedAt", conv.updatedAt)
                     .put("hasUser", hasUser)
                     .put("messages", arr)
+                    .put("queued", queuedArr)
+                    .put("draft", conv.draft.take(MAX_DRAFT))
+                    .put("titleGenerated", conv.titleGenerated)
                     .toString(),
             )
             if (!tmp.renameTo(File(dir(ctx), "${conv.id}.json"))) {
@@ -231,6 +266,12 @@ object ConversationStore {
         } catch (e: Exception) {
             Log.w(TAG, "legacy migrate failed: ${e.message}")
         }
+    }
+
+    private fun parseStatus(raw: String): MessageStatus = try {
+        MessageStatus.valueOf(raw)
+    } catch (_: Exception) {
+        MessageStatus.DONE
     }
 
     private fun parseParts(o: JSONObject): List<ChatPart> {

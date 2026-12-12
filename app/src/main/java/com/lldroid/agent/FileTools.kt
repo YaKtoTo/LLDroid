@@ -14,8 +14,8 @@ import java.util.Locale
  * приложения и общего хранилища (/sdcard, /storage/emulated/0).
  */
 object FileTools {
-    private const val MAX_WRITE_CHARS = 200_000
-    private const val MAX_READ_BYTES = 1_000_000L
+    private const val MAX_WRITE_CHARS = 1_000_000
+    private const val MAX_READ_BYTES = 4_000_000L
 
     fun list(path: String, recursive: Boolean = false, maxEntries: Int = 500): String {
         val dir = resolve(path)
@@ -59,12 +59,13 @@ object FileTools {
             if (lines.isEmpty()) "(empty)" else lines.joinToString("\n") + truncated
     }
 
-    fun read(path: String, maxChars: Int = 8000): String {
+    fun read(path: String, maxChars: Int = 8000, offsetChars: Int = 0): String {
         val file = resolve(path) ?: return "ERROR: Path is not allowed: $path"
         if (!file.exists()) return "ERROR: File does not exist: $path"
         if (!file.isFile) return "ERROR: Not a file: $path"
         if (file.length() > MAX_READ_BYTES) {
-            return "ERROR: File is too large (${file.length()} bytes; limit $MAX_READ_BYTES)"
+            return "ERROR: File is too large (${file.length()} bytes; limit $MAX_READ_BYTES). " +
+                "Use file_grep or file_tail."
         }
         return try {
             val bytes = file.readBytes()
@@ -72,14 +73,74 @@ object FileTools {
                 return "ERROR: Binary file, not shown: $path (${bytes.size} bytes)"
             }
             val text = bytes.toString(Charsets.UTF_8)
-            val limit = maxChars.coerceIn(100, 20000)
-            if (text.length > limit) {
-                text.take(limit) + "\n...[truncated at $limit chars]"
+            val start = offsetChars.coerceIn(0, text.length)
+            val limit = maxChars.coerceIn(100, 50_000)
+            val slice = text.substring(start, minOf(text.length, start + limit))
+            val header = if (start > 0) "[offset $start of ${text.length} chars]\n" else ""
+            val tail = if (start + limit < text.length) {
+                "\n...[truncated at $limit chars; next offset=${start + limit}]"
             } else {
-                text
+                ""
             }
+            header + slice + tail
         } catch (e: Exception) {
             "ERROR: Read failed: ${e.message}"
+        }
+    }
+
+    fun grep(
+        path: String,
+        pattern: String,
+        ignoreCase: Boolean = true,
+        maxMatches: Int = 200,
+    ): String {
+        val file = resolve(path) ?: return "ERROR: Path is not allowed: $path"
+        if (!file.exists() || !file.isFile) return "ERROR: Not a file: $path"
+        if (file.length() > MAX_READ_BYTES) {
+            return "ERROR: File is too large (${file.length()} bytes; limit $MAX_READ_BYTES)"
+        }
+        if (pattern.isBlank()) return "ERROR: pattern is empty"
+        return try {
+            val regex = Regex(
+                pattern,
+                if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet(),
+            )
+            val limit = maxMatches.coerceIn(1, 1000)
+            val out = StringBuilder()
+            var matches = 0
+            file.useLines { lines ->
+                lines.forEachIndexed { index, line ->
+                    if (matches >= limit) return@forEachIndexed
+                    if (regex.containsMatchIn(line)) {
+                        matches++
+                        out.append(index + 1).append(": ").append(line.take(500)).append('\n')
+                    }
+                }
+            }
+            if (matches == 0) {
+                "No matches for \"$pattern\" in ${file.absolutePath}"
+            } else {
+                "Matches: $matches${if (matches >= limit) " (truncated)" else ""}\n$out"
+            }
+        } catch (e: Exception) {
+            "ERROR: grep failed: ${e.message}"
+        }
+    }
+
+    fun tail(path: String, lines: Int = 200): String {
+        val file = resolve(path) ?: return "ERROR: Path is not allowed: $path"
+        if (!file.exists() || !file.isFile) return "ERROR: Not a file: $path"
+        if (file.length() > MAX_READ_BYTES) {
+            return "ERROR: File is too large (${file.length()} bytes; limit $MAX_READ_BYTES)"
+        }
+        val count = lines.coerceIn(1, 2000)
+        return try {
+            val all = file.readLines()
+            val tail = all.takeLast(count)
+            "Last ${tail.size} of ${all.size} lines (${file.absolutePath}):\n" +
+                tail.joinToString("\n") { it.take(1000) }
+        } catch (e: Exception) {
+            "ERROR: tail failed: ${e.message}"
         }
     }
 

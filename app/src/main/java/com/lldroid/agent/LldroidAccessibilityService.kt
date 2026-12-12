@@ -1,6 +1,7 @@
 package com.lldroid.agent
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.ValueAnimator
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -21,9 +22,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.ProgressBar
+import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.lldroid.agent.connector.ConnectorRedaction
@@ -177,7 +176,12 @@ class LldroidAccessibilityService : AccessibilityService() {
                 }
                 val label = text.ifBlank { desc.ifBlank { rid } }
                 val r = if (rid.isNotEmpty()) " #$rid" else ""
-                sb.appendLine("[${idx[0]}] $type \"${label.take(45)}\"$r @ ($cx,$cy)")
+                val state = if (node.isCheckable) {
+                    if (node.isChecked) " [ON]" else " [OFF]"
+                } else {
+                    ""
+                }
+                sb.appendLine("[${idx[0]}] $type \"${label.take(45)}\"$r$state @ ($cx,$cy)")
                 idx[0]++
             }
             for (i in 0 until node.childCount) {
@@ -187,6 +191,168 @@ class LldroidAccessibilityService : AccessibilityService() {
                 if (idx[0] >= 35) return
             }
         }
+    }
+
+    /** Тап по элементу дерева: индекс из снимка, текст или resource-id. */
+    fun clickUiElement(nodeIndex: Int?, label: String?, rid: String?): Boolean =
+        withUiElement(nodeIndex, label, rid, requireEditable = false) { node ->
+            var target: AccessibilityNodeInfo? = node
+            var depth = 0
+            while (target != null && !target.isClickable && depth < 8) {
+                target = target.parent
+                depth++
+            }
+            val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            if (clicked) true else tapElementBounds(node)
+        }
+
+    /** Ввод текста через ACTION_SET_TEXT, без IME и буфера обмена. */
+    fun setUiElementText(
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        value: String,
+    ): Boolean = withUiElement(nodeIndex, label, rid, requireEditable = true) { node ->
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = android.os.Bundle().apply {
+            putCharSequence(
+                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                value,
+            )
+        }
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /** Скролл конкретного элемента, а не всего экрана. */
+    fun scrollUiElement(
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        forward: Boolean,
+    ): Boolean = withUiElement(nodeIndex, label, rid, requireEditable = false) { node ->
+        node.performAction(
+            if (forward) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            },
+        )
+    }
+
+    private fun withUiElement(
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        requireEditable: Boolean,
+        block: (AccessibilityNodeInfo) -> Boolean,
+    ): Boolean {
+        val root = rootInActiveWindow ?: return false
+        try {
+            var node = findUiElement(
+                root,
+                nodeIndex,
+                label,
+                rid,
+                requireEditable,
+                lenient = false,
+            )
+            if (node == null && nodeIndex != null) {
+                node = findUiElement(
+                    root,
+                    nodeIndex,
+                    label,
+                    rid,
+                    requireEditable,
+                    lenient = true,
+                )
+            }
+            if (node == null) return false
+            return block(node)
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun findUiElement(
+        root: AccessibilityNodeInfo,
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        requireEditable: Boolean,
+        lenient: Boolean,
+    ): AccessibilityNodeInfo? = findUiElementRec(
+        root,
+        intArrayOf(0),
+        nodeIndex,
+        label,
+        rid,
+        requireEditable,
+        lenient,
+    )
+
+    private fun findUiElementRec(
+        node: AccessibilityNodeInfo,
+        counter: IntArray,
+        nodeIndex: Int?,
+        label: String?,
+        rid: String?,
+        requireEditable: Boolean,
+        lenient: Boolean,
+    ): AccessibilityNodeInfo? {
+        if (counter[0] >= 35) return null
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (inOverlay(rect)) return null
+        val sensitive = ConnectorRedaction.isSensitive(node.toConnectorFieldHints())
+        val text = ConnectorRedaction.text(sensitive, node.text?.toString())
+        val desc = ConnectorRedaction.text(sensitive, node.contentDescription?.toString())
+        val nodeRid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+        val strict = node.isClickable || node.isEditable ||
+            text.isNotEmpty() || desc.isNotEmpty()
+        val extra = lenient && (node.isScrollable || nodeRid.isNotEmpty())
+        if (strict || extra) {
+            val index = counter[0]++
+            val nodeLabel = text.ifBlank { desc.ifBlank { nodeRid } }
+            val matches = when {
+                nodeIndex != null -> index == nodeIndex
+                rid != null -> nodeRid.equals(rid, ignoreCase = true)
+                label != null -> nodeLabel.equals(label, ignoreCase = true) ||
+                    text.contains(label, ignoreCase = true) ||
+                    desc.contains(label, ignoreCase = true)
+                else -> false
+            }
+            if (matches && (!requireEditable || node.isEditable)) return node
+        }
+        for (i in 0 until node.childCount) {
+            if (counter[0] >= 35) return null
+            val child = node.getChild(i) ?: continue
+            val found = findUiElementRec(
+                child,
+                counter,
+                nodeIndex,
+                label,
+                rid,
+                requireEditable,
+                lenient,
+            )
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun tapElementBounds(node: AccessibilityNodeInfo): Boolean {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() <= 0 || rect.height() <= 0) return false
+        val path = android.graphics.Path().apply {
+            moveTo(rect.centerX().toFloat(), rect.centerY().toFloat())
+        }
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(
+                android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 1),
+            )
+            .build()
+        return dispatchGesture(gesture, null, null)
     }
 
     fun takeScreenshotBitmap(callback: (Bitmap?) -> Unit) {
@@ -236,15 +402,16 @@ class LldroidAccessibilityService : AccessibilityService() {
     private var agentJob: Job? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var bubbleView: View? = null
-    private var bubbleSpinner: ProgressBar? = null
-    private var bubbleHideTask: Runnable? = null
-    private var bubbleHintShown = false
+    private var bubbleView: OverlayBubble? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var bubbleWm: WindowManager? = null
+    private var bubbleMoveAnimator: ValueAnimator? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         SettingsManager.init(applicationContext)
+        MemoryStore.init(applicationContext)
         AgentSession.init(this)
         createNotificationChannel()
     }
@@ -275,10 +442,16 @@ class LldroidAccessibilityService : AccessibilityService() {
                     val result = AgentCore.execute(task, history) { event ->
                         launch(Dispatchers.Main) { applyEvent(agentId, event) }
                     }
-                    launch(Dispatchers.Main) { finishOk(agentId, result) }
+                    launch(Dispatchers.Main) { finishOk(agentId, result, success = true) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     launch(Dispatchers.Main) {
-                        finishOk(agentId, AppText.f("Ошибка: {0}", e.message ?: "?"))
+                        finishOk(
+                            agentId,
+                            AppText.f("Ошибка: {0}", e.message ?: "?"),
+                            success = false,
+                        )
                     }
                 } finally {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -304,24 +477,60 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun finishOk(agentId: Long, result: String) {
+    private fun finishOk(agentId: Long, result: String, success: Boolean = true) {
+        if (!success) {
+            AgentSession.finishError(agentId, result)
+            setBubbleRunning(false)
+            setBubbleCompleted(false)
+            Toast.makeText(this, AppText.t("Ошибка"), Toast.LENGTH_SHORT).show()
+            vibrateShort()
+            return
+        }
         AgentSession.finishRun(agentId, result)
+        val task = AgentSession.messages
+            .lastOrNull { it.role == ChatRole.USER }
+            ?.plainText()
+            .orEmpty()
+        if (task.isNotBlank()) {
+            AgentSession.maybeGenerateTitle(task, result)
+        }
         setBubbleRunning(false)
+        setBubbleCompleted(true)
         Toast.makeText(this, AppText.t("Готово"), Toast.LENGTH_SHORT).show()
         vibrateShort()
-        scheduleBubbleHide(8000L)
+        maybeStartNextQueued()
     }
 
-    fun stopAgent() {
+    /** После успешного run запускает следующее сообщение из очереди. */
+    private fun maybeStartNextQueued() {
+        if (AgentSession.isRunning || AgentSession.queue.isEmpty()) return
+        val next = AgentSession.takeNextQueued() ?: return
+        mainHandler.postDelayed({
+            if (AgentSession.isRunning) {
+                AgentSession.requeueFront(next)
+            } else {
+                runAgent(next.text, AgentSession.historyForLlm())
+            }
+        }, 350L)
+    }
+
+    fun stopAgent(startText: String? = null) {
         val wasRunning = AgentSession.isRunning
         agentJob?.cancel()
-        AgentSession.markStopped(AppText.t("Остановлено пользователем"))
         if (wasRunning) {
+            AgentSession.markStopped(AppText.t("Остановлено пользователем"))
             Toast.makeText(this, AppText.t("Агент остановлен"), Toast.LENGTH_SHORT).show()
         }
         setBubbleRunning(false)
-        scheduleBubbleHide(4000L)
+        setBubbleCompleted(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        if (startText != null) {
+            mainHandler.postDelayed({
+                if (!AgentSession.isRunning) {
+                    runAgent(startText, AgentSession.historyForLlm())
+                }
+            }, 350L)
+        }
     }
 
     private fun startForegroundNotification(text: String) {
@@ -355,100 +564,165 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    fun refreshBubbleVisibility() {
+        if (!SettingsManager.bubbleEnabled) {
+            hideBubble()
+        } else {
+            showBubble()
+            setBubbleRunning(AgentSession.isRunning)
+        }
+    }
+
     private fun showBubble() {
-        bubbleHideTask?.let { mainHandler.removeCallbacks(it); bubbleHideTask = null }
+        if (!SettingsManager.bubbleEnabled) return
         if (bubbleView != null) {
-            setBubbleRunning(true)
+            setBubbleRunning(AgentSession.isRunning)
             return
         }
         val wm = getSystemService(WindowManager::class.java) ?: return
-        val size = dp(56)
-        val frame = FrameLayout(this)
-        val bg = android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(0xCC111418.toInt())
-            setStroke(dp(2), 0xFF5B8CFF.toInt())
-        }
-        frame.background = bg
-        val logo = ImageView(this).apply {
-            setImageResource(R.drawable.logo)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-        }
-        val logoSize = dp(40)
-        frame.addView(logo, FrameLayout.LayoutParams(logoSize, logoSize, Gravity.CENTER))
-        val spinner = ProgressBar(this).apply { isIndeterminate = true }
-        frame.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
-        bubbleSpinner = spinner
-        val margin = dp(16)
-        val bottom = dp(96)
+        val size = dp(72)
+        val view = OverlayBubble(this, object : OverlayBubble.Listener {
+            override fun onOpen() {
+                try {
+                    startActivity(
+                        Intent(this@LldroidAccessibilityService, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                } catch (_: Exception) {}
+            }
+
+            override fun onStop() {
+                stopAgent()
+            }
+
+            override fun onDismiss() {
+                SettingsManager.bubbleEnabled = false
+                hideBubble()
+                Toast.makeText(
+                    this@LldroidAccessibilityService,
+                    AppText.t("Индикатор скрыт. Включите его в настройках."),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+
+            override fun onDragBy(dx: Float, dy: Float) = moveBubbleBy(dx, dy)
+
+            override fun onDragEnd() = snapBubbleToEdge()
+        })
+        val dm = resources.displayMetrics
         val params = WindowManager.LayoutParams(
             size, size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            x = margin
-            y = bottom
+            gravity = Gravity.TOP or Gravity.START
+            x = SettingsManager.bubbleX.takeIf { it >= 0 }
+                ?.coerceIn(0, dm.widthPixels - size)
+                ?: (dm.widthPixels - size - dp(8))
+            y = SettingsManager.bubbleY.takeIf { it >= 0 }
+                ?.coerceIn(dp(24), dm.heightPixels - size - dp(24))
+                ?: (dm.heightPixels - size - dp(120))
         }
         try {
-            wm.addView(frame, params)
+            wm.addView(view, params)
         } catch (e: Exception) {
             Log.w("LLDroid", "bubble add failed: ${e.message}")
             return
         }
-        bubbleView = frame
+        bubbleView = view
+        bubbleParams = params
+        bubbleWm = wm
+        updateOverlayRect()
+        setBubbleRunning(AgentSession.isRunning)
+    }
+
+    private fun moveBubbleBy(dx: Float, dy: Float) {
+        val view = bubbleView ?: return
+        val params = bubbleParams ?: return
+        val wm = bubbleWm ?: return
         val dm = resources.displayMetrics
-        val pad = dp(12)
-        overlayRect = Rect(
-            dm.widthPixels - margin - size - pad,
-            dm.heightPixels - bottom - size - pad,
-            dm.widthPixels - margin + pad,
-            dm.heightPixels - bottom + pad,
+        val w = if (view.width > 0) view.width else dp(72)
+        val h = if (view.height > 0) view.height else dp(72)
+        params.x = (params.x + dx.toInt()).coerceIn(0, (dm.widthPixels - w).coerceAtLeast(0))
+        params.y = (params.y + dy.toInt()).coerceIn(
+            dp(24),
+            (dm.heightPixels - h - dp(24)).coerceAtLeast(dp(24)),
         )
-        frame.setOnClickListener {
-            try {
-                startActivity(
-                    Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            } catch (_: Exception) {}
-            hideBubble()
+        try {
+            wm.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+        updateOverlayRect()
+    }
+
+    private fun snapBubbleToEdge() {
+        val view = bubbleView ?: return
+        val params = bubbleParams ?: return
+        val wm = bubbleWm ?: return
+        val dm = resources.displayMetrics
+        val margin = dp(8)
+        val targetX = if (params.x + view.width / 2 < dm.widthPixels / 2) {
+            margin
+        } else {
+            (dm.widthPixels - view.width - margin).coerceAtLeast(margin)
         }
-        frame.setOnLongClickListener {
-            stopAgent()
-            true
+        val startX = params.x
+        bubbleMoveAnimator?.cancel()
+        bubbleMoveAnimator = ValueAnimator.ofInt(startX, targetX).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                params.x = it.animatedValue as Int
+                try {
+                    wm.updateViewLayout(view, params)
+                } catch (_: Exception) {}
+                updateOverlayRect()
+            }
+            start()
         }
-        if (!bubbleHintShown) {
-            bubbleHintShown = true
-            Toast.makeText(
-                this,
-                AppText.t("Тап — чат, долгое нажатие — стоп"),
-                Toast.LENGTH_LONG,
-            ).show()
+        SettingsManager.bubbleX = targetX
+        SettingsManager.bubbleY = params.y
+    }
+
+    private fun updateOverlayRect() {
+        val view = bubbleView
+        val params = bubbleParams
+        if (view == null || params == null) {
+            overlayRect = null
+            return
         }
-        setBubbleRunning(true)
+        val w = if (view.width > 0) view.width else dp(72)
+        val h = if (view.height > 0) view.height else dp(72)
+        val pad = dp(6)
+        overlayRect = Rect(
+            params.x - pad,
+            params.y - pad,
+            params.x + w + pad,
+            params.y + h + pad,
+        )
     }
 
     private fun setBubbleRunning(running: Boolean) {
-        bubbleSpinner?.visibility = if (running) View.VISIBLE else View.GONE
+        bubbleView?.running = running
+        if (running) bubbleView?.completed = false
     }
 
-    private fun scheduleBubbleHide(delayMs: Long) {
-        bubbleHideTask?.let { mainHandler.removeCallbacks(it) }
-        val task = Runnable { hideBubble() }
-        bubbleHideTask = task
-        mainHandler.postDelayed(task, delayMs)
+    private fun setBubbleCompleted(completed: Boolean) {
+        bubbleView?.completed = completed
     }
 
     private fun hideBubble() {
-        bubbleHideTask?.let { mainHandler.removeCallbacks(it); bubbleHideTask = null }
+        bubbleMoveAnimator?.cancel()
+        bubbleMoveAnimator = null
         val view = bubbleView ?: return
+        val wm = bubbleWm
         bubbleView = null
-        bubbleSpinner = null
+        bubbleParams = null
+        bubbleWm = null
         overlayRect = null
         try {
-            getSystemService(WindowManager::class.java)?.removeView(view)
+            wm?.removeView(view)
         } catch (_: Exception) {}
     }
 

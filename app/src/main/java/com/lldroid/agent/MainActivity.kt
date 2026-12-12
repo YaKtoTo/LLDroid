@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SettingsManager.init(applicationContext)
+        MemoryStore.init(applicationContext)
         AgentSession.init(applicationContext)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -161,7 +162,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class OverlayScreen { SETTINGS, CHATS, LICENSES, TERMINAL }
+enum class OverlayScreen { SETTINGS, CHATS, LICENSES, TERMINAL, MEMORY }
 
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
@@ -282,6 +283,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                         OverlayScreen.SETTINGS -> SettingsScreen(
                             onBack = { pop() },
                             onLicenses = { push(OverlayScreen.LICENSES) },
+                            onMemory = { push(OverlayScreen.MEMORY) },
                         )
                         OverlayScreen.CHATS -> ChatsScreen(
                             onBack = { pop() },
@@ -289,6 +291,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                         )
                         OverlayScreen.LICENSES -> LicensesScreen(onBack = { pop() })
                         OverlayScreen.TERMINAL -> TerminalScreen(onBack = { pop() })
+                        OverlayScreen.MEMORY -> MemoryScreen(onBack = { pop() })
                     }
                 }
                 if (!isTop) {
@@ -338,13 +341,18 @@ fun MainScreen(
     onEnableAccessibility: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val hapticView = LocalView.current
     LaunchedEffect(Unit) { AgentSession.init(ctx) }
     val messages = AgentSession.messages
     val isRunning = AgentSession.isRunning
-    var input by remember { mutableStateOf("") }
+    val queued = AgentSession.queue
+    var input by remember(AgentSession.currentId) { mutableStateOf(AgentSession.draft) }
     val agentManager = remember(ctx) { AgentManager(ctx) }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var stickToBottom by remember { mutableStateOf(true) }
+    var unread by remember { mutableIntStateOf(0) }
+    var lastSeen by remember { mutableIntStateOf(messages.size) }
 
     suspend fun scrollToBottom(animate: Boolean) {
         if (messages.isEmpty()) return
@@ -360,6 +368,8 @@ fun MainScreen(
     LaunchedEffect(AgentSession.currentId) {
         // Новый чат — сразу вниз, затем следим за стримингом.
         stickToBottom = true
+        unread = 0
+        lastSeen = messages.size
         scrollToBottom(animate = false)
         coroutineScope {
             launch {
@@ -377,7 +387,13 @@ fun MainScreen(
                     }
                     Triple(messages.size, messages.lastOrNull()?.parts?.size ?: 0, tailLen)
                 }.collect {
-                    if (stickToBottom) scrollToBottom(animate = true)
+                    if (stickToBottom) {
+                        lastSeen = messages.size
+                        unread = 0
+                        scrollToBottom(animate = true)
+                    } else {
+                        unread = (messages.size - lastSeen).coerceAtLeast(0)
+                    }
                 }
             }
         }
@@ -385,9 +401,20 @@ fun MainScreen(
 
     fun send() {
         val text = input.trim()
-        if (text.isEmpty() || AgentSession.isRunning) return
+        if (text.isEmpty()) return
         input = ""
-        agentManager.runTask(text, AgentSession.historyForLlm())
+        AgentSession.updateDraft("")
+        when {
+            AgentSession.isRunning -> {
+                AgentSession.enqueue(text)
+                Haptics.tick(hapticView)
+            }
+            AgentSession.queue.isNotEmpty() -> {
+                AgentSession.enqueue(text)
+                agentManager.startQueue()
+            }
+            else -> agentManager.runTask(text, AgentSession.historyForLlm())
+        }
     }
 
     Scaffold(
@@ -475,17 +502,49 @@ fun MainScreen(
                 }
             }
 
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items(messages, key = { "${AgentSession.currentId}_${it.id}" }) { msg ->
-                    ChatBubble(msg)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(messages, key = { "${AgentSession.currentId}_${it.id}" }) { msg ->
+                        ChatBubble(msg)
+                    }
                 }
+                if (!stickToBottom) {
+                    BadgedBox(
+                        badge = {
+                            if (unread > 0) {
+                                Badge { Text(unread.toString()) }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                stickToBottom = true
+                                scope.launch { scrollToBottom(animate = true) }
+                            },
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = AppText.t("Вниз"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (queued.isNotEmpty()) {
+                QueuePanel(agentManager)
             }
 
             Row(
@@ -495,59 +554,127 @@ fun MainScreen(
             ) {
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it },
+                    onValueChange = {
+                        input = it
+                        AgentSession.updateDraft(it)
+                    },
                     modifier = Modifier.weight(1f),
                     label = { Text(AppText.t("Сообщение…")) },
-                    enabled = !isRunning,
                     singleLine = false,
                     minLines = 1,
                     maxLines = 6,
                     shape = RoundedCornerShape(24.dp),
                 )
-                AnimatedContent(
-                    targetState = isRunning,
-                    transitionSpec = {
-                        (fadeIn(tween(120)) + scaleIn(initialScale = 0.8f)) togetherWith
-                            (fadeOut(tween(90)) + scaleOut(targetScale = 0.8f))
-                    },
-                    label = "composer-send",
-                ) { running ->
-                    if (running) {
-                        FilledIconButton(
-                            onClick = { agentManager.stop() },
-                            shape = CircleShape,
+                if (isRunning) {
+                    FilledIconButton(
+                        onClick = { agentManager.stop() },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                contentDescription = AppText.t("Остановить")
+                            },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .size(52.dp)
-                                .semantics {
-                                    contentDescription = AppText.t("Остановить")
-                                },
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(MaterialTheme.colorScheme.onErrorContainer),
-                            )
-                        }
-                    } else {
-                        FilledIconButton(
-                            onClick = { send() },
-                            enabled = input.isNotBlank(),
-                            shape = CircleShape,
-                            modifier = Modifier.size(52.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = AppText.t("Отправить"),
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
+                                .size(14.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.onErrorContainer),
+                        )
                     }
                 }
+                if (!isRunning || input.isNotBlank()) {
+                    FilledIconButton(
+                        onClick = { send() },
+                        enabled = input.isNotBlank(),
+                        shape = CircleShape,
+                        modifier = Modifier.size(52.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = if (isRunning) {
+                                AppText.t("В очередь")
+                            } else {
+                                AppText.t("Отправить")
+                            },
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueuePanel(agentManager: AgentManager) {
+    val queue = AgentSession.queue
+    if (queue.isEmpty()) return
+    val isRunning = AgentSession.isRunning
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    AppText.f("В очереди: {0}", queue.size),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!isRunning) {
+                    TextButton(onClick = { agentManager.startQueue() }) {
+                        Text(AppText.t("Отправить"))
+                    }
+                }
+                TextButton(onClick = { AgentSession.clearQueue() }) {
+                    Text(AppText.t("Очистить"))
+                }
+            }
+            queue.take(4).forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.text.replace('\n', ' ').take(90),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    TextButton(
+                        onClick = { agentManager.sendQueuedNow(item.id) },
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text(
+                            AppText.t("Сейчас"),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    TextButton(
+                        onClick = { AgentSession.removeQueued(item.id) },
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text("×", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+            if (queue.size > 4) {
+                Text(
+                    AppText.f("ещё {0}", queue.size - 4),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -795,9 +922,9 @@ fun ActivityBlockView(block: ActivityBlock) {
 fun ChatBubble(msg: ChatMessage) {
     when (msg.role) {
         ChatRole.USER -> {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalAlignment = Alignment.End,
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -812,6 +939,7 @@ fun ChatBubble(msg: ChatMessage) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+                MessageFooter(msg)
             }
         }
         ChatRole.AGENT -> {
@@ -849,15 +977,38 @@ fun ChatBubble(msg: ChatMessage) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                if (!msg.streaming && msg.plainText().isNotBlank()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        MessageActions(msg)
-                    }
-                }
+                MessageFooter(msg)
             }
+        }
+    }
+}
+
+@Composable
+private fun MessageFooter(msg: ChatMessage) {
+    if (msg.streaming) return
+    val status = when (msg.status) {
+        MessageStatus.ERROR -> AppText.t("Ошибка")
+        MessageStatus.STOPPED -> AppText.t("Остановлено")
+        else -> null
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (status != null) {
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (msg.status == MessageStatus.ERROR) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        if (msg.plainText().isNotBlank()) {
+            MessageActions(msg)
         }
     }
 }
@@ -866,6 +1017,10 @@ fun ChatBubble(msg: ChatMessage) {
 private fun MessageActions(msg: ChatMessage) {
     var expanded by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
+    val view = LocalView.current
+    val agentManager = remember(ctx) { AgentManager(ctx) }
+    val isLastAgent = msg.role == ChatRole.AGENT && msg.id != 0L &&
+        AgentSession.messages.lastOrNull { it.role == ChatRole.AGENT }?.id == msg.id
     Box {
         IconButton(
             onClick = { expanded = true },
@@ -887,8 +1042,19 @@ private fun MessageActions(msg: ChatMessage) {
                 onClick = {
                     expanded = false
                     copyMessage(ctx, msg)
+                    Haptics.tick(view)
                 },
             )
+            if (isLastAgent) {
+                DropdownMenuItem(
+                    text = { Text(AppText.t("Повторить")) },
+                    onClick = {
+                        expanded = false
+                        Haptics.tick(view)
+                        agentManager.retry(msg.id)
+                    },
+                )
+            }
         }
     }
 }
@@ -907,7 +1073,11 @@ private fun copyMessage(context: Context, msg: ChatMessage) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onLicenses: () -> Unit,
+    onMemory: () -> Unit,
+) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -1500,6 +1670,81 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
                 } else null,
             )
 
+            Spacer(modifier = Modifier.height(16.dp))
+
+            HorizontalDivider()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                AppText.t("Интерфейс"),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            var bubbleEnabled by remember {
+                mutableStateOf(SettingsManager.bubbleEnabled)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        AppText.t("Плавающий индикатор"),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        AppText.t(
+                            "Круглая кнопка поверх приложений: тап — чат, " +
+                                "перетаскивание — смена места, × — скрыть.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = bubbleEnabled,
+                    onCheckedChange = {
+                        bubbleEnabled = it
+                        SettingsManager.bubbleEnabled = it
+                        LldroidAccessibilityService.instance?.refreshBubbleVisibility()
+                        Haptics.tick(hapticView)
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            var allowLocalWeb by remember {
+                mutableStateOf(SettingsManager.allowLocalWeb)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        AppText.t("Разрешить localhost и LAN"),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        AppText.t(
+                            "webfetch сможет открывать локальные dev-серверы " +
+                                "(127.0.0.1, 192.168.x.x). Включайте осознанно.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = allowLocalWeb,
+                    onCheckedChange = {
+                        allowLocalWeb = it
+                        SettingsManager.allowLocalWeb = it
+                        Haptics.tick(hapticView)
+                    },
+                )
+            }
+
             DebianSettingsSection()
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -1519,6 +1764,15 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
             )
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onMemory,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(AppText.t("Память"))
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
                 onClick = onLicenses,
