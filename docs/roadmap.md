@@ -5,7 +5,7 @@
 ## Текущее состояние
 
 - **Android-приложение** — основной продукт: собственный agent loop на Kotlin, Accessibility API, инструменты зрения, файлы, shell, веб-поиск и Markdown.
-- **Python-ядро** — независимый CLI для управления телефоном с ПК через ADB/Termux; 144 теста.
+- **Python-ядро** — независимый CLI для управления телефоном с ПК через ADB/Termux; 147 тестов.
 - **Коннектор LACP** — open source host-адаптер для внешних агентов: WSS/JSON-RPC, pairing, Keystore-токен, Python SDK и CLI.
 - **CI** — Android (сборка + JVM-тесты), Python core и Connector SDK на GitHub Actions.
 - **Лицензия** — Apache-2.0.

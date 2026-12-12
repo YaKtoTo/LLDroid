@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -193,17 +194,32 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Пакет активного окна без построения полного XML-дерева. */
+    fun getCurrentPackage(): String {
+        val root = rootInActiveWindow ?: return ""
+        return try {
+            root.packageName?.toString().orEmpty()
+        } finally {
+            root.recycle()
+        }
+    }
+
     /** Тап по элементу дерева: индекс из снимка, текст или resource-id. */
     fun clickUiElement(nodeIndex: Int?, label: String?, rid: String?): Boolean =
         withUiElement(nodeIndex, label, rid, requireEditable = false) { node ->
+            val chain = mutableListOf<AccessibilityNodeInfo>()
             var target: AccessibilityNodeInfo? = node
             var depth = 0
             while (target != null && !target.isClickable && depth < 8) {
-                target = target.parent
+                val parent = target.parent ?: break
+                chain.add(parent)
+                target = parent
                 depth++
             }
             val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-            if (clicked) true else tapElementBounds(node)
+            val result = if (clicked) true else tapElementBounds(node)
+            chain.forEach { it.recycle() }
+            result
         }
 
     /** Ввод текста через ACTION_SET_TEXT, без IME и буфера обмена. */
@@ -267,7 +283,11 @@ class LldroidAccessibilityService : AccessibilityService() {
                 )
             }
             if (node == null) return false
-            return block(node)
+            return try {
+                block(node)
+            } finally {
+                node.recycle()
+            }
         } finally {
             root.recycle()
         }
@@ -336,6 +356,7 @@ class LldroidAccessibilityService : AccessibilityService() {
                 lenient,
             )
             if (found != null) return found
+            child.recycle()
         }
         return null
     }
@@ -400,12 +421,17 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var agentJob: Job? = null
+    private var runSeq = 0L
+    private var pendingStart: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var bubbleView: OverlayBubble? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleWm: WindowManager? = null
     private var bubbleMoveAnimator: ValueAnimator? = null
+    private var bubbleDismissedForRun = false
+    private var bubbleAccX = 0f
+    private var bubbleAccY = 0f
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -414,6 +440,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         MemoryStore.init(applicationContext)
         AgentSession.init(this)
         createNotificationChannel()
+        if (SettingsManager.bubbleEnabled) showBubble()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -424,37 +451,70 @@ class LldroidAccessibilityService : AccessibilityService() {
     fun runAgent(task: String, history: List<AgentCore.ChatTurn> = emptyList()) {
         AgentSession.init(this)
         mainHandler.post {
-            // Отмена и проверка — внутри Main-поста, иначе два быстрых вызова
-            // могут запустить два агента одновременно.
-            agentJob?.cancel()
-            AgentSession.addUserMessage(task)
-            val agentId = AgentSession.startRun(task)
-            showBubble()
-            agentJob = serviceScope.launch {
-                try {
-                    startForegroundNotification(
-                        AppText.f("Выполняется: {0}", task.take(60)),
-                    )
-                } catch (e: Exception) {
-                    Log.w("LLDroid", "startForeground failed: ${e.message}")
+            // Старый run должен полностью завершиться, иначе два цикла
+            // делят eventSink, lastTreeHash и foreground-уведомление.
+            val old = agentJob
+            if (old != null && old.isActive) {
+                old.cancel()
+                old.invokeOnCompletion {
+                    mainHandler.post { startAgentRun(task, history) }
                 }
-                try {
-                    val result = AgentCore.execute(task, history) { event ->
-                        launch(Dispatchers.Main) { applyEvent(agentId, event) }
-                    }
-                    launch(Dispatchers.Main) { finishOk(agentId, result, success = true) }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
+            } else {
+                startAgentRun(task, history)
+            }
+        }
+    }
+
+    private fun startAgentRun(task: String, history: List<AgentCore.ChatTurn>) {
+        if (AgentSession.isRunning) return
+        val runId = ++runSeq
+        AgentSession.addUserMessage(task)
+        val agentId = AgentSession.startRun(task)
+        bubbleDismissedForRun = false
+        showBubble()
+        agentJob = serviceScope.launch {
+            var success = false
+            try {
+                startForegroundNotification(
+                    AppText.f("Выполняется: {0}", task.take(60)),
+                )
+            } catch (e: Exception) {
+                Log.w("LLDroid", "startForeground failed: ${e.message}")
+            }
+            try {
+                val result = AgentCore.execute(task, history) { event ->
                     launch(Dispatchers.Main) {
+                        if (runId == runSeq) applyEvent(agentId, event)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    if (runId != runSeq) return@withContext
+                    if (result.startsWith(AgentCore.INCOMPLETE_PREFIX)) {
+                        finishIncomplete(
+                            agentId,
+                            result.removePrefix(AgentCore.INCOMPLETE_PREFIX),
+                        )
+                    } else {
+                        success = true
+                        finishOk(agentId, result, success = true)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    if (runId == runSeq) {
                         finishOk(
                             agentId,
                             AppText.f("Ошибка: {0}", e.message ?: "?"),
                             success = false,
                         )
                     }
-                } finally {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                }
+            } finally {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                if (success) {
+                    mainHandler.post { maybeStartNextQueued(runId) }
                 }
             }
         }
@@ -498,25 +558,49 @@ class LldroidAccessibilityService : AccessibilityService() {
         setBubbleCompleted(true)
         Toast.makeText(this, AppText.t("Готово"), Toast.LENGTH_SHORT).show()
         vibrateShort()
-        maybeStartNextQueued()
+    }
+
+    private fun finishIncomplete(agentId: Long, reason: String) {
+        AgentSession.finishIncomplete(agentId, reason)
+        setBubbleRunning(false)
+        setBubbleCompleted(false)
+        Toast.makeText(this, AppText.t("Не подтверждено"), Toast.LENGTH_SHORT).show()
+        vibrateShort()
     }
 
     /** После успешного run запускает следующее сообщение из очереди. */
-    private fun maybeStartNextQueued() {
+    private fun maybeStartNextQueued(runId: Long) {
+        if (runId != runSeq) return
         if (AgentSession.isRunning || AgentSession.queue.isEmpty()) return
         val next = AgentSession.takeNextQueued() ?: return
-        mainHandler.postDelayed({
-            if (AgentSession.isRunning) {
-                AgentSession.requeueFront(next)
-            } else {
-                runAgent(next.text, AgentSession.historyForLlm())
+        val conversationId = AgentSession.currentId
+        scheduleStart(350L) {
+            when {
+                AgentSession.currentId != conversationId -> AgentSession.requeueFront(next)
+                AgentSession.isRunning -> AgentSession.requeueFront(next)
+                else -> runAgent(next.text, AgentSession.historyForLlm())
             }
-        }, 350L)
+        }
+    }
+
+    private fun scheduleStart(delayMs: Long, block: () -> Unit) {
+        pendingStart?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            pendingStart = null
+            block()
+        }
+        pendingStart = runnable
+        mainHandler.postDelayed(runnable, delayMs)
     }
 
     fun stopAgent(startText: String? = null) {
+        pendingStart?.let {
+            mainHandler.removeCallbacks(it)
+            pendingStart = null
+        }
         val wasRunning = AgentSession.isRunning
-        agentJob?.cancel()
+        val old = agentJob
+        runSeq++
         if (wasRunning) {
             AgentSession.markStopped(AppText.t("Остановлено пользователем"))
             Toast.makeText(this, AppText.t("Агент остановлен"), Toast.LENGTH_SHORT).show()
@@ -525,11 +609,21 @@ class LldroidAccessibilityService : AccessibilityService() {
         setBubbleCompleted(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (startText != null) {
-            mainHandler.postDelayed({
-                if (!AgentSession.isRunning) {
-                    runAgent(startText, AgentSession.historyForLlm())
+            if (old != null && old.isActive) {
+                old.invokeOnCompletion {
+                    mainHandler.post {
+                        if (!AgentSession.isRunning) {
+                            runAgent(startText, AgentSession.historyForLlm())
+                        }
+                    }
                 }
-            }, 350L)
+            } else {
+                mainHandler.post {
+                    if (!AgentSession.isRunning) {
+                        runAgent(startText, AgentSession.historyForLlm())
+                    }
+                }
+            }
         }
     }
 
@@ -568,13 +662,14 @@ class LldroidAccessibilityService : AccessibilityService() {
         if (!SettingsManager.bubbleEnabled) {
             hideBubble()
         } else {
+            bubbleDismissedForRun = false
             showBubble()
             setBubbleRunning(AgentSession.isRunning)
         }
     }
 
     private fun showBubble() {
-        if (!SettingsManager.bubbleEnabled) return
+        if (!SettingsManager.bubbleEnabled || bubbleDismissedForRun) return
         if (bubbleView != null) {
             setBubbleRunning(AgentSession.isRunning)
             return
@@ -596,11 +691,12 @@ class LldroidAccessibilityService : AccessibilityService() {
             }
 
             override fun onDismiss() {
-                SettingsManager.bubbleEnabled = false
+                // Скрываем только до следующего запуска; навсегда — выключателем в настройках.
+                bubbleDismissedForRun = true
                 hideBubble()
                 Toast.makeText(
                     this@LldroidAccessibilityService,
-                    AppText.t("Индикатор скрыт. Включите его в настройках."),
+                    AppText.t("Индикатор скрыт до следующего запуска."),
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -645,8 +741,15 @@ class LldroidAccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val w = if (view.width > 0) view.width else dp(72)
         val h = if (view.height > 0) view.height else dp(72)
-        params.x = (params.x + dx.toInt()).coerceIn(0, (dm.widthPixels - w).coerceAtLeast(0))
-        params.y = (params.y + dy.toInt()).coerceIn(
+        bubbleAccX += dx
+        bubbleAccY += dy
+        val stepX = bubbleAccX.toInt()
+        val stepY = bubbleAccY.toInt()
+        if (stepX == 0 && stepY == 0) return
+        bubbleAccX -= stepX
+        bubbleAccY -= stepY
+        params.x = (params.x + stepX).coerceIn(0, (dm.widthPixels - w).coerceAtLeast(0))
+        params.y = (params.y + stepY).coerceIn(
             dp(24),
             (dm.heightPixels - h - dp(24)).coerceAtLeast(dp(24)),
         )
@@ -701,6 +804,21 @@ class LldroidAccessibilityService : AccessibilityService() {
             params.x + w + pad,
             params.y + h + pad,
         )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val view = bubbleView ?: return
+        val params = bubbleParams ?: return
+        val dm = resources.displayMetrics
+        val w = if (view.width > 0) view.width else dp(72)
+        val h = if (view.height > 0) view.height else dp(72)
+        params.x = params.x.coerceIn(0, (dm.widthPixels - w).coerceAtLeast(0))
+        params.y = params.y.coerceIn(dp(24), (dm.heightPixels - h - dp(24)).coerceAtLeast(dp(24)))
+        try {
+            bubbleWm?.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+        updateOverlayRect()
     }
 
     private fun setBubbleRunning(running: Boolean) {

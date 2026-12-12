@@ -108,7 +108,13 @@ class OverlayBubble(
 
     override fun onDetachedFromWindow() {
         stopArc()
+        logo?.recycle()
         super.onDetachedFromWindow()
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 
     private fun startArc() {
@@ -219,6 +225,7 @@ class OverlayBubble(
                     dragging = false
                     listener.onDragEnd()
                 } else {
+                    performClick()
                     when {
                         inClose(event.x, event.y) -> listener.onDismiss()
                         running && inStop(event.x, event.y) -> listener.onStop()

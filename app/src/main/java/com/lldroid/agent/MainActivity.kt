@@ -551,7 +551,7 @@ fun MainScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Bottom,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
                     value = input,
@@ -571,7 +571,7 @@ fun MainScreen(
                         onClick = { agentManager.stop() },
                         shape = CircleShape,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(52.dp)
                             .semantics {
                                 contentDescription = AppText.t("Остановить")
                             },
@@ -990,6 +990,7 @@ private fun MessageFooter(msg: ChatMessage) {
     val status = when (msg.status) {
         MessageStatus.ERROR -> AppText.t("Ошибка")
         MessageStatus.STOPPED -> AppText.t("Остановлено")
+        MessageStatus.INCOMPLETE -> AppText.t("Не подтверждено")
         else -> null
     }
     Row(
@@ -1001,10 +1002,10 @@ private fun MessageFooter(msg: ChatMessage) {
             Text(
                 text = status,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (msg.status == MessageStatus.ERROR) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                color = when (msg.status) {
+                    MessageStatus.ERROR -> MaterialTheme.colorScheme.error
+                    MessageStatus.INCOMPLETE -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
         }

@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
  * (verify) по свежему экрану. Никаких жёстких планов и шагов снаружи.
  */
 object AgentCore {
+    /** Маркер «run завершился, но цель не подтверждена» — не выдаём за успех. */
+    const val INCOMPLETE_PREFIX = "\u0000LLDROID_INCOMPLETE\u0000"
+
     data class ChatTurn(val role: String, val text: String)
 
     sealed interface AgentEvent {
@@ -65,7 +68,9 @@ $debianLine
 
 You have these tools — reply with ONE tool call per message, or a batch (see below):
 - tap {"node":int} | {"text":str} | {"rid":str} | {"x":int,"y":int} — tap a tree element by index/label/id; coordinates are only a fallback.
-- swipe {"x1":int,"y1":int,"x2":int,"y2":int} — swipe gesture
+- swipe {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — swipe gesture
+- drag {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — slow drag for word tiles, sliders and carousels (default 800 ms)
+- long_press {"x":int,"y":int,"duration_ms":int?} — long press for context menus and drag handles
 - input_text {"text":str,"node":int?,"label":str?,"rid":str?} — type into a specific field; without a locator it uses the focused field.
 - scroll {"direction":"down"|"up","node":int?,"label":str?,"rid":str?} — scroll the screen or a scrollable element.
 - scroll_to {"text":str?,"rid":str?,"direction":"down"|"up","max_swipes":int?} — swipe until the element appears.
@@ -115,17 +120,19 @@ Rules:
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" #rid [ON|OFF] @ (x,y). Prefer tapping by node/text/rid over coordinates: it survives layout and density changes. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
 
+When the accessibility tree has fewer than 3 labeled elements, the harness appends an OCR block automatically. If OCR is still not enough (canvas/WebView, images, word tiles), call `see` with a vision-capable model or `ui_tree`; a sparse tree is not a dead end. For drag-and-drop exercises use `drag` with a longer duration, and for context menus use `long_press`.
+
 You may batch several actions in one reply when the sequence is predictable:
 {"thinking":"open Wi-Fi settings","actions":[
   {"action":"tap","params":{"text":"Настройки"}},
   {"action":"wait","params":{"ms":600}},
   {"action":"tap","params":{"text":"Wi-Fi"}}
 ]}
-Rules: 2-10 steps, use node/text/rid (not guessed coordinates), no done/reply inside, stop on the first failed step. A batch is one observation; the screen is re-read after it, so verify the result before the next batch.
+Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply/observation/file/web/shell steps inside, stop on the first failed step. A batch is one observation; the screen is re-read after it, so verify the result before the next batch. Use a separate action for `ocr`, `see`, `screenshot`, `file_*`, `web_*`, `shell` and memory.
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|input_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|launch_app|press_recents|wait|wait_for|wait_gone|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|launch_app|press_recents|wait|wait_for|wait_gone|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -153,6 +160,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
 
             var lastAction = ""
             var lastParams = ""
+            var lastAutoOcrHash = 0
             var repeatCount = 0
             var actionsDone = 0
             var webCalls = 0
@@ -162,8 +170,24 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
 
             // Безлимит: Int.MAX_VALUE в 1..maxIters не переполняется и не ограничивает цикл.
             for (iter in 1..maxIters) {
-                val uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
-                val currentApp = extractPackage(LldroidAccessibilityService.getUiTree())
+                var uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
+                val currentApp = LldroidAccessibilityService.instance
+                    ?.getCurrentPackage()
+                    .orEmpty()
+                val labeled = Regex("""(?m)^\[\d+]""").findAll(uiSummary).count()
+                val summaryHash = uiSummary.hashCode()
+                if (labeled < 3 && summaryHash != lastAutoOcrHash) {
+                    lastAutoOcrHash = summaryHash
+                    val (ocrOk, ocrText) = runOcr()
+                    uiSummary += if (ocrOk) {
+                        eventSink?.invoke(
+                            AgentEvent.Note(AppText.t("Дерево UI пустое — добавил OCR")),
+                        )
+                        "\nOCR fallback (screen text):\n${ocrText.take(1800)}"
+                    } else {
+                        "\nOCR fallback failed: ${ocrText.take(200)}"
+                    }
+                }
                 messages.put(msg("user", "Current app: ${currentApp.ifBlank { "unknown" }}\nUI:\n$uiSummary"))
 
                 val beforeTrim = messages
@@ -260,7 +284,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 lastParams = paramsStr
 
                 if (actionName == "wait") {
-                    val ms = params.optLong("ms", 1000)
+                    val ms = params.optLong("ms", 1000).coerceIn(0L, 30_000L)
                     onEvent(AgentEvent.ToolCall("wait", AppText.f("{0} мс", ms), true))
                     delay(ms)
                     messages.put(msg("user", "Waited $ms ms."))
@@ -285,8 +309,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     var swipes = 0
                     while (swipes < maxSwipes) {
                         val summary = LldroidAccessibilityService.getUiSummary()
-                        val present = (text == null || summary.contains(text, ignoreCase = true)) &&
-                            (rid == null || summary.contains("#$rid", ignoreCase = true))
+                        val body = summary.substringAfter('\n')
+                        val present = (text == null || body.contains(text, ignoreCase = true)) &&
+                            (rid == null || body.contains("#$rid", ignoreCase = true))
                         if (present) {
                             found = true
                             break
@@ -335,8 +360,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     while (System.currentTimeMillis() - started < timeout) {
                         currentCoroutineContext().ensureActive()
                         val summary = LldroidAccessibilityService.getUiSummary()
-                        val present = (text == null || summary.contains(text, ignoreCase = true)) &&
-                            (rid == null || summary.contains("#$rid", ignoreCase = true))
+                        val body = summary.substringAfter('\n')
+                        val present = (text == null || body.contains(text, ignoreCase = true)) &&
+                            (rid == null || body.contains("#$rid", ignoreCase = true))
                         if (if (wantGone) !present else present) {
                             matched = true
                             break
@@ -711,11 +737,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 messages.put(msg("user", "Tool $label: ${if (ok) "OK" else "FAIL"} ($noteModel).$repeatHint"))
             }
             if (unlimited) {
-                return@withContext AppText.t(
+                return@withContext INCOMPLETE_PREFIX + AppText.t(
                     "Не удалось подтвердить результат. Проверьте экран вручную.",
                 )
             }
-            return@withContext AppText.f(
+            return@withContext INCOMPLETE_PREFIX + AppText.f(
                 "Не удалось подтвердить результат за {0} шагов. Проверьте экран вручную.",
                 maxIters,
             )
@@ -793,7 +819,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
     }
 
     private suspend fun runVision(question: String): Pair<Boolean, String> {
-        val srv = LldroidAccessibilityService.instance
+        LldroidAccessibilityService.instance
             ?: return false to AppText.t("Служба доступности недоступна")
         val bitmap = ActionExecutor.captureScreenshotBitmap()
             ?: return false to AppText.t("Не удалось получить скриншот")
@@ -839,9 +865,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
     }
 
     private fun screenChanged(): Boolean {
-        val cur = LldroidAccessibilityService.getUiTree()
+        val cur = LldroidAccessibilityService.getUiSummary()
         val hash = cur.hashCode()
-        val pkg = extractPackage(cur)
+        val pkg = Regex("""(?m)^App: (.+)$""").find(cur)?.groupValues?.get(1).orEmpty()
         val changed = lastTreeHash == null || hash != lastTreeHash || pkg != lastTreePkg
         lastTreeHash = hash
         lastTreePkg = pkg
@@ -927,6 +953,9 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         }
         "swipe" -> "swipe(${params.optInt("x1")},${params.optInt("y1")}->" +
                 "${params.optInt("x2")},${params.optInt("y2")})"
+        "drag" -> "drag(${params.optInt("x1")},${params.optInt("y1")}->" +
+                "${params.optInt("x2")},${params.optInt("y2")})"
+        "long_press" -> "long_press(${params.optInt("x")},${params.optInt("y")})"
         "scroll" -> {
             val dir = if (params.optString("direction").equals("up", true)) "up" else "down"
             val target = when {
@@ -979,11 +1008,23 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 failed = true
                 break
             }
+            val allowed = setOf(
+                "tap", "swipe", "drag", "long_press", "input_text",
+                "scroll", "press_key", "launch_app", "press_recents", "wait",
+            )
+            if (name !in allowed) {
+                summary.appendLine(
+                    "${i + 1}. $name: unsupported in a batch; use a separate action",
+                )
+                failed = true
+                break
+            }
             if (name == "wait") {
                 val ms = p.optLong("ms", 1000L).coerceIn(0L, 30_000L)
                 delay(ms)
                 summary.appendLine("${i + 1}. wait ${ms}ms: OK")
                 onEvent(AgentEvent.ToolCall("wait(${ms}ms)", AppText.t("в пакете"), true))
+                done++
                 continue
             }
             val ok = try {
@@ -1051,6 +1092,21 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     params.optInt("x1"), params.optInt("y1"),
                     params.optInt("x2"), params.optInt("y2"),
                     params.optLong("duration_ms", 300), it,
+                )
+            }
+            "drag" -> exec {
+                ActionExecutor.drag(
+                    params.optInt("x1"), params.optInt("y1"),
+                    params.optInt("x2"), params.optInt("y2"),
+                    params.optLong("duration_ms", 800), it,
+                )
+            }
+            "long_press" -> exec {
+                ActionExecutor.longPress(
+                    params.optInt("x"),
+                    params.optInt("y"),
+                    params.optLong("duration_ms", 600),
+                    it,
                 )
             }
             "input_text" -> {

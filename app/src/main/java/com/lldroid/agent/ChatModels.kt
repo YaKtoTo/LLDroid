@@ -13,6 +13,7 @@ enum class MessageStatus {
     DONE,
     ERROR,
     STOPPED,
+    INCOMPLETE,
 }
 
 /** Сообщение, которое ждёт завершения текущего run. */

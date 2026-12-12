@@ -57,8 +57,8 @@ class AgentManager(private val context: Context) {
     /** Убирает сообщение из очереди и выполняет его сейчас (с остановкой текущего run). */
     fun sendQueuedNow(id: Long) {
         val item = AgentSession.queue.firstOrNull { it.id == id } ?: return
-        AgentSession.removeQueued(id)
         val srv = LldroidAccessibilityService.instance ?: return
+        AgentSession.removeQueued(id)
         if (AgentSession.isRunning) {
             srv.stopAgent(item.text)
         } else {

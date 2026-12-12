@@ -126,6 +126,9 @@ object AppText {
         "Действия с сообщением" to "Message actions",
         "Ошибка" to "Error",
         "Остановлено" to "Stopped",
+        "Прервано" to "Interrupted",
+        "Не подтверждено" to "Not verified",
+        "Дерево UI пустое — добавил OCR" to "UI tree is sparse — added OCR",
         "В очередь" to "Queue",
         "В очереди: {0}" to "Queued: {0}",
         "Очистить" to "Clear",
@@ -137,6 +140,8 @@ object AppText {
             "Round button over other apps: tap to open chat, drag to move, × to hide.",
         "Индикатор скрыт. Включите его в настройках." to
             "Indicator hidden. Enable it in settings.",
+        "Индикатор скрыт до следующего запуска." to
+            "Indicator hidden until the next run.",
         "Исходный код, релизы и документация" to "Source code, releases and docs",
         "GitHub и логотип GitHub — товарные знаки GitHub, Inc." to
             "GitHub and the GitHub logo are trademarks of GitHub, Inc.",

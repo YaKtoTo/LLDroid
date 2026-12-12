@@ -233,6 +233,14 @@ object LlmApi {
                     ProviderKind.GEMINI -> parseGemini(body)
                 }
                 if (text.isBlank()) {
+                    if (attempt < MAX_RETRIES) {
+                        val wait = backoffMs(attempt)
+                        Log.w("LLDroid", "LLM empty response, retry ${attempt + 1}")
+                        onRetry?.invoke(attempt + 1, wait, "empty response")
+                        delay(wait)
+                        attempt++
+                        continue
+                    }
                     throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
                 }
                 return text

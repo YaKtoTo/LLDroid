@@ -79,6 +79,40 @@ object ActionExecutor {
         callback(false)
     }
 
+    fun longPress(x: Int, y: Int, durationMs: Long, callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        val cx = clampX(srv, x)
+        val cy = clampY(srv, y)
+        try {
+            val path = Path().apply { moveTo(cx.toFloat(), cy.toFloat()) }
+            val gesture = GestureDescription.Builder()
+                .addStroke(
+                    GestureDescription.StrokeDescription(
+                        path,
+                        0,
+                        durationMs.coerceIn(300L, 5000L),
+                    ),
+                )
+                .build()
+            srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(desc: GestureDescription?) { callback(true) }
+                override fun onCancelled(desc: GestureDescription?) { callback(false) }
+            }, null)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "longPress($cx,$cy) failed: ${e.message}")
+            callback(false)
+        }
+    }
+
+    fun drag(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Long,
+        callback: (Boolean) -> Unit,
+    ) = swipe(x1, y1, x2, y2, durationMs.coerceIn(400L, 5000L), callback)
+
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
         val ax = clampX(srv, x1)
