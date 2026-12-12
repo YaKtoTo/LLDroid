@@ -137,6 +137,9 @@ object AppText {
             "Round button over other apps: tap to open chat, drag to move, × to hide.",
         "Индикатор скрыт. Включите его в настройках." to
             "Indicator hidden. Enable it in settings.",
+        "Исходный код, релизы и документация" to "Source code, releases and docs",
+        "GitHub и логотип GitHub — товарные знаки GitHub, Inc." to
+            "GitHub and the GitHub logo are trademarks of GitHub, Inc.",
         "Память" to "Memory",
         "Использовать память" to "Use memory",
         "Агент подмешивает факты в начало каждой задачи." to

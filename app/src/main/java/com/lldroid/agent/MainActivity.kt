@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import com.lldroid.agent.ui.theme.LldroidTheme
 import com.lldroid.agent.connector.ConnectorApprovalDialog
@@ -1764,6 +1765,24 @@ fun SettingsScreen(
             )
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            val uriHandler = LocalUriHandler.current
+            OutlinedButton(
+                onClick = {
+                    uriHandler.openUri("https://github.com/YaKtoTo/LLDroid")
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_github),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("GitHub")
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
                 onClick = onMemory,

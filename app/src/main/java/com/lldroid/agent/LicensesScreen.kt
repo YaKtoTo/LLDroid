@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -50,6 +53,7 @@ private data class LegalDocument(
 @Composable
 fun LicensesScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val texts = remember {
         runCatching {
             LegalTexts(
@@ -84,6 +88,31 @@ fun LicensesScreen(onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            ListItem(
+                headlineContent = { Text("GitHub") },
+                supportingContent = {
+                    Text(AppText.t("Исходный код, релизы и документация"))
+                },
+                leadingContent = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_github),
+                        contentDescription = "GitHub",
+                        modifier = Modifier.size(28.dp),
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        uriHandler.openUri("https://github.com/YaKtoTo/LLDroid")
+                    },
+            )
+            Text(
+                text = AppText.t("GitHub и логотип GitHub — товарные знаки GitHub, Inc."),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider()
+
             Text(
                 text = AppText.t(
                     "LLDroid распространяется по Apache License 2.0. Здесь собраны " +
