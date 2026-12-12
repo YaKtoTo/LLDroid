@@ -61,6 +61,19 @@ class ToolCallParserTest {
     }
 
     @Test
+    fun parsesMalformedDsmlWithoutInvokeWrapper() {
+        val raw = """
+            <｜｜DSML｜｜ calls>
+            <｜｜DSML｜｜ parameter name="action" string="true">shell</｜｜DSML｜｜>
+            <｜｜DSML｜｜ parameter name="params" string="false">{"cmd": "echo hi"}</｜｜DSML｜｜>
+            </｜｜DSML｜｜ calls>
+        """.trimIndent()
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("shell", action.optString("action"))
+        assertEquals("echo hi", action.optJSONObject("params")!!.optString("cmd"))
+    }
+
+    @Test
     fun garbageReturnsNull() {
         assertNull(ToolCallParser.parse("I think the answer is 42"))
         assertNull(ToolCallParser.parse("<not-a-tool-call/>"))

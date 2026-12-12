@@ -36,7 +36,36 @@ object ToolCallParser {
             flags,
         )
         val invokes = invokeRegex.findAll(text).toList()
-        if (invokes.isEmpty()) return null
+        if (invokes.isEmpty()) {
+            // Иногда модель теряет обёртку invoke и оставляет только parameters.
+            // Закрывающий тег при этом тоже может быть урезан до </｜｜DSML｜｜>.
+            val looseParamRegex = Regex(
+                """<[^>]*parameter\s+name\s*=\s*"([^"]+)"[^>]*>(.*?)(?=</|<)""",
+                flags,
+            )
+            val params = JSONObject()
+            var action: String? = null
+            for (param in looseParamRegex.findAll(text)) {
+                val name = param.groupValues[1].trim()
+                val value = param.groupValues[2].trim()
+                if (name == "action") {
+                    action = decodeScalar(value).toString()
+                } else if (name == "params" && value.startsWith("{")) {
+                    val nested = try {
+                        JSONObject(value)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (nested != null) {
+                        for (key in nested.keys()) params.put(key, nested.get(key))
+                    }
+                } else if (name != "action") {
+                    params.put(name, decodeScalar(value))
+                }
+            }
+            if (action.isNullOrBlank()) return null
+            return JSONObject().put("action", action).put("params", params)
+        }
         val actions = JSONArray()
         for (invoke in invokes) {
             val action = invoke.groupValues[1].trim()
