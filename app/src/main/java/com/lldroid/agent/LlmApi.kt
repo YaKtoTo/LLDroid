@@ -82,7 +82,7 @@ object LlmApi {
             ProviderKind.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
             ProviderKind.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
         }
-        return send(provider, request, onRetry)
+        return send(provider, request, onRetry, maxRetries = 1)
     }
 
     suspend fun listModels(provider: ProviderConfig, apiKey: String): List<String> =
@@ -207,6 +207,7 @@ object LlmApi {
         provider: ProviderConfig,
         request: Request,
         onRetry: ((Int, Long, String) -> Unit)? = null,
+        maxRetries: Int = MAX_RETRIES,
     ): String {
         Log.d("LLDroid", "LLM request: ${provider.id}")
         var attempt = 0
@@ -214,7 +215,7 @@ object LlmApi {
             val (code, body, retryAfterMs) = try {
                 executeCall(request)
             } catch (e: IOException) {
-                if (attempt >= MAX_RETRIES) throw e
+                if (attempt >= maxRetries) throw e
                 val wait = backoffMs(attempt)
                 Log.w("LLDroid", "LLM network error, retry ${attempt + 1}: ${e.message}")
                 onRetry?.invoke(attempt + 1, wait, e.message ?: "network")
@@ -233,7 +234,8 @@ object LlmApi {
                     ProviderKind.GEMINI -> parseGemini(body)
                 }
                 if (text.isBlank()) {
-                    if (attempt < MAX_RETRIES) {
+                    Log.d("LLDroid", "LLM empty body: ${body.take(1200)}")
+                    if (attempt < maxRetries) {
                         val wait = backoffMs(attempt)
                         Log.w("LLDroid", "LLM empty response, retry ${attempt + 1}")
                         onRetry?.invoke(attempt + 1, wait, "empty response")
@@ -246,7 +248,7 @@ object LlmApi {
                 return text
             }
             val retryable = code == 408 || code == 425 || code == 429 || code in 500..599
-            if (!retryable || attempt >= MAX_RETRIES) {
+            if (!retryable || attempt >= maxRetries) {
                 throw Exception("${provider.label}: HTTP $code — ${errorText(body)}")
             }
             val wait = retryAfterMs?.coerceIn(0L, 30_000L) ?: backoffMs(attempt)
@@ -548,10 +550,22 @@ object LlmApi {
     private fun parseOpenAi(body: String): String {
         val choices = JSONObject(body).optJSONArray("choices") ?: return ""
         if (choices.length() == 0) return ""
-        val content = choices.getJSONObject(0)
-            .optJSONObject("message")
-            ?.opt("content")
-        return content as? String ?: ""
+        val message = choices.getJSONObject(0).optJSONObject("message") ?: return ""
+        val content = message.opt("content")
+        val text = when (content) {
+            is String -> content
+            is JSONArray -> buildString {
+                for (i in 0 until content.length()) {
+                    val part = content.optJSONObject(i) ?: continue
+                    val value = part.optString("text")
+                    if (value.isNotBlank()) append(value)
+                }
+            }
+            else -> ""
+        }
+        if (text.isNotBlank()) return text
+        // Некоторые reasoning-модели кладут ответ только в reasoning_content.
+        return message.optString("reasoning_content", "")
     }
 
     private fun parseClaude(body: String): String {

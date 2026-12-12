@@ -64,6 +64,22 @@
 - [x] CI для `assembleDebug`, `ruff`, `mypy`, `pytest` (`.github/workflows/ci.yml`).
 - [ ] Ротация/хранение ключей в CI, если появится автоматическая сборка.
 
+## Ветка feat/jarvis-interaction (WIP)
+
+Цель: быстрый агент, сложные сценарии (Duolingo, Termux UI) и безопасные системные вызовы. В master не мержим до проверки пользователем.
+
+- [x] DSML/XML fallback parser: DeepSeek native tool-call больше не стоит лишнего round-trip.
+- [x] `drag`, `long_press`, `paste_text`, `press_key ENTER` (IME/extra-keys fallback).
+- [x] `system`: notifications/quick settings/power dialog/lock screen/split screen/settings panels/open_url/share/volume/mute/brightness.
+- [x] Авто-OCR при <3 подписанных элементах; downscale vision-скриншота до 900 px и fail-fast после 2 ошибок `see`.
+- [x] Сериализация run, async-сохранение, `INCOMPLETE`-статус, нормализация RUNNING→STOPPED.
+- [x] Batch без лишнего обхода дерева на каждом шаге; `wait_stable` для анимаций.
+- [ ] Termux end-to-end: toolbar input (`terminal_toolbar_text_input`) + ENTER; live-проверка `echo hello`.
+- [ ] Duolingo: `see` после downscale описывает доску; полный урок/шахматная задача ещё не пройдены end-to-end.
+- [ ] NotificationListener (`notifications_list/open/reply`) — следующий системный слой.
+- [ ] Профили приложений/экранов для ускорения (Duolingo, Termux, настройки).
+- [ ] Аудио-упражнения Duolingo требуют микрофона — вне текущего scope.
+
 ## 0.8
 
 ### Агент

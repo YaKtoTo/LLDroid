@@ -125,6 +125,7 @@ object AppText {
         "Скопировано" to "Copied",
         "Действия с сообщением" to "Message actions",
         "Ошибка" to "Error",
+        "OK" to "OK",
         "Остановлено" to "Stopped",
         "Прервано" to "Interrupted",
         "Не подтверждено" to "Not verified",

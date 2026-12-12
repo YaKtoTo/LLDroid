@@ -72,17 +72,20 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - drag {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — slow drag for word tiles, sliders and carousels (default 800 ms)
 - long_press {"x":int,"y":int,"duration_ms":int?} — long press for context menus and drag handles
 - input_text {"text":str,"node":int?,"label":str?,"rid":str?} — type into a specific field; without a locator it uses the focused field.
+- paste_text {"text":str} — put text on the clipboard and ACTION_PASTE into the focused field; use in WebView when input_text is ignored. In Termux the terminal view is not editable: tap the toolbar input (rid terminal_toolbar_text_input), use input_text with that rid, then press ENTER or tap the toolbar return key (⇳).
 - scroll {"direction":"down"|"up","node":int?,"label":str?,"rid":str?} — scroll the screen or a scrollable element.
 - scroll_to {"text":str?,"rid":str?,"direction":"down"|"up","max_swipes":int?} — swipe until the element appears.
 - clipboard_get {} — read the clipboard (may be blocked on Android 10+).
 - clipboard_set {"text":str} — copy text to the clipboard.
 - request_permission {"kind":"files"|"accessibility"|"overlay"|"notifications"} — open the right settings screen; the user confirms.
-- press_key {"key":"HOME"|"BACK"} — system button
+- press_key {"key":"HOME"|"BACK"|"RECENTS"|"ENTER"} — system button or IME Enter
 - press_recents {} — open recent apps
 - launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - wait {"ms":int} — pause
 - wait_for {"text":str?,"rid":str?,"timeout_ms":int?} — wait until text/resource-id appears
 - wait_gone {"text":str?,"rid":str?,"timeout_ms":int?} — wait until it disappears
+- wait_stable {"stable_ms":int?,"timeout_ms":int?} — wait until the UI stops changing (animations, transitions)
+- system {"kind":"notifications|quick_settings|power_dialog|lock_screen|split_screen|settings|open_url|share|volume_up|volume_down|mute|unmute|brightness","panel":str?,"url":str?,"text":str?,"value":int?} — safe system panels/actions; no root.
 - memory_save {"text":str,"tags":[str]?,"pinned":bool?} — remember a durable fact, preference or path. NEVER save passwords, tokens, 2FA codes or card data.
 - memory_search {"query":str,"limit":int?} — find saved facts.
 - memory_list {"limit":int?} — list saved facts.
@@ -120,7 +123,7 @@ Rules:
 
 After each tool you get its result plus a fresh UI snapshot. Elements look like: [i] TYPE "label" #rid [ON|OFF] @ (x,y). Prefer tapping by node/text/rid over coordinates: it survives layout and density changes. If the snapshot is degraded, reason about what changed and vary your approach (scroll, BACK, HOME, search) instead of repeating the same call.
 
-When the accessibility tree has fewer than 3 labeled elements, the harness appends an OCR block automatically. If OCR is still not enough (canvas/WebView, images, word tiles), call `see` with a vision-capable model or `ui_tree`; a sparse tree is not a dead end. For drag-and-drop exercises use `drag` with a longer duration, and for context menus use `long_press`.
+When the accessibility tree has fewer than 3 labeled elements, the harness appends an OCR block automatically. If OCR is still not enough (canvas/WebView, images, word tiles), call `see` with a vision-capable model or `ui_tree`; a sparse tree is not a dead end. If `see` fails twice in a row, stop calling it for this run: use OCR, the full tree, `screenshot` + shell/Python pixel analysis, or reply that the screen is image-only. For drag-and-drop exercises use `drag` with a longer duration, and for context menus use `long_press`.
 
 You may batch several actions in one reply when the sequence is predictable:
 {"thinking":"open Wi-Fi settings","actions":[
@@ -132,7 +135,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|launch_app|press_recents|wait|wait_for|wait_gone|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -161,6 +164,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var lastAction = ""
             var lastParams = ""
             var lastAutoOcrHash = 0
+            var visionFailures = 0
             var repeatCount = 0
             var actionsDone = 0
             var webCalls = 0
@@ -345,6 +349,44 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName == "wait_stable") {
+                    val stableMs = params.optLong("stable_ms", 500L).coerceIn(200L, 3000L)
+                    val timeout = params.optLong("timeout_ms", 5000L).coerceIn(500L, 15_000L)
+                    val started = System.currentTimeMillis()
+                    var lastHash = LldroidAccessibilityService.getUiSummary().hashCode()
+                    var lastChange = started
+                    var stable = false
+                    while (System.currentTimeMillis() - started < timeout) {
+                        currentCoroutineContext().ensureActive()
+                        delay(200L)
+                        val hash = LldroidAccessibilityService.getUiSummary().hashCode()
+                        val now = System.currentTimeMillis()
+                        if (hash != lastHash) {
+                            lastHash = hash
+                            lastChange = now
+                        } else if (now - lastChange >= stableMs) {
+                            stable = true
+                            break
+                        }
+                    }
+                    val elapsed = System.currentTimeMillis() - started
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "wait_stable",
+                            if (stable) AppText.f("стабильно за {0} мс", elapsed)
+                            else AppText.f("не стабилизировалось за {0} мс", elapsed),
+                            stable,
+                        ),
+                    )
+                    messages.put(
+                        msg(
+                            "user",
+                            "wait_stable: ${if (stable) "STABLE" else "TIMEOUT"} after ${elapsed}ms.",
+                        ),
+                    )
+                    continue
+                }
+
                 if (actionName == "wait_for" || actionName == "wait_gone") {
                     val text = params.optString("text").trim().ifBlank { null }
                     val rid = params.optString("rid").trim().ifBlank { null }
@@ -425,12 +467,21 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 }
 
                 if (actionName == "see") {
+                    if (visionFailures >= 2) {
+                        val note = "Vision is unavailable for this run after 2 failures. " +
+                            "Use ocr/ui_tree/screenshot + shell/Python analysis, or reply."
+                        onEvent(AgentEvent.ToolCall("see", "disabled after 2 failures", false))
+                        messages.put(msg("user", note))
+                        evidence.appendLine("see: disabled after 2 failures")
+                        continue
+                    }
                     val question = params.optString(
                         "question",
                         "Describe the current Android screen: visible text, important " +
                             "controls, icons and their approximate positions.",
                     )
                     val (ok, text) = runVision(question)
+                    if (ok) visionFailures = 0 else visionFailures++
                     onEvent(
                         AgentEvent.ToolCall("see(\"${short(question)}\")", text.take(120), ok),
                     )
@@ -505,6 +556,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     onEvent(AgentEvent.ToolCall(actionName, result.take(140), ok))
                     messages.put(msg("user", "$actionName result:\n${result.take(4000)}"))
                     evidence.appendLine("$actionName: ${result.take(300)}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "system") {
+                    val kind = params.optString("kind")
+                    val result = SystemTools.perform(kind, params)
+                    val ok = !result.startsWith("ERROR:")
+                    onEvent(AgentEvent.ToolCall("system($kind)", result.take(140), ok))
+                    messages.put(msg("user", "system($kind) result:\n$result"))
+                    evidence.appendLine("system($kind): ${result.take(300)}")
                     actionsDone++
                     continue
                 }
@@ -823,13 +885,31 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             ?: return false to AppText.t("Служба доступности недоступна")
         val bitmap = ActionExecutor.captureScreenshotBitmap()
             ?: return false to AppText.t("Не удалось получить скриншот")
+        // Полный скриншот 1220x2712 слишком велик для части vision-API:
+        // уменьшаем до 900 px по длинной стороне, иначе модель возвращает пустой ответ.
+        val maxDim = 900
+        val scale = minOf(
+            1f,
+            maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat(),
+        )
+        val scaled = if (scale < 1f) {
+            android.graphics.Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            bitmap
+        }
         val png = try {
             val out = ByteArrayOutputStream()
-            if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) {
+            if (!scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) {
                 return false to AppText.t("Не удалось закодировать скриншот")
             }
             out.toByteArray()
         } finally {
+            if (scaled !== bitmap) scaled.recycle()
             bitmap.recycle()
         }
         val provider = SettingsManager.activeProvider()
@@ -920,13 +1000,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             ?: Regex("""package='([^']*)'""").find(xml)?.groupValues?.get(1) ?: "")
     }
 
-    private fun parseAction(jsonText: String): JSONObject? {
-        val text = jsonText.trim()
-        val start = text.indexOf('{')
-        val end = text.lastIndexOf('}')
-        if (start !in 0 until end) return null
-        return try { JSONObject(text.substring(start, end + 1)) } catch (_: Exception) { null }
-    }
+    private fun parseAction(jsonText: String): JSONObject? = ToolCallParser.parse(jsonText)
 
     private fun short(s: String, n: Int = 60): String =
         if (s.length <= n) s else s.take(n - 1) + "…"
@@ -956,6 +1030,9 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "drag" -> "drag(${params.optInt("x1")},${params.optInt("y1")}->" +
                 "${params.optInt("x2")},${params.optInt("y2")})"
         "long_press" -> "long_press(${params.optInt("x")},${params.optInt("y")})"
+        "paste_text" -> "paste_text(\"${short(params.optString("text"))}\")"
+        "system" -> "system(${params.optString("kind")})"
+        "wait_stable" -> "wait_stable(${params.optLong("stable_ms", 500)}ms)"
         "scroll" -> {
             val dir = if (params.optString("direction").equals("up", true)) "up" else "down"
             val target = when {
@@ -1010,7 +1087,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             }
             val allowed = setOf(
                 "tap", "swipe", "drag", "long_press", "input_text",
-                "scroll", "press_key", "launch_app", "press_recents", "wait",
+                "paste_text", "scroll", "press_key", "launch_app", "press_recents", "wait",
             )
             if (name !in allowed) {
                 summary.appendLine(
@@ -1033,25 +1110,18 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 Log.w("LLDroid", "batch $name threw: ${e.message}")
                 false
             }
+            // В пакете не тратим лишний обход дерева на каждом шаге:
+            // успех шага = performAction/gesture вернул true, экран проверит следующий снимок.
             val pause = when (name) {
-                "launch_app" -> 2000L
-                "press_key" -> 800L
-                "tap", "scroll", "swipe" -> 450L
-                else -> 250L
+                "launch_app" -> 1500L
+                "press_key" -> 600L
+                "tap", "scroll", "swipe", "drag", "long_press" -> 300L
+                else -> 150L
             }
             delay(pause)
-            val changed = screenChanged()
             val label = formatAction(name, p)
-            val noteUi = when {
-                ok && changed -> AppText.t("сработало, экран изменился")
-                ok && !changed -> AppText.t("отправлено, но экран не изменился")
-                else -> AppText.t("НЕ сработало")
-            }
-            val noteModel = when {
-                ok && changed -> "worked, screen changed"
-                ok && !changed -> "sent, screen unchanged"
-                else -> "failed"
-            }
+            val noteUi = if (ok) AppText.t("OK") else AppText.t("НЕ сработало")
+            val noteModel = if (ok) "OK" else "failed"
             onEvent(AgentEvent.ToolCall(label, noteUi, ok))
             summary.appendLine("${i + 1}. $label: ${if (ok) "OK" else "FAIL"} ($noteModel)")
             evidence.appendLine("$label: $noteModel")
@@ -1109,6 +1179,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     it,
                 )
             }
+            "paste_text" -> exec { ActionExecutor.pasteText(params.optString("text"), it) }
             "input_text" -> {
                 val value = params.optString("text")
                 val node = if (params.has("node")) params.optInt("node") else null
@@ -1144,6 +1215,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     "HOME" -> ActionExecutor.pressHome(it)
                     "BACK" -> ActionExecutor.pressBack(it)
                     "RECENTS" -> ActionExecutor.pressRecents(it)
+                    "ENTER", "RETURN" -> ActionExecutor.pressEnter(it)
                     else -> it(false)
                 }
             }

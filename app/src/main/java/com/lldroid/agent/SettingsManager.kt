@@ -24,6 +24,7 @@ object SettingsManager {
     private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
     private const val KEY_BUBBLE_X = "bubble_x"
     private const val KEY_BUBBLE_Y = "bubble_y"
+    private const val KEY_BUBBLE_CLOSE_MIGRATED = "bubble_close_migrated"
     private const val KEY_MEMORY_ENABLED = "memory_enabled"
     private const val KEY_ALLOW_LOCAL_WEB = "allow_local_web"
 
@@ -41,10 +42,24 @@ object SettingsManager {
             prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             migrateLegacyApiKey()
             migrateDeepSeekModel()
+            migrateBubbleClose()
         }
     }
 
     val isInitialized: Boolean get() = ::prefs.isInitialized
+
+    /**
+     * Старое поведение «крестик выключает навсегда» оставляло bubble_enabled=false
+     * у всех, кто закрыл индикатор. В 0.8 крестик скрывает только до следующего
+     * запуска, поэтому один раз возвращаем индикатор и даём выключить его снова.
+     */
+    private fun migrateBubbleClose() {
+        if (prefs.getBoolean(KEY_BUBBLE_CLOSE_MIGRATED, false)) return
+        prefs.edit()
+            .putBoolean(KEY_BUBBLE_ENABLED, true)
+            .putBoolean(KEY_BUBBLE_CLOSE_MIGRATED, true)
+            .apply()
+    }
 
     /** Плавающий индикатор поверх других приложений. */
     var bubbleEnabled: Boolean

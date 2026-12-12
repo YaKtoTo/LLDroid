@@ -8,6 +8,15 @@
 
 Версия 0.8.0: очередь сообщений, AI-заголовки, долговременная память, пакетные действия и node-клики, retry LLM, сжатие контекста, перетаскиваемый плавающий индикатор; Debian/16 KB из 0.7.1 сохранены
 
+## Ветка feat/jarvis-interaction (WIP, не в master)
+
+- **DSML parser**: DeepSeek native `<｜｜DSML｜｜ invoke>` превращается в обычный action; один вызов вместо повторного JSON-запроса. JVM-тесты `ToolCallParserTest`.
+- **Скорость**: batch не считает `screenChanged` на каждом шаге, `getCurrentPackage` без полного XML, `wait_stable`, downscale vision до 900 px.
+- **Взаимодействие**: `drag`, `long_press`, `paste_text`, `press_key ENTER` (IME/extra-keys/низ IME-окна), `system` (панели, громкость, яркость, lock screen, split screen, open_url, share).
+- **Duolingo**: `see` после downscale описывает шахматную доску; задача ещё не пройдена end-to-end, аудио-упражнения вне scope.
+- **Termux**: найден рабочий путь `terminal_toolbar_text_input` + `input_text`; end-to-end `echo hello` ещё не подтверждён.
+- **Надёжность**: run сериализован, delayed-старты отменяемы, async-сохранение чата, `INCOMPLETE` вместо ложного «Готово», RUNNING→STOPPED при загрузке.
+
 ## Что работает сейчас
 
 | Уровень | Компонент | Файлы | Статус |
