@@ -6,6 +6,14 @@ import org.json.JSONObject
 object ConnectorProtocol {
     const val VERSION = "0.1"
     const val MAX_FRAME_BYTES = 4 * 1024 * 1024
+
+    /**
+     * Входящие команды маленькие; 4 МиБ нужны только нашим исходящим
+     * снапшотам. Ограничиваем входящие отдельно, чтобы хост не мог прислать
+     * гигантский JSON. OkHttp 4.12 всё равно аллоцирует фрейм до этой проверки —
+     * это остаточный риск, см. TODO (переход на стек с maxFrameSize).
+     */
+    const val MAX_INCOMING_FRAME_BYTES = 1 * 1024 * 1024
     const val MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
     const val MAX_INLINE_SCREENSHOT_BYTES = 1 * 1024 * 1024
     const val MAX_ARTIFACT_CHUNK = 1024 * 1024

@@ -161,8 +161,10 @@ class LldroidAccessibilityService : AccessibilityService() {
             val sensitive = ConnectorRedaction.isSensitive(node.toConnectorFieldHints())
             val text = ConnectorRedaction.text(sensitive, node.text?.toString())
             val desc = ConnectorRedaction.text(sensitive, node.contentDescription?.toString())
+            val hint = ConnectorRedaction.text(sensitive, node.hintText?.toString())
             val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-            val strict = node.isClickable || node.isEditable || text.isNotEmpty() || desc.isNotEmpty()
+            val strict = node.isClickable || node.isEditable ||
+                text.isNotEmpty() || desc.isNotEmpty() || hint.isNotEmpty()
             val extra = lenient && (node.isScrollable || rid.isNotEmpty())
             if (strict || extra) {
                 val cx = (rect.left + rect.right) / 2
@@ -175,7 +177,7 @@ class LldroidAccessibilityService : AccessibilityService() {
                     node.isScrollable -> "SCROLL"
                     else -> "RID"
                 }
-                val label = text.ifBlank { desc.ifBlank { rid } }
+                val label = text.ifBlank { desc.ifBlank { hint.ifBlank { rid } } }
                 // Длинный текст (терминал, лог, статья) обрезаем с двух сторон:
                 // по хвосту видно результат последней команды и приглашение.
                 val shown = if (label.length <= 120) {
@@ -184,10 +186,10 @@ class LldroidAccessibilityService : AccessibilityService() {
                     label.take(60) + " … " + label.takeLast(220)
                 }
                 val r = if (rid.isNotEmpty()) " #$rid" else ""
-                val state = if (node.isCheckable) {
-                    if (node.isChecked) " [ON]" else " [OFF]"
-                } else {
-                    ""
+                val state = buildString {
+                    if (node.isCheckable) append(if (node.isChecked) " [ON]" else " [OFF]")
+                    if (node.isPassword) append(" [pw]")
+                    if (node.isScrollable) append(" [scroll]")
                 }
                 sb.appendLine("[${idx[0]}] $type \"${shown.take(300)}\"$r$state @ ($cx,$cy)")
                 idx[0]++

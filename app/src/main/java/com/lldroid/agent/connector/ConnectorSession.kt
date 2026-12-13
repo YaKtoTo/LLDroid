@@ -146,7 +146,7 @@ class ConnectorSession(
     }
 
     fun limits(): JSONObject = JSONObject().apply {
-        put("maxFrameBytes", ConnectorProtocol.MAX_FRAME_BYTES)
+        put("maxFrameBytes", ConnectorProtocol.MAX_INCOMING_FRAME_BYTES)
         put("maxScreenshotBytes", ConnectorProtocol.MAX_SCREENSHOT_BYTES)
         put("maxInlineScreenshotBytes", ConnectorProtocol.MAX_INLINE_SCREENSHOT_BYTES)
         put("maxArtifactBytes", ConnectorArtifacts.MAX_TOTAL_BYTES)

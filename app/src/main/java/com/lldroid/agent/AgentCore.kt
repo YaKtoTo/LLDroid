@@ -1,6 +1,10 @@
 package com.lldroid.agent
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.util.Log
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -23,6 +27,10 @@ import java.util.concurrent.TimeUnit
 object AgentCore {
     /** Маркер «run завершился, но цель не подтверждена» — не выдаём за успех. */
     const val INCOMPLETE_PREFIX = "\u0000LLDROID_INCOMPLETE\u0000"
+
+    private const val COMPACT_THRESHOLD_CHARS = 48_000
+    private const val COMPACT_KEEP_RECENT = 8
+    private const val COMPACT_MAX_SOURCE = 24_000
 
     data class ChatTurn(val role: String, val text: String)
 
@@ -115,6 +123,9 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - ui_tree {} — return the full accessibility tree XML. Use it when the compact tree is not detailed enough.
 - see {"question":str?} — look at the current screen. With an image-capable model the harness attaches the real screenshot to your next turn, so inspect it directly and give tap coordinates in real screen pixels. On text-only providers it returns a written description. Otherwise use ocr/ui_tree.
 - see_file {"path":str,"question":str?} — attach an image file (chat attachment, Download, /workspace) to the next turn, or describe it on text-only providers. Use this for attached images before answering.
+- see_region {"x":int,"y":int,"w":int,"h":int,"scale":int?,"question":str?} — crop a screen region and upscale it (default 2x) for the vision model: small text, boards, dense lists. In the attached crop screen coordinates are x + imgX/scale, y + imgY/scale.
+- see_grid {"x":int?,"y":int?,"w":int?,"h":int?,"step":int?,"question":str?} — overlay a labeled coordinate grid (default 100 px) on the screen or a region. Use for boards and canvases to name exact positions.
+- ocr_region {"x":int,"y":int,"w":int,"h":int,"scale":int?} — OCR a screen region with upscaling; returns the recognized text.
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
@@ -146,7 +157,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|see_file|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -231,10 +242,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     ),
                 )
 
-                val beforeTrim = messages
-                messages = trimContext(messages)
-                if (messages !== beforeTrim) {
-                    eventSink?.invoke(AgentEvent.Note(AppText.t("Контекст: старые шаги сжаты")))
+                val beforeCompact = messages
+                messages = compactContext(messages)
+                if (messages !== beforeCompact) {
+                    eventSink?.invoke(
+                        AgentEvent.Note(AppText.t("Контекст: старые шаги сжаты моделью")),
+                    )
                 }
 
                 val image = pendingImage
@@ -645,6 +658,189 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName == "see_region") {
+                    val question = params.optString(
+                        "question",
+                        "Describe this screen region: visible text, controls, icons and important details.",
+                    )
+                    val x = params.optInt("x", 0)
+                    val y = params.optInt("y", 0)
+                    val w = params.optInt("w", 0)
+                    val h = params.optInt("h", 0)
+                    val scale = params.optInt("scale", 2).coerceIn(1, 4)
+                    if (w <= 0 || h <= 0) {
+                        messages.put(msg("user", "see_region needs positive w and h."))
+                        actionsDone++
+                        continue
+                    }
+                    val full = ActionExecutor.captureScreenshotBitmap()
+                    val crop = full?.let { cropAndScale(it, x, y, w, h, scale) }
+                    full?.recycle()
+                    if (crop == null) {
+                        onEvent(AgentEvent.ToolCall("see_region", "no screenshot", false))
+                        messages.put(msg("user", "see_region: could not capture the screen."))
+                        actionsDone++
+                        continue
+                    }
+                    if (VisionTools.nativeImageSupported()) {
+                        val png = VisionTools.encodeBitmap(crop, 1600)
+                        crop.recycle()
+                        if (png == null) {
+                            onEvent(AgentEvent.ToolCall("see_region", "encode failed", false))
+                            messages.put(msg("user", "see_region: could not encode the crop."))
+                            actionsDone++
+                            continue
+                        }
+                        pendingImage = png
+                        pendingImageNote = "Attached: screen region x=$x y=$y w=$w h=$h, " +
+                            "upscaled ${scale}x. Screen coordinates = region origin + " +
+                            "image coordinate / $scale. Your question about it: $question"
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "see_region($x,$y,$w,$h x$scale)",
+                                "region attached",
+                                true,
+                            ),
+                        )
+                        messages.put(msg("user", "see_region: the crop is attached to this turn."))
+                        evidence.appendLine("see_region: ${w}x${h} x$scale attached")
+                        actionsDone++
+                        continue
+                    }
+                    val (ok, text) = VisionTools.describeBitmap(crop, question)
+                    crop.recycle()
+                    onEvent(
+                        AgentEvent.ToolCall("see_region($x,$y,$w,$h x$scale)", text.take(120), ok),
+                    )
+                    messages.put(msg("user", "Vision region result:\n$text"))
+                    evidence.appendLine("see_region: ${text.take(400)}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "see_grid") {
+                    val question = params.optString(
+                        "question",
+                        "Use the labeled grid to name exact positions on the screen.",
+                    )
+                    val step = params.optInt("step", 100).coerceIn(40, 400)
+                    val hasRegion = params.has("w") || params.has("h")
+                    val x = params.optInt("x", 0)
+                    val y = params.optInt("y", 0)
+                    val w = params.optInt("w", 0)
+                    val h = params.optInt("h", 0)
+                    val full = ActionExecutor.captureScreenshotBitmap()
+                    if (full == null) {
+                        onEvent(AgentEvent.ToolCall("see_grid", "no screenshot", false))
+                        messages.put(msg("user", "see_grid: could not capture the screen."))
+                        actionsDone++
+                        continue
+                    }
+                    val base = if (hasRegion && w > 0 && h > 0) {
+                        val crop = cropAndScale(full, x, y, w, h, 1)
+                        full.recycle()
+                        crop
+                    } else {
+                        full
+                    }
+                    if (base == null) {
+                        messages.put(msg("user", "see_grid: region is empty."))
+                        actionsDone++
+                        continue
+                    }
+                    val offsetX = if (hasRegion) x else 0
+                    val offsetY = if (hasRegion) y else 0
+                    val grid = annotateGrid(base, step, offsetX, offsetY)
+                    base.recycle()
+                    if (grid == null) {
+                        messages.put(msg("user", "see_grid: could not draw the grid."))
+                        actionsDone++
+                        continue
+                    }
+                    if (VisionTools.nativeImageSupported()) {
+                        val png = VisionTools.encodeBitmap(grid, 1600)
+                        grid.recycle()
+                        if (png == null) {
+                            messages.put(msg("user", "see_grid: could not encode the image."))
+                            actionsDone++
+                            continue
+                        }
+                        pendingImage = png
+                        pendingImageNote = "Attached: screenshot with a labeled grid every $step px " +
+                            "(origin $offsetX,$offsetY). Labels are real screen coordinates. " +
+                            "Your question about it: $question"
+                        onEvent(
+                            AgentEvent.ToolCall("see_grid(step=$step)", "grid attached", true),
+                        )
+                        messages.put(msg("user", "see_grid: the gridded image is attached."))
+                        evidence.appendLine("see_grid: step $step attached")
+                        actionsDone++
+                        continue
+                    }
+                    val (ok, text) = VisionTools.describeBitmap(grid, question)
+                    grid.recycle()
+                    onEvent(AgentEvent.ToolCall("see_grid(step=$step)", text.take(120), ok))
+                    messages.put(msg("user", "Vision grid result:\n$text"))
+                    evidence.appendLine("see_grid: ${text.take(400)}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "ocr_region") {
+                    val srv = LldroidAccessibilityService.instance
+                    if (srv == null) {
+                        messages.put(msg("user", "ocr_region: accessibility service is not available."))
+                        actionsDone++
+                        continue
+                    }
+                    val ready = TesseractVisionProvider.awaitReady(srv.applicationContext)
+                    if (!ready) {
+                        messages.put(
+                            msg(
+                                "user",
+                                "ocr_region: OCR is not ready (${TesseractVisionProvider.statusText()}).",
+                            ),
+                        )
+                        actionsDone++
+                        continue
+                    }
+                    val x = params.optInt("x", 0)
+                    val y = params.optInt("y", 0)
+                    val w = params.optInt("w", 0)
+                    val h = params.optInt("h", 0)
+                    val scale = params.optInt("scale", 2).coerceIn(1, 4)
+                    if (w <= 0 || h <= 0) {
+                        messages.put(msg("user", "ocr_region needs positive w and h."))
+                        actionsDone++
+                        continue
+                    }
+                    val full = ActionExecutor.captureScreenshotBitmap()
+                    val crop = full?.let { cropAndScale(it, x, y, w, h, scale) }
+                    full?.recycle()
+                    if (crop == null) {
+                        messages.put(msg("user", "ocr_region: could not capture the screen."))
+                        actionsDone++
+                        continue
+                    }
+                    TesseractVisionProvider.invalidateCache()
+                    val text = try {
+                        TesseractVisionProvider.getUiSummary(crop, srv.cacheDir)
+                    } finally {
+                        crop.recycle()
+                    }
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "ocr_region($x,$y,$w,$h x$scale)",
+                            text.take(120),
+                            text.isNotBlank(),
+                        ),
+                    )
+                    messages.put(msg("user", "OCR region result:\n${text.take(6000)}"))
+                    evidence.appendLine("ocr_region: ${text.take(400)}")
+                    actionsDone++
+                    continue
+                }
+
                 if (actionName.startsWith("memory_")) {
                     val result = when (actionName) {
                         "memory_save" -> {
@@ -979,6 +1175,84 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
      * Бюджет контекста: старые UI-снимки схлопываются, длинные старые
      * результаты режутся, последние 6 сообщений остаются нетронутыми.
      */
+    /**
+     * Автокомпакт: старые шаги сжимает сама модель, а не жёсткая обрезка.
+     * Системный промпт, цель и последние [COMPACT_KEEP_RECENT] сообщений
+     * остаются нетронутыми; середина заменяется саммари модели. Если модель
+     * недоступна — только тогда срабатывает старая обрезка.
+     */
+    private suspend fun compactContext(messages: JSONArray): JSONArray {
+        if (messagesChars(messages) <= COMPACT_THRESHOLD_CHARS) return messages
+        if (messages.length() <= COMPACT_KEEP_RECENT + 6) return messages
+        var headEnd = -1
+        for (i in 0 until messages.length()) {
+            val m = messages.optJSONObject(i) ?: continue
+            val role = m.optString("role")
+            val content = m.optString("content")
+            if (role == "system" || content.startsWith("Goal: ")) {
+                headEnd = i
+            } else {
+                break
+            }
+        }
+        val olderStart = headEnd + 1
+        val olderEnd = messages.length() - COMPACT_KEEP_RECENT
+        if (olderEnd - olderStart < 4) return messages
+        val source = StringBuilder()
+        for (i in olderStart until olderEnd) {
+            val m = messages.optJSONObject(i) ?: continue
+            source.append(m.optString("role"))
+                .append(": ")
+                .append(m.optString("content").take(1400))
+                .append("\n\n")
+            if (source.length >= COMPACT_MAX_SOURCE) {
+                source.append("…\n")
+                break
+            }
+        }
+        if (source.isBlank()) return messages
+        eventSink?.invoke(
+            AgentEvent.Note(AppText.t("Контекст: модель сжимает старые шаги…")),
+        )
+        val prompt = JSONArray()
+            .put(
+                msg(
+                    "system",
+                    "You compress the earlier steps of an Android automation agent. " +
+                        "Keep the user's goal, actions tried and their outcomes, discovered " +
+                        "screens, paths, resource ids and open questions. " +
+                        "Reply with compact bullet points only.",
+                ),
+            )
+            .put(msg("user", source.toString()))
+        val summary = try {
+            callLLM(prompt, 700, ReasoningLevel.OFF).trim()
+        } catch (e: Exception) {
+            Log.w("LLDroid", "compact failed: ${e.message}")
+            ""
+        }
+        if (summary.isBlank()) {
+            eventSink?.invoke(
+                AgentEvent.Note(AppText.t("Контекст: модель недоступна — жёсткая обрезка")),
+            )
+            return trimContext(messages)
+        }
+        val out = JSONArray()
+        for (i in 0..headEnd) messages.optJSONObject(i)?.let { out.put(it) }
+        out.put(
+            msg(
+                "system",
+                "Earlier steps, compressed by the model. Continue from here:\n" +
+                    summary.take(6000),
+            ),
+        )
+        for (i in olderEnd until messages.length()) {
+            messages.optJSONObject(i)?.let { out.put(it) }
+        }
+        Log.d("LLDroid", "compact: ${messagesChars(messages)} -> ${messagesChars(out)} chars")
+        return out
+    }
+
     private fun trimContext(messages: JSONArray): JSONArray {
         if (messagesChars(messages) <= 24_000) return messages
         val keepFrom = maxOf(0, messages.length() - 6)
@@ -1011,6 +1285,71 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
     private var pendingImageNote: String = ""
     private var lastTreeHash: Int? = null
     private var lastTreePkg: String? = null
+
+    private fun cropAndScale(
+        src: Bitmap,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        scale: Int,
+    ): Bitmap? {
+        val sx = x.coerceIn(0, (src.width - 1).coerceAtLeast(0))
+        val sy = y.coerceIn(0, (src.height - 1).coerceAtLeast(0))
+        val sw = w.coerceIn(1, (src.width - sx).coerceAtLeast(1))
+        val sh = h.coerceIn(1, (src.height - sy).coerceAtLeast(1))
+        val crop = try {
+            Bitmap.createBitmap(src, sx, sy, sw, sh)
+        } catch (_: Exception) {
+            return null
+        }
+        if (scale <= 1) return crop
+        return try {
+            val scaled = Bitmap.createScaledBitmap(crop, sw * scale, sh * scale, true)
+            if (scaled !== crop) crop.recycle()
+            scaled
+        } catch (_: Exception) {
+            crop.recycle()
+            null
+        }
+    }
+
+    /** Рисует сетку с подписями реальных экранных координат. */
+    private fun annotateGrid(src: Bitmap, step: Int, offsetX: Int, offsetY: Int): Bitmap? {
+        val out = try {
+            src.copy(Bitmap.Config.ARGB_8888, true)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val canvas = Canvas(out)
+        val line = Paint().apply {
+            color = 0x66FF4081.toInt()
+            strokeWidth = 1f
+            isAntiAlias = true
+        }
+        val label = Paint().apply {
+            color = 0xCCFFEB3B.toInt()
+            textSize = 24f
+            isAntiAlias = true
+        }
+        var gx = 0
+        while (gx <= out.width) {
+            canvas.drawLine(gx.toFloat(), 0f, gx.toFloat(), out.height.toFloat(), line)
+            if (gx % (step * 2) == 0) {
+                canvas.drawText("${offsetX + gx}", gx + 2f, 22f, label)
+            }
+            gx += step
+        }
+        var gy = 0
+        while (gy <= out.height) {
+            canvas.drawLine(0f, gy.toFloat(), out.width.toFloat(), gy.toFloat(), line)
+            if (gy % (step * 2) == 0) {
+                canvas.drawText("${offsetY + gy}", 2f, gy + 22f, label)
+            }
+            gy += step
+        }
+        return out
+    }
 
     private suspend fun runOcr(): Pair<Boolean, String> {
         val srv = LldroidAccessibilityService.instance
@@ -1123,6 +1462,11 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             "input_text$target(\"${short(params.optString("text"))}\")"
         }
         "press_key" -> "press_key(${params.optString("key")})"
+        "see_region" -> "see_region(${params.optInt("x")},${params.optInt("y")}," +
+            "${params.optInt("w")},${params.optInt("h")} x${params.optInt("scale", 2)})"
+        "see_grid" -> "see_grid(step=${params.optInt("step", 100)})"
+        "ocr_region" -> "ocr_region(${params.optInt("x")},${params.optInt("y")}," +
+            "${params.optInt("w")},${params.optInt("h")})"
         "bubble" -> if (params.optString("corner").isNotBlank()) {
             "bubble(${params.optString("corner")})"
         } else {
