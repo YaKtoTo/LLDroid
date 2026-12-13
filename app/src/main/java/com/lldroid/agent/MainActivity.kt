@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -62,6 +63,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -806,72 +808,100 @@ fun MainScreen(
                 }
             }
 
-            Row(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                IconButton(
-                    onClick = { attachPicker.launch(arrayOf("*/*")) },
-                    enabled = !isRunning,
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_attach),
-                        contentDescription = AppText.t("Прикрепить файл"),
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = {
-                        input = it
-                        AgentSession.updateDraft(it)
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = { Text(AppText.t("Сообщение…")) },
-                    singleLine = false,
-                    minLines = 1,
-                    maxLines = 6,
-                    shape = RoundedCornerShape(24.dp),
-                )
-                if (isRunning) {
-                    FilledIconButton(
-                        onClick = { agentManager.stop() },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .semantics {
-                                contentDescription = AppText.t("Остановить")
-                            },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(MaterialTheme.colorScheme.onErrorContainer),
-                        )
-                    }
-                }
-                if (!isRunning || input.isNotBlank()) {
-                    FilledIconButton(
-                        onClick = { send() },
-                        enabled = input.isNotBlank(),
-                        shape = CircleShape,
-                        modifier = Modifier.size(52.dp),
+                    IconButton(
+                        onClick = { attachPicker.launch(arrayOf("*/*")) },
+                        enabled = !isRunning,
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = if (isRunning) {
-                                AppText.t("В очередь")
-                            } else {
-                                AppText.t("Отправить")
-                            },
-                            modifier = Modifier.size(24.dp),
+                            painter = painterResource(R.drawable.ic_attach),
+                            contentDescription = AppText.t("Прикрепить файл"),
+                            modifier = Modifier.size(22.dp),
                         )
+                    }
+                    BasicTextField(
+                        value = input,
+                        onValueChange = {
+                            input = it
+                            AgentSession.updateDraft(it)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp, vertical = 12.dp),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 6,
+                        decorationBox = { inner ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (input.isEmpty()) {
+                                    Text(
+                                        text = AppText.t("Сообщение…"),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style
+                                            .TextOverflow.Ellipsis,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    if (isRunning) {
+                        FilledIconButton(
+                            onClick = { agentManager.stop() },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = AppText.t("Остановить")
+                                },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(MaterialTheme.colorScheme.onErrorContainer),
+                            )
+                        }
+                    }
+                    if (!isRunning || input.isNotBlank()) {
+                        FilledIconButton(
+                            onClick = { send() },
+                            enabled = input.isNotBlank() || pendingAttachments.isNotEmpty(),
+                            shape = CircleShape,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = if (isRunning) {
+                                    AppText.t("В очередь")
+                                } else {
+                                    AppText.t("Отправить")
+                                },
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -2098,11 +2128,35 @@ fun SettingsScreen(
 
             DebianSettingsSection()
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             HorizontalDivider()
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                AppText.t("Память"),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                AppText.t(
+                    "Факты, предпочтения и пути, которые агент подмешивает в каждый запрос.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onMemory,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(AppText.t("Открыть память"))
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            HorizontalDivider()
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 AppText.t("О программе"),
@@ -2114,40 +2168,31 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val uriHandler = LocalUriHandler.current
-            OutlinedButton(
-                onClick = {
-                    uriHandler.openUri("https://github.com/YaKtoTo/LLDroid")
-                },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_github),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("GitHub")
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedButton(
-                onClick = onMemory,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(AppText.t("Память"))
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedButton(
-                onClick = onLicenses,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(AppText.t("Лицензии"))
+                val uriHandler = LocalUriHandler.current
+                OutlinedButton(
+                    onClick = {
+                        uriHandler.openUri("https://github.com/YaKtoTo/LLDroid")
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_github),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("GitHub", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onLicenses,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(AppText.t("Лицензии"), maxLines = 1)
+                }
             }
         }
     }

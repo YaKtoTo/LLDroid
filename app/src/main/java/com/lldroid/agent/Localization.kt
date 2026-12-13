@@ -292,6 +292,9 @@ object AppText {
         "Shell-права ADB без root. Нужно приложение Shizuku." to
             "ADB shell rights without root. Requires the Shizuku app.",
         "О программе" to "About",
+        "Открыть память" to "Open memory",
+        "Факты, предпочтения и пути, которые агент подмешивает в каждый запрос." to
+            "Facts, preferences and paths the agent injects into every request.",
         "Лицензии" to "Licenses",
         "Лицензия LLDroid" to "LLDroid license",
         "Сторонние библиотеки" to "Third-party libraries",
