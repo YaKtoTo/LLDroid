@@ -8,6 +8,19 @@
 
 Версия 0.8.0: очередь сообщений, AI-заголовки, долговременная память, пакетные действия и node-клики, retry LLM, сжатие контекста, перетаскиваемый плавающий индикатор; Debian/16 KB из 0.7.1 сохранены
 
+## Ветка feat/jarvis-interaction (WIP, не в master)
+
+- **DSML parser**: DeepSeek native `<｜｜DSML｜｜ invoke>` превращается в обычный action; один вызов вместо повторного JSON-запроса. JVM-тесты `ToolCallParserTest`.
+- **Скорость**: batch не считает `screenChanged` на каждом шаге, `getCurrentPackage` без полного XML, `wait_stable`, downscale vision до 900 px.
+- **Взаимодействие**: `drag`, `long_press`, `paste_text`, `press_key ENTER` (IME/extra-keys/низ IME-окна), `system` (панели, громкость, яркость, lock screen, split screen, open_url, share).
+- **Duolingo**: агент сам открывает урок и смотрит на доску — `see` прикладывает настоящий скриншот к контексту модели. Live: сетка от `deepseek-flash` читается с ошибками (король h8 назван ладьёй, файлы/ранги местами на 1 в сторону), поэтому шахматная задача пока не решена. Нужна модель посильнее в vision; app-специфичного кода нет.
+- **Termux**: агент проходит задачу сам, без кода под Termux: `input_text` в toolbar → `press_key ENTER` (ACTION_IME_ENTER) → команда выполняется. Live: `echo AGENT3` → `AGENT3`, verify `yes`; `echo hello`, `uname -a`, `echo TEST123` тоже выполнены.
+- **Зрение**: для OpenAI-совместимых провайдеров `see`/`see_file` прикладывают картинку прямо к следующему запросу (base64 image_url), а не просят отдельное текстовое описание; vision-запросы идут с `thinking: disabled` и бюджетом 4096, чтобы reasoning не съедал ответ. Главный цикл — 4096 токенов.
+- **Модели и reasoning**: выбор модели в шапке, уровни Off/Low/Medium/High для поддерживающих моделей, провайдерские поля (OpenAI `reasoning_effort`/`max_completion_tokens`, Claude thinking/adaptive, Gemini thinkingConfig, DeepSeek thinking); fallback без reasoning при 400.
+- **Вложения и зрение по файлам**: скрепка, копирование в `filesDir/attachments`. До отправки — квадратные миниатюры с крестиком, в чате — сетка миниатюр, тап открывает полноэкранный просмотр с кнопкой закрытия. Агент получает пути; картинки смотрит через `see_file`. Live: два PNG → `see_file` → корректное описание обоих.
+- **Бабл**: скрывается, когда LLDroid на переднем плане (не перекрывает композер), возвращается поверх других приложений и запоминает позицию. Агент может сам передвинуть его инструментом `bubble` (угол или координаты), если бабл закрывает элемент; verify получает координаты бабла. Live: Settings → `bubble(top_left)` → verify yes.
+- **Надёжность**: run сериализован, delayed-старты отменяемы, async-сохранение чата, `INCOMPLETE` вместо ложного «Готово», RUNNING→STOPPED при загрузке.
+
 ## Что работает сейчас
 
 | Уровень | Компонент | Файлы | Статус |

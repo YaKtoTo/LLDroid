@@ -44,20 +44,49 @@ object LlmApi {
         messages: JSONArray,
         maxTokens: Int,
         onRetry: ((Int, Long, String) -> Unit)? = null,
+        reasoningLevel: ReasoningLevel = SettingsManager.reasoningLevel,
     ): String {
-        val request = when (provider.kind) {
+        val reasoning = if (ModelSupport.supportsReasoning(provider, model)) {
+            reasoningLevel
+        } else {
+            null
+        }
+        fun build(level: ReasoningLevel?): Request = when (provider.kind) {
             ProviderKind.OPENAI,
             ProviderKind.DEEPSEEK,
             ProviderKind.NVIDIA,
             ProviderKind.CUSTOM_OPENAI,
             -> openAiCompatible(
                 chatUrl(provider),
-                apiKey, model, messages, maxTokens,
+                apiKey,
+                model,
+                messages,
+                maxTokens,
+                level,
+                provider.kind,
             )
-            ProviderKind.CLAUDE -> claude(apiKey, model, messages, maxTokens)
-            ProviderKind.GEMINI -> gemini(apiKey, model, messages, maxTokens)
+            ProviderKind.CLAUDE -> claude(apiKey, model, messages, maxTokens, level)
+            ProviderKind.GEMINI -> gemini(apiKey, model, messages, maxTokens, level)
         }
-        return send(provider, request, onRetry)
+        return try {
+            send(provider, build(reasoning), onRetry)
+        } catch (e: Exception) {
+            // Кастомные/NVIDIA-шлюзы иногда отвергают reasoning-поля.
+            if (reasoning != null && reasoning != ReasoningLevel.OFF && isReasoningRejected(e)) {
+                Log.w("LLDroid", "Reasoning rejected, retrying without it: ${e.message}")
+                send(provider, build(null), onRetry)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun isReasoningRejected(e: Exception): Boolean {
+        val message = e.message ?: return false
+        if (!message.contains("HTTP 400")) return false
+        val lower = message.lowercase()
+        return listOf("reasoning", "thinking", "unsupported", "unknown parameter")
+            .any { lower.contains(it) }
     }
 
     suspend fun describeImage(
@@ -70,6 +99,8 @@ object LlmApi {
         onRetry: ((Int, Long, String) -> Unit)? = null,
     ): String {
         val base64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
+        // Vision-ответы не должны тратить бюджет на reasoning: у DeepSeek
+        // thinking включён по умолчанию, и content приходит пустым.
         val request = when (provider.kind) {
             ProviderKind.OPENAI,
             ProviderKind.DEEPSEEK,
@@ -78,11 +109,13 @@ object LlmApi {
             -> openAiVision(
                 chatUrl(provider),
                 apiKey, model, prompt, base64, maxTokens,
+                ReasoningLevel.OFF,
+                provider.kind,
             )
             ProviderKind.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
             ProviderKind.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
         }
-        return send(provider, request, onRetry)
+        return send(provider, request, onRetry, maxRetries = 1)
     }
 
     suspend fun listModels(provider: ProviderConfig, apiKey: String): List<String> =
@@ -207,6 +240,7 @@ object LlmApi {
         provider: ProviderConfig,
         request: Request,
         onRetry: ((Int, Long, String) -> Unit)? = null,
+        maxRetries: Int = MAX_RETRIES,
     ): String {
         Log.d("LLDroid", "LLM request: ${provider.id}")
         var attempt = 0
@@ -214,7 +248,7 @@ object LlmApi {
             val (code, body, retryAfterMs) = try {
                 executeCall(request)
             } catch (e: IOException) {
-                if (attempt >= MAX_RETRIES) throw e
+                if (attempt >= maxRetries) throw e
                 val wait = backoffMs(attempt)
                 Log.w("LLDroid", "LLM network error, retry ${attempt + 1}: ${e.message}")
                 onRetry?.invoke(attempt + 1, wait, e.message ?: "network")
@@ -233,12 +267,21 @@ object LlmApi {
                     ProviderKind.GEMINI -> parseGemini(body)
                 }
                 if (text.isBlank()) {
+                    Log.d("LLDroid", "LLM empty body: ${body.take(1200)}")
+                    if (attempt < maxRetries) {
+                        val wait = backoffMs(attempt)
+                        Log.w("LLDroid", "LLM empty response, retry ${attempt + 1}")
+                        onRetry?.invoke(attempt + 1, wait, "empty response")
+                        delay(wait)
+                        attempt++
+                        continue
+                    }
                     throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
                 }
                 return text
             }
             val retryable = code == 408 || code == 425 || code == 429 || code in 500..599
-            if (!retryable || attempt >= MAX_RETRIES) {
+            if (!retryable || attempt >= maxRetries) {
                 throw Exception("${provider.label}: HTTP $code — ${errorText(body)}")
             }
             val wait = retryAfterMs?.coerceIn(0L, 30_000L) ?: backoffMs(attempt)
@@ -292,6 +335,8 @@ object LlmApi {
         prompt: String,
         base64: String,
         maxTokens: Int,
+        reasoning: ReasoningLevel? = null,
+        providerKind: ProviderKind? = null,
     ): Request {
         val content = JSONArray()
             .put(JSONObject().put("type", "text").put("text", prompt))
@@ -310,6 +355,8 @@ object LlmApi {
             model,
             messages,
             maxTokens,
+            reasoning,
+            providerKind,
         )
     }
 
@@ -391,11 +438,51 @@ object LlmApi {
         model: String,
         messages: JSONArray,
         maxTokens: Int,
+        reasoning: ReasoningLevel? = null,
+        providerKind: ProviderKind? = null,
     ): Request {
         val body = JSONObject().apply {
             put("model", model)
             put("messages", messages)
-            put("max_tokens", maxTokens)
+            val useCompletionTokens = providerKind == ProviderKind.OPENAI &&
+                model.lowercase().let {
+                    it.startsWith("o1") || it.startsWith("o3") ||
+                        it.startsWith("o4") || it.startsWith("gpt-5")
+                }
+            if (useCompletionTokens) {
+                put("max_completion_tokens", maxTokens)
+            } else {
+                put("max_tokens", maxTokens)
+            }
+            if (reasoning != null) {
+                when (providerKind) {
+                    ProviderKind.DEEPSEEK -> {
+                        put(
+                            "thinking",
+                            JSONObject().put(
+                                "type",
+                                if (reasoning == ReasoningLevel.OFF) "disabled" else "enabled",
+                            ),
+                        )
+                        if (reasoning != ReasoningLevel.OFF) {
+                            put(
+                                "reasoning_effort",
+                                if (reasoning == ReasoningLevel.LOW) "low" else "high",
+                            )
+                        }
+                    }
+                    ProviderKind.NVIDIA -> if (reasoning != ReasoningLevel.OFF) {
+                        // Часть NIM-моделей не принимает medium.
+                        put(
+                            "reasoning_effort",
+                            if (reasoning == ReasoningLevel.MEDIUM) "high" else reasoning.id,
+                        )
+                    }
+                    else -> if (reasoning != ReasoningLevel.OFF) {
+                        put("reasoning_effort", reasoning.id)
+                    }
+                }
+            }
         }.toString().toRequestBody(jsonMediaType)
         val builder = Request.Builder().url(url)
             .addHeader("Content-Type", "application/json")
@@ -410,6 +497,7 @@ object LlmApi {
         model: String,
         messages: JSONArray,
         maxTokens: Int,
+        reasoning: ReasoningLevel? = null,
     ): Request {
         val system = StringBuilder()
         val chat = JSONArray()
@@ -436,7 +524,32 @@ object LlmApi {
         val normalized = ensureUserEdges(chat)
         val body = JSONObject().apply {
             put("model", model)
-            put("max_tokens", maxTokens)
+            val budget = when (reasoning) {
+                ReasoningLevel.LOW -> 1024
+                ReasoningLevel.MEDIUM -> 4096
+                ReasoningLevel.HIGH -> 8192
+                else -> 0
+            }
+            val id = model.lowercase()
+            val adaptive = id.contains("4-7") || id.contains("4-8") ||
+                id.matches(Regex("^claude-(opus|sonnet|haiku)-5(-|$)")) ||
+                id.contains("fable") || id.contains("mythos")
+            if (budget > 0) {
+                put("max_tokens", maxOf(maxTokens + budget, 8192))
+                if (adaptive) {
+                    put(
+                        "thinking",
+                        JSONObject().put("type", "adaptive").put("display", "summarized"),
+                    )
+                } else {
+                    put(
+                        "thinking",
+                        JSONObject().put("type", "enabled").put("budget_tokens", budget),
+                    )
+                }
+            } else {
+                put("max_tokens", maxTokens)
+            }
             if (system.isNotEmpty()) put("system", system.toString())
             put("messages", normalized)
         }.toString().toRequestBody(jsonMediaType)
@@ -453,6 +566,7 @@ object LlmApi {
         model: String,
         messages: JSONArray,
         maxTokens: Int,
+        reasoning: ReasoningLevel? = null,
     ): Request {
         val system = StringBuilder()
         val contents = JSONArray()
@@ -503,7 +617,54 @@ object LlmApi {
                     ),
                 )
             }
-            put("generationConfig", JSONObject().put("maxOutputTokens", maxTokens))
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    val id = model.lowercase()
+                    val isGemini3 = id.matches(Regex("^gemini-(3|4)(\\.\\d+)?-.*"))
+                    val is25Pro = id.contains("2.5-pro")
+                    var extra = 0
+                    if (reasoning != null) {
+                        val thinking = JSONObject()
+                        when {
+                            isGemini3 -> {
+                                if (reasoning != ReasoningLevel.OFF) {
+                                    thinking.put("thinkingLevel", reasoning.id)
+                                    extra = 4096
+                                }
+                            }
+                            is25Pro -> {
+                                if (reasoning != ReasoningLevel.OFF) {
+                                    val budget = when (reasoning) {
+                                        ReasoningLevel.LOW -> 1024
+                                        ReasoningLevel.MEDIUM -> 8192
+                                        else -> 32768
+                                    }
+                                    thinking.put("thinkingBudget", budget)
+                                    extra = budget
+                                }
+                            }
+                            else -> {
+                                val budget = when (reasoning) {
+                                    ReasoningLevel.OFF -> 0
+                                    ReasoningLevel.LOW -> 1024
+                                    ReasoningLevel.MEDIUM -> 8192
+                                    else -> 24576
+                                }
+                                thinking.put("thinkingBudget", budget)
+                                extra = budget
+                            }
+                        }
+                        if (thinking.length() > 0) {
+                            if (reasoning != ReasoningLevel.OFF) {
+                                thinking.put("includeThoughts", true)
+                            }
+                            put("thinkingConfig", thinking)
+                        }
+                    }
+                    put("maxOutputTokens", maxTokens + extra)
+                },
+            )
         }.toString().toRequestBody(jsonMediaType)
 
         val modelPath = URLEncoder.encode(model.removePrefix("models/"), "UTF-8")
@@ -540,10 +701,22 @@ object LlmApi {
     private fun parseOpenAi(body: String): String {
         val choices = JSONObject(body).optJSONArray("choices") ?: return ""
         if (choices.length() == 0) return ""
-        val content = choices.getJSONObject(0)
-            .optJSONObject("message")
-            ?.opt("content")
-        return content as? String ?: ""
+        val message = choices.getJSONObject(0).optJSONObject("message") ?: return ""
+        val content = message.opt("content")
+        val text = when (content) {
+            is String -> content
+            is JSONArray -> buildString {
+                for (i in 0 until content.length()) {
+                    val part = content.optJSONObject(i) ?: continue
+                    val value = part.optString("text")
+                    if (value.isNotBlank()) append(value)
+                }
+            }
+            else -> ""
+        }
+        // Пустой content при непустом reasoning_content означает, что модель
+        // потратила весь лимит на рассуждения; это ошибка бюджета, не ответ.
+        return text
     }
 
     private fun parseClaude(body: String): String {

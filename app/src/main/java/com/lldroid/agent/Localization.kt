@@ -125,7 +125,11 @@ object AppText {
         "Скопировано" to "Copied",
         "Действия с сообщением" to "Message actions",
         "Ошибка" to "Error",
+        "OK" to "OK",
         "Остановлено" to "Stopped",
+        "Прервано" to "Interrupted",
+        "Не подтверждено" to "Not verified",
+        "Дерево UI пустое — добавил OCR" to "UI tree is sparse — added OCR",
         "В очередь" to "Queue",
         "В очереди: {0}" to "Queued: {0}",
         "Очистить" to "Clear",
@@ -137,9 +141,27 @@ object AppText {
             "Round button over other apps: tap to open chat, drag to move, × to hide.",
         "Индикатор скрыт. Включите его в настройках." to
             "Indicator hidden. Enable it in settings.",
+        "Индикатор скрыт до следующего запуска." to
+            "Indicator hidden until the next run.",
         "Исходный код, релизы и документация" to "Source code, releases and docs",
         "GitHub и логотип GitHub — товарные знаки GitHub, Inc." to
             "GitHub and the GitHub logo are trademarks of GitHub, Inc.",
+        "Прикрепить файл" to "Attach file",
+        "Не удалось прикрепить файл" to "Could not attach file",
+        "Убрать" to "Remove",
+        "Закрыть" to "Close",
+        "Дождитесь завершения задачи" to "Wait for the current task to finish",
+        "Список моделей пуст" to "Model list is empty",
+        "Загрузить модели" to "Load models",
+        "Загрузка…" to "Loading…",
+        "Не удалось загрузить модели" to "Could not load models",
+        "Рассуждения" to "Reasoning",
+        "Включить" to "Enable",
+        "Модель не поддерживает рассуждения" to "This model does not support reasoning",
+        "Выкл" to "Off",
+        "Низкий" to "Low",
+        "Средний" to "Medium",
+        "Высокий" to "High",
         "Память" to "Memory",
         "Использовать память" to "Use memory",
         "Агент подмешивает факты в начало каждой задачи." to
@@ -271,6 +293,8 @@ object AppText {
         "Shell-права ADB без root. Нужно приложение Shizuku." to
             "ADB shell rights without root. Requires the Shizuku app.",
         "О программе" to "About",
+        "Открыть память" to "Open memory",        "Факты, предпочтения и пути, которые агент подмешивает в каждый запрос." to
+            "Facts, preferences and paths the agent injects into every request.",
         "Лицензии" to "Licenses",
         "Лицензия LLDroid" to "LLDroid license",
         "Сторонние библиотеки" to "Third-party libraries",

@@ -19,7 +19,6 @@ object ConversationStore {
     private const val MAX_PARTS = 120
     private const val MAX_TEXT = 4000
     private const val MAX_THINKING = 1200
-    private const val MAX_CONVERSATIONS = 50
     private const val MAX_QUEUE = 20
     private const val MAX_QUEUE_TEXT = 4000
     private const val MAX_DRAFT = 4000
@@ -62,9 +61,8 @@ object ConversationStore {
                         }
                     } ?: false
                 }
-                if (!hasUser) {
-                    // Пустой черновик без сообщений пользователя: чистим старые хвосты.
-                    f.delete()
+                val hasDraft = o.optString("draft", "").isNotBlank()
+                if (!hasUser && !hasDraft) {
                     return@forEach
                 }
                 metas.add(
@@ -78,7 +76,7 @@ object ConversationStore {
                 Log.w(TAG, "conv parse failed: ${f.name} ${e.message}")
             }
         }
-        return metas.sortedByDescending { it.updatedAt }.take(MAX_CONVERSATIONS)
+        return metas.sortedByDescending { it.updatedAt }
     }
 
     fun load(ctx: Context, id: String): Conversation? {
@@ -90,18 +88,28 @@ object ConversationStore {
             val arr = o.optJSONArray("messages") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val m = arr.optJSONObject(i) ?: continue
+                val role = try {
+                    ChatRole.valueOf(m.optString("role", "AGENT"))
+                } catch (_: Exception) {
+                    ChatRole.AGENT
+                }
+                val rawStatus = parseStatus(m.optString("status", "DONE"))
+                val interrupted = rawStatus == MessageStatus.RUNNING ||
+                    rawStatus == MessageStatus.QUEUED
+                val parts = parseParts(m) +
+                    if (interrupted && role == ChatRole.AGENT) {
+                        listOf(ChatPart.Text(AppText.t("Прервано")))
+                    } else {
+                        emptyList()
+                    }
                 msgs.add(
                     ChatMessage(
                         id = m.optLong("id", i.toLong()),
-                        role = try {
-                            ChatRole.valueOf(m.optString("role", "AGENT"))
-                        } catch (_: Exception) {
-                            ChatRole.AGENT
-                        },
-                        parts = parseParts(m),
+                        role = role,
+                        parts = parts,
                         streaming = false,
                         createdAt = m.optLong("ts", 0L),
-                        status = parseStatus(m.optString("status", "DONE")),
+                        status = if (interrupted) MessageStatus.STOPPED else rawStatus,
                     ),
                 )
             }
@@ -168,6 +176,12 @@ object ConversationStore {
                                 .put("detail", part.card.detail.take(500))
                                 .put("ok", part.card.ok)
                                 .put("terminalId", part.card.terminalId)
+                            is ChatPart.AttachmentPart -> JSONObject()
+                                .put("type", "attachment")
+                                .put("path", part.attachment.path)
+                                .put("name", part.attachment.name.take(200))
+                                .put("mime", part.attachment.mime)
+                                .put("size", part.attachment.size)
                         },
                     )
                 }
@@ -289,6 +303,14 @@ object ConversationStore {
                                 p.optString("detail").take(500),
                                 p.optBoolean("ok", true),
                                 p.optString("terminalId").ifBlank { null },
+                            ),
+                        )
+                        "attachment" -> ChatPart.AttachmentPart(
+                            Attachment(
+                                path = p.optString("path"),
+                                name = p.optString("name").take(200),
+                                mime = p.optString("mime"),
+                                size = p.optLong("size", 0L),
                             ),
                         )
                         else -> ChatPart.Text(p.optString("text").take(MAX_TEXT))

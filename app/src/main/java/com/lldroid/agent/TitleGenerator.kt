@@ -29,7 +29,14 @@ object TitleGenerator {
             .put(JSONObject().put("role", "system").put("content", "You name chat sessions."))
             .put(JSONObject().put("role", "user").put("content", prompt))
         val raw = try {
-            LlmApi.complete(provider, apiKey, model, messages, 256)
+            LlmApi.complete(
+                provider,
+                apiKey,
+                model,
+                messages,
+                256,
+                reasoningLevel = ReasoningLevel.OFF,
+            )
         } catch (e: Exception) {
             android.util.Log.d("LLDroid", "TITLE failed: ${e.message}")
             return null

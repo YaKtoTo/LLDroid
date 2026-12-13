@@ -39,7 +39,9 @@ object AgentSession {
     )
     private var persistJob: kotlinx.coroutines.Job? = null
     private var chatsJob: kotlinx.coroutines.Job? = null
-    private var pending: Conversation? = null
+    @Volatile private var pending: Conversation? = null
+    @Volatile private var persistGeneration = 0L
+    private val saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     fun init(context: Context) {
         if (appCtx == null) appCtx = context.applicationContext
@@ -51,10 +53,8 @@ object AgentSession {
         loaded = true
         val ctx = appCtx ?: return
         val last = ConversationStore.list(ctx).maxByOrNull { it.updatedAt }
-        if (last == null) {
+        if (last == null || !openInternal(last.id)) {
             createNewInternal()
-        } else {
-            openInternal(last.id)
         }
         refreshChats()
     }
@@ -89,12 +89,12 @@ object AgentSession {
         refreshChats()
     }
 
-    private fun openInternal(id: String) {
-        val ctx = appCtx ?: return
+    private fun openInternal(id: String): Boolean {
+        val ctx = appCtx ?: return false
         val conv = ConversationStore.load(ctx, id)
         if (conv == null) {
             refreshChats()
-            return
+            return false
         }
         currentId = conv.id
         title = conv.title
@@ -108,6 +108,7 @@ object AgentSession {
         nextId = (messages.maxOfOrNull { it.id } ?: 0L) + 1
         nextQueueId = (queue.maxOfOrNull { it.id } ?: 0L) + 1
         titleJob?.cancel()
+        return true
     }
 
     private fun refreshChats() {
@@ -135,31 +136,29 @@ object AgentSession {
         titleGenerated = titleGenerated,
     )
 
-    /** Немедленное сохранение текущего чата (финал, первое сообщение, смена чата). */
+    /** Немедленное сохранение текущего чата: постановка в очередь, без диска на Main. */
     fun saveNow() {
         val ctx = appCtx ?: return
+        persistGeneration++
         val snap = snapshot()
         pending = null
         persistJob?.cancel()
         persistJob = null
-        ConversationStore.save(ctx, snap)
-        refreshChats()
+        enqueueSave(ctx, snap)
     }
 
     /** Отложенное сохранение для частых апдейтов стрима. */
     private fun persistDebounced() {
         val ctx = appCtx ?: return
+        val generation = ++persistGeneration
         pending = snapshot()
         persistJob?.cancel()
         persistJob = ioScope.launch {
             kotlinx.coroutines.delay(350)
+            if (generation != persistGeneration) return@launch
             val snap = pending ?: return@launch
             pending = null
-            ConversationStore.save(ctx, snap)
-            val metas = ConversationStore.list(ctx)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                chats = metas
-            }
+            enqueueSave(ctx, snap)
         }
     }
 
@@ -168,10 +167,17 @@ object AgentSession {
         val ctx = appCtx ?: return
         val snap = pending ?: return
         pending = null
+        persistGeneration++
         persistJob?.cancel()
         persistJob = null
-        ConversationStore.save(ctx, snap)
-        refreshChats()
+        enqueueSave(ctx, snap)
+    }
+
+    private fun enqueueSave(ctx: Context, snap: Conversation) {
+        saveExecutor.execute {
+            ConversationStore.save(ctx, snap)
+            refreshChats()
+        }
     }
 
     /** Сброс «работает» при смерти сервиса, чтобы UI не завис в running. */
@@ -193,25 +199,27 @@ object AgentSession {
         if (id == currentId) return true
         if (isRunning) return false
         saveNow()
-        val ctx = appCtx ?: return false
-        if (ConversationStore.load(ctx, id) == null) {
+        if (!openInternal(id)) {
             refreshChats()
             return false
         }
-        openInternal(id)
         return true
     }
 
     fun deleteChat(id: String): Boolean {
         if (isRunning && id == currentId) return false
         val ctx = appCtx ?: return false
+        persistGeneration++
+        pending = null
         persistJob?.cancel()
         persistJob = null
-        pending = null
-        ConversationStore.delete(ctx, id)
+        saveExecutor.execute {
+            ConversationStore.delete(ctx, id)
+            refreshChats()
+        }
         if (id == currentId) {
-            val rest = ConversationStore.list(ctx).maxByOrNull { it.updatedAt }
-            if (rest == null) createNewInternal() else openInternal(rest.id)
+            val rest = chats.filter { it.id != id }.maxByOrNull { it.updatedAt }
+            if (rest == null || !openInternal(rest.id)) createNewInternal()
         }
         refreshChats()
         return true
@@ -221,19 +229,25 @@ object AgentSession {
         val ctx = appCtx ?: return
         val clean = newTitle.trim().take(80)
         if (clean.isBlank()) return
-        val conv = ConversationStore.load(ctx, id) ?: return
-        ConversationStore.save(ctx, conv.copy(title = clean, titleGenerated = true))
         if (id == currentId) {
             title = clean
             titleGenerated = true
+            saveNow()
+            return
         }
-        refreshChats()
+        saveExecutor.execute {
+            val conv = ConversationStore.load(ctx, id) ?: return@execute
+            ConversationStore.save(ctx, conv.copy(title = clean, titleGenerated = true))
+            refreshChats()
+        }
     }
 
     private fun update(agentId: Long, transform: (List<ChatPart>) -> List<ChatPart>) {
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx < 0) return
         val cur = messages[idx]
+        // Позднее событие остановленного/завершённого run не должно оживлять пузырь.
+        if (cur.status != MessageStatus.RUNNING) return
         messages[idx] = cur.copy(parts = transform(cur.parts), streaming = true)
         persistDebounced()
     }
@@ -255,13 +269,18 @@ object AgentSession {
         return id
     }
 
-    fun addUserMessage(text: String) {
-        if (title.isBlank()) title = text.replace("\n", " ").trim().take(48)
+    fun addUserMessage(text: String, attachments: List<Attachment> = emptyList()) {
+        val titleSeed = text.ifBlank { attachments.firstOrNull()?.name.orEmpty() }
+        if (title.isBlank()) title = titleSeed.replace("\n", " ").trim().take(48)
+        val parts = buildList {
+            if (text.isNotBlank()) add(ChatPart.Text(text))
+            attachments.forEach { add(ChatPart.AttachmentPart(it)) }
+        }
         messages.add(
             ChatMessage(
                 id = nextId++,
                 role = ChatRole.USER,
-                parts = listOf(ChatPart.Text(text)),
+                parts = parts,
                 createdAt = System.currentTimeMillis(),
                 status = MessageStatus.DONE,
             ),
@@ -302,7 +321,9 @@ object AgentSession {
     fun finishRun(agentId: Long, result: String) {
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx < 0) {
+            clearStreamingFlags()
             isRunning = false
+            saveNow()
             return
         }
         val cur = messages[idx]
@@ -323,6 +344,27 @@ object AgentSession {
     }
 
     /** Завершение с ошибкой: текст ошибки остаётся в чате, очередь не запускается. */
+    /** Run завершился, но цель не подтверждена: не выдаём это за успех. */
+    fun finishIncomplete(agentId: Long, reason: String) {
+        val idx = messages.indexOfFirst { it.id == agentId }
+        if (idx >= 0) {
+            val cur = messages[idx]
+            val parts = if (reason.isBlank() || cur.plainText().contains(reason)) {
+                cur.parts
+            } else {
+                (cur.parts + ChatPart.Text(reason)).takeLast(120)
+            }
+            messages[idx] = cur.copy(
+                parts = parts,
+                streaming = false,
+                status = MessageStatus.INCOMPLETE,
+            )
+        }
+        clearStreamingFlags()
+        isRunning = false
+        saveNow()
+    }
+
     fun finishError(agentId: Long, reason: String) {
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx >= 0) {
@@ -377,7 +419,8 @@ object AgentSession {
     }
 
     fun enqueue(text: String): QueuedMessage {
-        val clean = text.trim()
+        val clean = text.trim().take(4000)
+        while (queue.size >= 20) queue.removeAt(0)
         val item = QueuedMessage(
             id = nextQueueId++,
             text = clean,
@@ -441,7 +484,13 @@ object AgentSession {
 
     fun historyForLlm(): List<AgentCore.ChatTurn> {
         return messages
-            .filter { !it.streaming }
+            .filter {
+                !it.streaming &&
+                    it.id != 0L &&
+                    it.status != MessageStatus.ERROR &&
+                    it.status != MessageStatus.STOPPED &&
+                    it.status != MessageStatus.INCOMPLETE
+            }
             .takeLast(10)
             .map { msg ->
                 val rendered = msg.parts.mapNotNull { part ->
@@ -450,6 +499,8 @@ object AgentSession {
                         is ChatPart.Thinking -> "thinking: " + part.text.take(200)
                         is ChatPart.Tool ->
                             "[${part.card.title}] ${part.card.detail} (${if (part.card.ok) "OK" else "FAIL"})"
+                        is ChatPart.AttachmentPart ->
+                            "[attachment: ${part.attachment.name}] ${part.attachment.path}"
                     }
                 }.joinToString("\n")
                 AgentCore.ChatTurn(

@@ -2,6 +2,8 @@ package com.lldroid.agent
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -79,6 +81,40 @@ object ActionExecutor {
         callback(false)
     }
 
+    fun longPress(x: Int, y: Int, durationMs: Long, callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        val cx = clampX(srv, x)
+        val cy = clampY(srv, y)
+        try {
+            val path = Path().apply { moveTo(cx.toFloat(), cy.toFloat()) }
+            val gesture = GestureDescription.Builder()
+                .addStroke(
+                    GestureDescription.StrokeDescription(
+                        path,
+                        0,
+                        durationMs.coerceIn(300L, 5000L),
+                    ),
+                )
+                .build()
+            srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(desc: GestureDescription?) { callback(true) }
+                override fun onCancelled(desc: GestureDescription?) { callback(false) }
+            }, null)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "longPress($cx,$cy) failed: ${e.message}")
+            callback(false)
+        }
+    }
+
+    fun drag(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Long,
+        callback: (Boolean) -> Unit,
+    ) = swipe(x1, y1, x2, y2, durationMs.coerceIn(400L, 5000L), callback)
+
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
         val ax = clampX(srv, x1)
@@ -147,6 +183,167 @@ object ActionExecutor {
         } catch (e: Exception) {
             Log.w("LLDroid", "scrollNode failed: ${e.message}")
             callback(false)
+        }
+    }
+
+    fun pressEnter(callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        // Сначала просим сам IME нажать свою Enter-кнопку через accessibility.
+        // Это работает и когда софт-клавиатура не видна в дереве окон.
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val root = srv.rootInActiveWindow
+            if (root != null) {
+                val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (focus != null) {
+                    Log.d(
+                        "LLDroid",
+                        "pressEnter: IME_ENTER on ${focus.className} editable=${focus.isEditable}",
+                    )
+                    val ok = focus.performAction(
+                        AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id,
+                    )
+                    focus.recycle()
+                    root.recycle()
+                    if (ok) {
+                        callback(true)
+                        return
+                    }
+                } else {
+                    root.recycle()
+                }
+            }
+        }
+        // Ищем клавишу Enter/Done/Go на IME-клавиатуре или в extra-keys Termux.
+        val labels = setOf("enter", "done", "go", "search", "ввод", "готово", "далее", "→", "↵")
+        try {
+            for (window in srv.windows) {
+                val wr = window.root ?: continue
+                try {
+                    val node = findClickableByLabel(wr, labels, 0)
+                    if (node != null) {
+                        val rect = Rect()
+                        node.getBoundsInScreen(rect)
+                        val ok = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        node.recycle()
+                        if (ok) {
+                            callback(true)
+                            return
+                        }
+                        if (rect.width() > 0 && rect.height() > 0) {
+                            tap(rect.centerX(), rect.centerY(), callback)
+                            return
+                        }
+                    }
+                } finally {
+                    wr.recycle()
+                }
+            }
+            // Последний шанс: правый нижний угол IME-окна — там Enter/Done.
+            for (window in srv.windows) {
+                if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    continue
+                }
+                val rect = Rect()
+                window.getBoundsInScreen(rect)
+                val density = srv.resources.displayMetrics.density
+                val x = rect.right - (40 * density).toInt()
+                val y = rect.bottom - (40 * density).toInt()
+                if (rect.width() > 0 && rect.height() > 0) {
+                    tap(x, y, callback)
+                    return
+                }
+            }
+        } catch (_: Exception) {
+        }
+        callback(false)
+    }
+
+    private fun findClickableByLabel(
+        node: AccessibilityNodeInfo,
+        labels: Set<String>,
+        depth: Int,
+    ): AccessibilityNodeInfo? {
+        if (depth > 20) return null
+        val text = node.text?.toString()?.lowercase().orEmpty()
+        val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+        if (text in labels || desc in labels) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findClickableByLabel(child, labels, depth + 1)
+            if (found != null) return found
+            child.recycle()
+        }
+        return null
+    }
+
+    fun pasteText(text: String, callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        try {
+            val cm = srv.getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("LLDroid", text))
+        } catch (e: Exception) {
+            Log.w("LLDroid", "paste clipboard failed: ${e.message}")
+        }
+        val dm = srv.resources.displayMetrics
+        var cx = dm.widthPixels / 2
+        var cy = dm.heightPixels / 2
+        var pasted = false
+        val root = srv.rootInActiveWindow
+        if (root != null) {
+            try {
+                val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (focused != null) {
+                    val rect = Rect()
+                    focused.getBoundsInScreen(rect)
+                    if (rect.width() > 0 && rect.height() > 0) {
+                        cx = rect.centerX()
+                        cy = rect.centerY()
+                    }
+                    pasted = focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    focused.recycle()
+                }
+                if (!pasted) {
+                    val nodes = root.findAccessibilityNodeInfosByText("")
+                    for (node in nodes) {
+                        val rect = Rect()
+                        node.getBoundsInScreen(rect)
+                        val ok = (node.isEditable || node.isFocused) &&
+                            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                        if (ok) {
+                            if (rect.width() > 0 && rect.height() > 0) {
+                                cx = rect.centerX()
+                                cy = rect.centerY()
+                            }
+                            node.recycle()
+                            pasted = true
+                            break
+                        }
+                        node.recycle()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("LLDroid", "paste direct failed: ${e.message}")
+            } finally {
+                try { root.recycle() } catch (_: Exception) {}
+            }
+        }
+        if (pasted) {
+            callback(true)
+            return
+        }
+        // Termux/TerminalView: direct ACTION_PASTE часто отвергается.
+        // Долгий тап по терминалу -> пункт Paste/Вставить в контекстном меню.
+        longPress(cx, cy, 700) { gestureOk ->
+            if (!gestureOk) {
+                callback(false)
+                return@longPress
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                val ok = srv.clickUiElement(null, "Paste", null) ||
+                    srv.clickUiElement(null, "Вставить", null) ||
+                    srv.clickUiElement(null, "PASTE", null)
+                callback(ok)
+            }, 500L)
         }
     }
 

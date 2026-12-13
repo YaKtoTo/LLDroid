@@ -3,8 +3,10 @@ package com.lldroid.agent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
@@ -17,8 +19,10 @@ import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
@@ -38,11 +42,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -57,13 +63,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -75,6 +86,8 @@ import com.lldroid.agent.debian.DebianManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -110,6 +123,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleDebugIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Индикатор не должен висеть поверх собственного чата.
+        LldroidAccessibilityService.instance?.onHostForegroundChanged()
     }
 
     /** Debug-only hook for on-device Debian smoke tests via `am start --es debian_cmd ...`. */
@@ -348,6 +367,35 @@ fun MainScreen(
     val isRunning = AgentSession.isRunning
     val queued = AgentSession.queue
     var input by remember(AgentSession.currentId) { mutableStateOf(AgentSession.draft) }
+    val provider = SettingsManager.activeProvider()
+    var model by remember { mutableStateOf(SettingsManager.model(provider)) }
+    var reasoning by remember { mutableStateOf(SettingsManager.reasoningLevel) }
+    var modelMenuOpen by remember { mutableStateOf(false) }
+    var modelList by remember { mutableStateOf(SettingsManager.models(provider.id)) }
+    var modelError by remember { mutableStateOf("") }
+    var loadingModels by remember { mutableStateOf(false) }
+    var pendingAttachments by remember { mutableStateOf<List<Attachment>>(emptyList()) }
+    val attachPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val attachment = copyAttachment(ctx, uri)
+            if (attachment != null) {
+                pendingAttachments = pendingAttachments + attachment
+            } else {
+                android.widget.Toast.makeText(
+                    ctx,
+                    AppText.t("Не удалось прикрепить файл"),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    LaunchedEffect(provider.id) {
+        model = SettingsManager.model(provider)
+        modelList = SettingsManager.models(provider.id)
+        reasoning = SettingsManager.reasoningLevel
+    }
     val agentManager = remember(ctx) { AgentManager(ctx) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -402,19 +450,29 @@ fun MainScreen(
 
     fun send() {
         val text = input.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && pendingAttachments.isEmpty()) return
+        if (AgentSession.isRunning && pendingAttachments.isNotEmpty()) {
+            android.widget.Toast.makeText(
+                ctx,
+                AppText.t("Дождитесь завершения задачи"),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        val attachments = pendingAttachments
         input = ""
         AgentSession.updateDraft("")
+        pendingAttachments = emptyList()
         when {
             AgentSession.isRunning -> {
                 AgentSession.enqueue(text)
                 Haptics.tick(hapticView)
             }
-            AgentSession.queue.isNotEmpty() -> {
+            AgentSession.queue.isNotEmpty() && attachments.isEmpty() -> {
                 AgentSession.enqueue(text)
                 agentManager.startQueue()
             }
-            else -> agentManager.runTask(text, AgentSession.historyForLlm())
+            else -> agentManager.runTask(text, AgentSession.historyForLlm(), attachments)
         }
     }
 
@@ -446,7 +504,187 @@ fun MainScreen(
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp)),
                     )
-                    Text("LLDroid Agent", style = MaterialTheme.typography.headlineMedium)
+                    Box {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 170.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { modelMenuOpen = true }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = model.ifBlank { AppText.t("Выбрать модель") },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    Icons.Default.KeyboardArrowDown,
+                                    contentDescription = AppText.t("Выбрать модель"),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Text(
+                                text = if (ModelSupport.supportsReasoning(provider, model)) {
+                                    "${provider.label} · R: ${AppText.t(reasoning.label)}"
+                                } else {
+                                    provider.label
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = modelMenuOpen,
+                            onDismissRequest = { modelMenuOpen = false },
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 440.dp)
+                                    .widthIn(min = 260.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(4.dp),
+                            ) {
+                                Text(
+                                    AppText.t("Модель"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (modelList.isEmpty()) {
+                                    Text(
+                                        AppText.t("Список моделей пуст"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            loadingModels = true
+                                            modelError = ""
+                                            scope.launch {
+                                                try {
+                                                    val key = SettingsManager.apiKey(provider)
+                                                    if (key.isBlank() && provider.builtIn) {
+                                                        modelError = AppText.t("Ключ не задан")
+                                                    } else {
+                                                        val list = LlmApi.listModels(provider, key)
+                                                        if (list.isNotEmpty()) {
+                                                            SettingsManager.setModels(
+                                                                provider.id,
+                                                                list,
+                                                            )
+                                                            modelList = list
+                                                        } else {
+                                                            modelError = AppText.t(
+                                                                "Не удалось загрузить модели",
+                                                            )
+                                                        }
+                                                    }
+                                                } catch (e: Exception) {
+                                                    modelError = e.message ?: "?"
+                                                } finally {
+                                                    loadingModels = false
+                                                }
+                                            }
+                                        },
+                                        enabled = !loadingModels,
+                                    ) {
+                                        Text(
+                                            if (loadingModels) {
+                                                AppText.t("Загрузка…")
+                                            } else {
+                                                AppText.t("Загрузить модели")
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    modelList.forEach { id ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    id,
+                                                    maxLines = 1,
+                                                    overflow =
+                                                        androidx.compose.ui.text.style
+                                                            .TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            onClick = {
+                                                SettingsManager.setModel(provider, id)
+                                                model = id
+                                                modelMenuOpen = false
+                                            },
+                                        )
+                                    }
+                                }
+                                if (modelError.isNotBlank()) {
+                                    Text(
+                                        modelError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                HorizontalDivider()
+                                Text(
+                                    AppText.t("Рассуждения"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (ModelSupport.supportsReasoning(provider, model)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            AppText.t("Включить"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Switch(
+                                            checked = reasoning != ReasoningLevel.OFF,
+                                            onCheckedChange = { on ->
+                                                reasoning = if (on) {
+                                                    ReasoningLevel.MEDIUM
+                                                } else {
+                                                    ReasoningLevel.OFF
+                                                }
+                                                SettingsManager.reasoningLevel = reasoning
+                                                Haptics.tick(hapticView)
+                                            },
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf(
+                                            ReasoningLevel.LOW,
+                                            ReasoningLevel.MEDIUM,
+                                            ReasoningLevel.HIGH,
+                                        ).forEach { level ->
+                                            FilterChip(
+                                                selected = reasoning == level,
+                                                onClick = {
+                                                    reasoning = level
+                                                    SettingsManager.reasoningLevel = level
+                                                },
+                                                label = {
+                                                    Text(
+                                                        AppText.t(level.label),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        AppText.t("Модель не поддерживает рассуждения"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -548,62 +786,107 @@ fun MainScreen(
                 QueuePanel(agentManager)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = {
-                        input = it
-                        AgentSession.updateDraft(it)
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = { Text(AppText.t("Сообщение…")) },
-                    singleLine = false,
-                    minLines = 1,
-                    maxLines = 6,
-                    shape = RoundedCornerShape(24.dp),
+            if (pendingAttachments.isNotEmpty()) {
+                PendingAttachmentsRow(
+                    attachments = pendingAttachments,
+                    onRemove = { pendingAttachments = pendingAttachments - it },
                 )
-                if (isRunning) {
-                    FilledIconButton(
-                        onClick = { agentManager.stop() },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics {
-                                contentDescription = AppText.t("Остановить")
-                            },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(MaterialTheme.colorScheme.onErrorContainer),
-                        )
-                    }
-                }
-                if (!isRunning || input.isNotBlank()) {
-                    FilledIconButton(
-                        onClick = { send() },
-                        enabled = input.isNotBlank(),
-                        shape = CircleShape,
-                        modifier = Modifier.size(52.dp),
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    IconButton(
+                        onClick = { attachPicker.launch(arrayOf("*/*")) },
+                        enabled = !isRunning,
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = if (isRunning) {
-                                AppText.t("В очередь")
-                            } else {
-                                AppText.t("Отправить")
-                            },
-                            modifier = Modifier.size(24.dp),
+                            painter = painterResource(R.drawable.ic_attach),
+                            contentDescription = AppText.t("Прикрепить файл"),
+                            modifier = Modifier.size(22.dp),
                         )
+                    }
+                    BasicTextField(
+                        value = input,
+                        onValueChange = {
+                            input = it
+                            AgentSession.updateDraft(it)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp, vertical = 12.dp),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 6,
+                        decorationBox = { inner ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (input.isEmpty()) {
+                                    Text(
+                                        text = AppText.t("Сообщение…"),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style
+                                            .TextOverflow.Ellipsis,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    if (isRunning) {
+                        FilledIconButton(
+                            onClick = { agentManager.stop() },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = AppText.t("Остановить")
+                                },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(MaterialTheme.colorScheme.onErrorContainer),
+                            )
+                        }
+                    }
+                    if (!isRunning || input.isNotBlank()) {
+                        FilledIconButton(
+                            onClick = { send() },
+                            enabled = input.isNotBlank() || pendingAttachments.isNotEmpty(),
+                            shape = CircleShape,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = if (isRunning) {
+                                    AppText.t("В очередь")
+                                } else {
+                                    AppText.t("Отправить")
+                                },
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -912,6 +1195,7 @@ fun ActivityBlockView(block: ActivityBlock) {
                         card = part.card,
                         stateKey = "${block.key}:p$idx",
                     )
+                    is ChatPart.AttachmentPart -> Unit
                     is ChatPart.Text -> Unit
                 }
             }
@@ -934,11 +1218,20 @@ fun ChatBubble(msg: ChatMessage) {
                         .widthIn(max = 360.dp)
                         .padding(start = 24.dp),
                 ) {
-                    Text(
-                        text = msg.plainText(),
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (msg.plainText().isNotBlank()) {
+                            Text(
+                                text = msg.plainText(),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        UserAttachmentGrid(
+                            msg.parts.filterIsInstance<ChatPart.AttachmentPart>(),
+                        )
+                    }
                 }
                 MessageFooter(msg)
             }
@@ -985,11 +1278,258 @@ fun ChatBubble(msg: ChatMessage) {
 }
 
 @Composable
+private fun PendingAttachmentsRow(
+    attachments: List<Attachment>,
+    onRemove: (Attachment) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        attachments.forEach { attachment ->
+            AttachmentTile(
+                attachment = attachment,
+                modifier = Modifier.size(64.dp),
+                onRemove = { onRemove(attachment) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentTile(
+    attachment: Attachment,
+    modifier: Modifier = Modifier,
+    onRemove: (() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val isImage = attachment.mime.startsWith("image/")
+    val bitmap = if (isImage) {
+        remember(attachment.path) { decodeAttachment(attachment.path, 512) }
+    } else {
+        null
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = attachment.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_attach),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    attachment.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Clear,
+                    contentDescription = AppText.t("Убрать"),
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserAttachmentGrid(parts: List<ChatPart.AttachmentPart>) {
+    if (parts.isEmpty()) return
+    val attachments = parts.map { it.attachment }
+    val images = attachments.filter { it.mime.startsWith("image/") }
+    val files = attachments.filterNot { it.mime.startsWith("image/") }
+    var preview by remember { mutableStateOf<Attachment?>(null) }
+
+    if (images.size == 1) {
+        val bitmap = remember(images[0].path) { decodeAttachment(images[0].path, 1024) }
+        val ratio = if (bitmap != null && bitmap.height > 0) {
+            (bitmap.width.toFloat() / bitmap.height).coerceIn(0.7f, 1.8f)
+        } else {
+            4f / 3f
+        }
+        AttachmentTile(
+            attachment = images[0],
+            modifier = Modifier
+                .width(220.dp)
+                .aspectRatio(ratio),
+            onClick = { preview = images[0] },
+        )
+    } else if (images.size > 1) {
+        images.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                row.forEach { attachment ->
+                    AttachmentTile(
+                        attachment = attachment,
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(1f),
+                        onClick = { preview = attachment },
+                    )
+                }
+                if (row.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    files.forEach { attachment ->
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_attach),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        attachment.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        formatBytes(attachment.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    preview?.let { attachment ->
+        AttachmentPreviewDialog(attachment) { preview = null }
+    }
+}
+
+@Composable
+private fun AttachmentPreviewDialog(attachment: Attachment, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+            ) {
+                val bitmap = remember(attachment.path) {
+                    decodeAttachment(attachment.path, 2048)
+                }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = attachment.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                } else {
+                    Text(
+                        attachment.name,
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .padding(12.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Clear,
+                    contentDescription = AppText.t("Закрыть"),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun decodeAttachment(path: String, maxDimension: Int = 1024): android.graphics.Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxDimension) {
+            sample *= 2
+        }
+        BitmapFactory.decodeFile(
+            path,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
+    bytes >= 1_000 -> "%.1f KB".format(bytes / 1_000.0)
+    else -> "$bytes B"
+}
+
+@Composable
 private fun MessageFooter(msg: ChatMessage) {
     if (msg.streaming) return
     val status = when (msg.status) {
         MessageStatus.ERROR -> AppText.t("Ошибка")
         MessageStatus.STOPPED -> AppText.t("Остановлено")
+        MessageStatus.INCOMPLETE -> AppText.t("Не подтверждено")
         else -> null
     }
     Row(
@@ -1001,10 +1541,10 @@ private fun MessageFooter(msg: ChatMessage) {
             Text(
                 text = status,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (msg.status == MessageStatus.ERROR) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                color = when (msg.status) {
+                    MessageStatus.ERROR -> MaterialTheme.colorScheme.error
+                    MessageStatus.INCOMPLETE -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
         }
@@ -1748,11 +2288,35 @@ fun SettingsScreen(
 
             DebianSettingsSection()
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             HorizontalDivider()
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                AppText.t("Память"),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                AppText.t(
+                    "Факты, предпочтения и пути, которые агент подмешивает в каждый запрос.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onMemory,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(AppText.t("Открыть память"))
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            HorizontalDivider()
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 AppText.t("О программе"),
@@ -1764,42 +2328,70 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val uriHandler = LocalUriHandler.current
-            OutlinedButton(
-                onClick = {
-                    uriHandler.openUri("https://github.com/YaKtoTo/LLDroid")
-                },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_github),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("GitHub")
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedButton(
-                onClick = onMemory,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(AppText.t("Память"))
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedButton(
-                onClick = onLicenses,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(AppText.t("Лицензии"))
+                val uriHandler = LocalUriHandler.current
+                OutlinedButton(
+                    onClick = {
+                        uriHandler.openUri("https://github.com/YaKtoTo/LLDroid")
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_github),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("GitHub", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onLicenses,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(AppText.t("Лицензии"), maxLines = 1)
+                }
             }
         }
+    }
+}
+
+private fun copyAttachment(context: Context, uri: Uri): Attachment? {
+    val resolver = context.contentResolver
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    var name = "file"
+    try {
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                name = cursor.getString(0) ?: name
+            }
+        }
+    } catch (_: Exception) {
+    }
+    val safe = name.replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(80).ifBlank { "file" }
+    val dir = File(context.filesDir, "attachments").apply { mkdirs() }
+    val dest = File(dir, "${UUID.randomUUID()}_$safe")
+    return try {
+        resolver.openInputStream(uri)?.use { input ->
+            dest.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+        if (dest.length() > 25_000_000L) {
+            dest.delete()
+            null
+        } else {
+            Attachment(dest.absolutePath, name, mime, dest.length())
+        }
+    } catch (_: Exception) {
+        dest.delete()
+        null
     }
 }
 

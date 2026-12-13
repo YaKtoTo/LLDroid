@@ -54,7 +54,7 @@ fun buildChatBlocks(msg: ChatMessage): List<ChatBlock> {
                     )
                 }
             }
-            is ChatPart.Thinking, is ChatPart.Tool -> {
+            is ChatPart.Thinking, is ChatPart.Tool, is ChatPart.AttachmentPart -> {
                 val start = i
                 val entries = ArrayList<ChatPart>()
                 entries.add(part)

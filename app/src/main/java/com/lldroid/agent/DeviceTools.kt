@@ -58,6 +58,10 @@ object DeviceTools {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:${ctx.packageName}"),
             )
+            "write_settings", "brightness" -> Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:${ctx.packageName}"),
+            )
             "notifications", "notification" -> Intent(
                 Settings.ACTION_APP_NOTIFICATION_SETTINGS,
             ).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
