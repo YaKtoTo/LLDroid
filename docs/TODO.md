@@ -64,9 +64,9 @@
 - [x] CI для `assembleDebug`, `ruff`, `mypy`, `pytest` (`.github/workflows/ci.yml`).
 - [ ] Ротация/хранение ключей в CI, если появится автоматическая сборка.
 
-## Ветка feat/jarvis-interaction (WIP)
+## Jarvis-взаимодействие (влито в master, 0.8.1)
 
-Цель: быстрый агент, сложные сценарии (Duolingo, Termux UI) и безопасные системные вызовы. В master не мержим до проверки пользователем.
+Цель: быстрый агент, сложные сценарии (Duolingo, Termux UI) и безопасные системные вызовы.
 
 - [x] DSML/XML fallback parser: DeepSeek native tool-call больше не стоит лишнего round-trip.
 - [x] `drag`, `long_press`, `paste_text`, `press_key ENTER` (IME/extra-keys fallback).
@@ -119,7 +119,7 @@
 
 ## После 0.8
 
-### 0.8.1
+### Следующий патч (0.8.2)
 
 - [ ] Checkpoint/resume: сохранять состояние run (task, messages, evidence, счётчики) и предлагать «Продолжить» после смерти процесса.
 - [ ] `screen_diff`: компактный дифф добавленных/удалённых элементов после действия.

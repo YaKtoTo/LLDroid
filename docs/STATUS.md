@@ -6,9 +6,9 @@
 
 ## Последний коммит
 
-Версия 0.8.0: очередь сообщений, AI-заголовки, долговременная память, пакетные действия и node-клики, retry LLM, сжатие контекста, перетаскиваемый плавающий индикатор; Debian/16 KB из 0.7.1 сохранены
+Версия 0.8.1: очередь сообщений, AI-заголовки, память, пакетные действия, выбор модели и reasoning в шапке, вложения-миниатюры, `see_file` и скриншот в контексте модели, `bubble` для перемещения индикатора, DSML parser, `system`, drag/long-press; Debian/16 KB из 0.7.1 сохранены
 
-## Ветка feat/jarvis-interaction (WIP, не в master)
+## Jarvis-взаимодействие (влито в master, PR #16)
 
 - **DSML parser**: DeepSeek native `<｜｜DSML｜｜ invoke>` превращается в обычный action; один вызов вместо повторного JSON-запроса. JVM-тесты `ToolCallParserTest`.
 - **Скорость**: batch не считает `screenChanged` на каждом шаге, `getCurrentPackage` без полного XML, `wait_stable`, downscale vision до 900 px.
