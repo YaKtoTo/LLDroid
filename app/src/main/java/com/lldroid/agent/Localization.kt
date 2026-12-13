@@ -150,6 +150,7 @@ object AppText {
         "Не удалось прикрепить файл" to "Could not attach file",
         "Убрать" to "Remove",
         "Закрыть" to "Close",
+        "думает…" to "thinking…",
         "Дождитесь завершения задачи" to "Wait for the current task to finish",
         "Список моделей пуст" to "Model list is empty",
         "Загрузить модели" to "Load models",

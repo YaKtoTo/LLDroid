@@ -1092,10 +1092,11 @@ fun PrivilegedToggleCard(
 fun CollapsibleGroup(
     key: String,
     label: String,
+    initiallyExpanded: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(key = "cg:$key") {
-        mutableStateOf(false)
+        mutableStateOf(initiallyExpanded)
     }
     val arrow by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -1138,15 +1139,29 @@ fun CollapsibleGroup(
 }
 
 @Composable
-fun ThoughtView(text: String, stateKey: String) {
+fun ThoughtView(text: String, stateKey: String, live: Boolean = false) {
     var full by androidx.compose.runtime.saveable.rememberSaveable(key = "thought:$stateKey") {
         mutableStateOf(false)
     }
     var overflow by remember { mutableStateOf(false) }
+    var shown by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    LaunchedEffect(text, live) {
+        if (!live) {
+            shown = Int.MAX_VALUE
+            return@LaunchedEffect
+        }
+        if (shown == Int.MAX_VALUE) shown = 0
+        while (shown < text.length) {
+            // Догоняем накопленный текст плавно, а не рывками по дельте.
+            shown = minOf(text.length, shown + maxOf(1, (text.length - shown) / 6))
+            kotlinx.coroutines.delay(16)
+        }
+    }
+    val visible = if (shown == Int.MAX_VALUE) text else text.take(shown)
     Column(modifier = Modifier.fillMaxWidth()) {
         SelectionContainer {
             Text(
-                text = text,
+                text = visible,
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontStyle = FontStyle.Italic,
                 ),
@@ -1176,9 +1191,20 @@ fun ThoughtView(text: String, stateKey: String) {
 }
 
 @Composable
-fun ActivityBlockView(block: ActivityBlock) {
-    val label = remember(block, AppText.language) { activityLabel(block) }
-    CollapsibleGroup(key = block.key, label = label) {
+fun ActivityBlockView(block: ActivityBlock, live: Boolean = false) {
+    val label = remember(block, AppText.language, live) {
+        val base = activityLabel(block)
+        if (live && block.thoughtCount > 0) {
+            "$base · ${AppText.t("думает…")}"
+        } else {
+            base
+        }
+    }
+    CollapsibleGroup(
+        key = block.key,
+        label = label,
+        initiallyExpanded = live || block.thoughtCount > 0,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1190,6 +1216,7 @@ fun ActivityBlockView(block: ActivityBlock) {
                     is ChatPart.Thinking -> ThoughtView(
                         text = part.text,
                         stateKey = "${block.key}:p$idx",
+                        live = live,
                     )
                     is ChatPart.Tool -> ToolCardView(
                         card = part.card,
@@ -1201,6 +1228,21 @@ fun ActivityBlockView(block: ActivityBlock) {
             }
         }
     }
+}
+
+@Composable
+private fun StreamingMarkdown(text: String) {
+    var shown by remember { mutableIntStateOf(0) }
+    LaunchedEffect(text) {
+        if (shown > text.length) shown = text.length
+        while (shown < text.length) {
+            // Печатаем ровно, даже если стрим пришёл крупными кусками.
+            shown = minOf(text.length, shown + 30)
+            kotlinx.coroutines.delay(30)
+        }
+    }
+    val visible = text.take(shown)
+    MarkdownMessage(text = "$visible ▌")
 }
 
 @Composable
@@ -1248,23 +1290,30 @@ fun ChatBubble(msg: ChatMessage) {
                 }
                 val blocks = remember(msg.parts, msg.streaming) { buildChatBlocks(msg) }
                 val lastTextBlock = blocks.lastOrNull() as? TextBlock
+                val liveActivity = if (msg.streaming) blocks.lastOrNull { it is ActivityBlock } else null
                 blocks.forEachIndexed { idx, block ->
                     androidx.compose.runtime.key(block.key) {
                         when (block) {
                             is TextBlock -> {
                                 val caret = msg.streaming && block === lastTextBlock
-                                MarkdownMessage(
-                                    text = if (caret) block.text + " ▌" else block.text,
-                                )
+                                if (caret) {
+                                    StreamingMarkdown(block.text)
+                                } else {
+                                    MarkdownMessage(block.text)
+                                }
                             }
-                            is ActivityBlock -> ActivityBlockView(block)
+                            is ActivityBlock -> ActivityBlockView(
+                                block,
+                                live = block === liveActivity,
+                            )
                         }
                     }
                     if (idx != blocks.lastIndex) {
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
-                if (msg.streaming && lastTextBlock == null) {
+                val lastPart = msg.parts.lastOrNull()
+                if (msg.streaming && lastTextBlock == null && lastPart !is ChatPart.Thinking) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "▌",

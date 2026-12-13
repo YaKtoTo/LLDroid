@@ -42,7 +42,7 @@ The project consists of three independent parts.
 - Persistent memory between chats: facts, preferences and paths; secrets are rejected by policy.
 - In-run context compression: old UI snapshots collapse instead of flooding the context window.
 - Automatic LLM retries with backoff on network errors, 408/425/429/5xx and `Retry-After`.
-- Reasoning levels (Off / Low / Medium / High) for supported models, with a switch in the top model menu. The harness sends the provider-specific field (`reasoning_effort`, Claude thinking, Gemini thinkingConfig, DeepSeek thinking) and falls back without it if the gateway rejects it.
+- Reasoning levels (Off / Low / Medium / High) for supported models, with a switch in the top model menu. The harness sends the provider-specific field (`reasoning_effort`, Claude thinking, Gemini thinkingConfig, DeepSeek thinking) and falls back without it if the gateway rejects it. Native reasoning (`reasoning_content`, Claude thinking blocks, Gemini thought parts) is streamed into the chat and shown live.
 - Model picker in the chat header: switch the active model without opening Settings.
 - Does not control its own chat UI - the chat stays under user control.
 - Provider picker: Gemini, Claude, OpenAI, DeepSeek or NVIDIA NIM, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded, and refreshed when the API section is opened after the 6-hour cache TTL expires.

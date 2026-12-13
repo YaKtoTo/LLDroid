@@ -34,6 +34,7 @@ object AgentSession {
     private var appCtx: Context? = null
     private var loaded = false
     private var titleJob: Job? = null
+    private var replyStreamingId: Long? = null
     private val ioScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob(),
     )
@@ -314,8 +315,44 @@ object AgentSession {
         }
     }
 
+    /** Дельта рассуждений из стрима: дописывается без перевода строки. */
+    fun appendThinkingDelta(agentId: Long, delta: String) {
+        if (delta.isEmpty()) return
+        update(agentId) { parts ->
+            val last = parts.lastOrNull()
+            if (last is ChatPart.Thinking) {
+                parts.dropLast(1) + ChatPart.Thinking((last.text + delta).takeLast(6000))
+            } else {
+                (parts + ChatPart.Thinking(delta)).takeLast(120)
+            }
+        }
+    }
+
     fun setReply(agentId: Long, reply: String) {
-        update(agentId) { parts -> (parts + ChatPart.Text(reply)).takeLast(120) }
+        val streamed = replyStreamingId == agentId
+        if (streamed) replyStreamingId = null
+        update(agentId) { parts ->
+            if (streamed && parts.lastOrNull() is ChatPart.Text) {
+                // Черновик уже показан стримом — заменяем каноническим текстом.
+                parts.dropLast(1) + ChatPart.Text(reply)
+            } else {
+                (parts + ChatPart.Text(reply)).takeLast(120)
+            }
+        }
+    }
+
+    /** Дельта финального ответа из стрима: дописывается в тот же Text-парт. */
+    fun appendReplyDelta(agentId: Long, delta: String) {
+        if (delta.isEmpty()) return
+        replyStreamingId = agentId
+        update(agentId) { parts ->
+            val last = parts.lastOrNull()
+            if (last is ChatPart.Text) {
+                parts.dropLast(1) + ChatPart.Text((last.text + delta).takeLast(8000))
+            } else {
+                (parts + ChatPart.Text(delta)).takeLast(120)
+            }
+        }
     }
 
     fun finishRun(agentId: Long, result: String) {
@@ -396,6 +433,7 @@ object AgentSession {
     }
 
     private fun clearStreamingFlags() {
+        replyStreamingId = null
         for (i in messages.indices) {
             if (messages[i].streaming) {
                 messages[i] = messages[i].copy(streaming = false)
