@@ -188,6 +188,10 @@ object ActionExecutor {
 
     fun pressEnter(callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
+        if (termuxSubmit(srv)) {
+            callback(true)
+            return
+        }
         // Ищем клавишу Enter/Done/Go на IME-клавиатуре или в extra-keys Termux.
         val labels = setOf("enter", "done", "go", "search", "ввод", "готово", "далее", "→", "↵")
         try {
@@ -231,6 +235,44 @@ object ActionExecutor {
         } catch (_: Exception) {
         }
         callback(false)
+    }
+
+    /**
+     * Termux: IME-кнопка toolbar-поля переносит текст в терминал, но без перевода
+     * строки — команда остаётся набранной и не выполняется. Дописываем "\n" и жмём
+     * IME-enter, чтобы Termux отправил в шелл полноценную строку.
+     */
+    private fun termuxSubmit(srv: LldroidAccessibilityService): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false
+        val root = srv.rootInActiveWindow ?: return false
+        var node: AccessibilityNodeInfo? = null
+        try {
+            val found = root.findAccessibilityNodeInfosByViewId(
+                "com.termux:id/terminal_toolbar_text_input",
+            )
+            node = found.firstOrNull() ?: return false
+            val text = node.text?.toString().orEmpty()
+            if (text.endsWith("\n")) return false
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    "$text\n",
+                )
+            }
+            if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                return false
+            }
+            return node.performAction(
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id,
+            )
+        } catch (e: Exception) {
+            Log.w("LLDroid", "termuxSubmit failed: ${e.message}")
+            return false
+        } finally {
+            try { node?.recycle() } catch (_: Exception) {}
+            try { root.recycle() } catch (_: Exception) {}
+        }
     }
 
     private fun findClickableByLabel(

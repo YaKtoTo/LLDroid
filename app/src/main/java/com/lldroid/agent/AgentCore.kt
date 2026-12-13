@@ -72,7 +72,7 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - drag {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — slow drag for word tiles, sliders and carousels (default 800 ms)
 - long_press {"x":int,"y":int,"duration_ms":int?} — long press for context menus and drag handles
 - input_text {"text":str,"node":int?,"label":str?,"rid":str?} — type into a specific field; without a locator it uses the focused field.
-- paste_text {"text":str} — put text on the clipboard and ACTION_PASTE into the focused field; use in WebView when input_text is ignored. In Termux the terminal view is not editable: tap the toolbar input (rid terminal_toolbar_text_input), use input_text with that rid, then press ENTER or tap the toolbar return key (⇳).
+- paste_text {"text":str} — put text on the clipboard and ACTION_PASTE into the focused field; use in WebView when input_text is ignored. In Termux the terminal view is not editable: tap the toolbar input (rid terminal_toolbar_text_input), use input_text with that rid, then press_key ENTER. The harness appends the newline itself, so do not tap the ⇳/arrow key on the Termux toolbar: it only inserts text into the terminal without executing.
 - scroll {"direction":"down"|"up","node":int?,"label":str?,"rid":str?} — scroll the screen or a scrollable element.
 - scroll_to {"text":str?,"rid":str?,"direction":"down"|"up","max_swipes":int?} — swipe until the element appears.
 - clipboard_get {} — read the clipboard (may be blocked on Android 10+).
@@ -266,7 +266,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     TesseractVisionProvider.invalidateCache()
                     val verdict = verify(
                         goal,
-                        LldroidAccessibilityService.getUiSummary().take(2500),
+                        LldroidAccessibilityService.getVerificationScreen(2500),
                         evidence.toString().take(3000),
                     )
                     if (verdict == null) {

@@ -81,8 +81,39 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
 
     fun getUiSummary(): String {
-        return a11ySummary(null)
+        // У Termux терминальный буфер отдаётся деревом с начала, поэтому хвост
+        // (результат последней команды и приглашение) обрезается — отдаём его.
+        return termuxTail(2500) ?: a11ySummary(null)
     }
+
+    /** Хвост терминального буфера Termux, если приложение сейчас на экране. */
+    fun termuxTail(limit: Int): String? {
+        val srv = instance ?: return null
+        if (srv.getCurrentPackage() != "com.termux") return null
+        var root: AccessibilityNodeInfo? = null
+        try {
+            root = srv.rootInActiveWindow
+            if (root != null) {
+                val nodes = root.findAccessibilityNodeInfosByViewId(
+                    "com.termux:id/terminal_view",
+                )
+                val text = nodes.firstOrNull()?.text?.toString()
+                nodes.forEach { it.recycle() }
+                if (!text.isNullOrBlank()) {
+                    val body = if (text.length <= limit) text else "…" + text.takeLast(limit)
+                    return "App: com.termux | terminal:\n$body"
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { root?.recycle() } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    /** Экран для шага verify: тот же хвост Termux, иначе обычная сводка. */
+    fun getVerificationScreen(limit: Int): String =
+        termuxTail(limit) ?: getUiSummary().take(limit)
 
 
         private fun a11ySummary(note: String?): String {
