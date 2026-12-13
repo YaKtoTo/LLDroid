@@ -80,6 +80,7 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - clipboard_set {"text":str} — copy text to the clipboard.
 - request_permission {"kind":"files"|"accessibility"|"overlay"|"notifications"} — open the right settings screen; the user confirms.
 - press_key {"key":"HOME"|"BACK"|"RECENTS"|"ENTER"} — system button or IME Enter
+- bubble {"corner":"top_left"|"top_right"|"bottom_left"|"bottom_right"} or {"x":int,"y":int} — move your floating indicator if it covers a control you must see or tap. x/y is the desired bubble center in screen pixels.
 - press_recents {} — open recent apps
 - launch_app {"package":str} — the ONLY way to open apps. NEVER use shell with am start/monkey/input — the app has no shell/INJECT_EVENTS rights, it always fails.
 - wait {"ms":int} — pause
@@ -138,7 +139,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|see_file|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ui_tree|see|see_file|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -208,7 +209,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "\nOCR fallback failed: ${ocrText.take(200)}"
                     }
                 }
-                messages.put(msg("user", "Current app: ${currentApp.ifBlank { "unknown" }}\nUI:\n$uiSummary"))
+                val bubble = LldroidAccessibilityService.overlayRect
+                val bubbleLine = if (bubble != null) {
+                    "Bubble (yours): ${bubble.toShortString()} — move it with bubble if it " +
+                        "covers something you need.\n"
+                } else {
+                    ""
+                }
+                messages.put(
+                    msg(
+                        "user",
+                        "Current app: ${currentApp.ifBlank { "unknown" }}\n$bubbleLine" +
+                            "UI:\n$uiSummary",
+                    ),
+                )
 
                 val beforeTrim = messages
                 messages = trimContext(messages)
@@ -271,9 +285,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val summary = params.optString("summary", "").ifBlank { "OK" }
                     onEvent(AgentEvent.Verifying)
                     TesseractVisionProvider.invalidateCache()
+                    val bubbleRect = LldroidAccessibilityService.overlayRect
+                    val screenForVerify = buildString {
+                        if (bubbleRect != null) {
+                            appendLine("Floating bubble: ${bubbleRect.toShortString()}")
+                        }
+                        append(LldroidAccessibilityService.getUiSummary())
+                    }.take(2500)
                     val verdict = verify(
                         goal,
-                        LldroidAccessibilityService.getUiSummary().take(2500),
+                        screenForVerify,
                         evidence.toString().take(3000),
                     )
                     if (verdict == null) {
@@ -1073,6 +1094,11 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             "input_text$target(\"${short(params.optString("text"))}\")"
         }
         "press_key" -> "press_key(${params.optString("key")})"
+        "bubble" -> if (params.optString("corner").isNotBlank()) {
+            "bubble(${params.optString("corner")})"
+        } else {
+            "bubble(${params.optInt("x")}, ${params.optInt("y")})"
+        }
         "tap" -> when {
             params.has("node") -> "tap[${params.optInt("node")}]"
             params.optString("text").isNotBlank() ->
@@ -1274,6 +1300,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     else -> it(false)
                 }
             }
+            "bubble" -> exec { it(moveBubble(params)) }
             "press_recents" -> exec { ActionExecutor.pressRecents(it) }
             "launch_app" -> {
                 val pkg = params.optString("package")
@@ -1291,6 +1318,21 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         block { r -> result = r; latch.countDown() }
         latch.await(3, TimeUnit.SECONDS)
         return result
+    }
+
+    /** bubble: угол или центр в экранных пикселях. */
+    private fun moveBubble(params: JSONObject): Boolean {
+        Log.d("LLDroid", "bubble params: $params")
+        val srv = LldroidAccessibilityService.instance ?: return false
+        val corner = params.optString("corner").trim().lowercase()
+            .replace('-', '_')
+            .replace(' ', '_')
+        if (corner.isNotEmpty()) return srv.moveBubbleToCorner(corner)
+        if (!params.has("x") && !params.has("y")) return false
+        val rect = srv.bubbleBounds()
+        val cx = if (params.has("x")) params.optInt("x") else rect?.centerX() ?: return false
+        val cy = if (params.has("y")) params.optInt("y") else rect?.centerY() ?: return false
+        return srv.moveBubbleTo(cx, cy, center = true)
     }
 
     private suspend fun callLLM(

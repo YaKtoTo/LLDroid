@@ -684,6 +684,11 @@ class LldroidAccessibilityService : AccessibilityService() {
         refreshBubbleForForeground()
     }
 
+    /** MainActivity сообщает, что хост-приложение вышло на передний план. */
+    fun onHostForegroundChanged() {
+        mainHandler.postDelayed({ refreshBubbleForForeground() }, 250L)
+    }
+
     private fun ownAppForeground(): Boolean = getCurrentPackage() == packageName
 
     private fun refreshBubbleForForeground() {
@@ -698,6 +703,16 @@ class LldroidAccessibilityService : AccessibilityService() {
             showBubble()
             setBubbleRunning(AgentSession.isRunning)
             setBubbleCompleted(!AgentSession.isRunning && lastRunCompleted)
+            if (bubbleView == null) {
+                // Окно ещё не успело смениться — повторим чуть позже.
+                mainHandler.postDelayed({
+                    if (!ownAppForeground() && bubbleView == null) {
+                        showBubble()
+                        setBubbleRunning(AgentSession.isRunning)
+                        setBubbleCompleted(!AgentSession.isRunning && lastRunCompleted)
+                    }
+                }, 300L)
+            }
         }
     }
 
@@ -822,6 +837,81 @@ class LldroidAccessibilityService : AccessibilityService() {
         SettingsManager.bubbleX = targetX
         SettingsManager.bubbleY = params.y
     }
+
+    /** Программное перемещение индикатора: x/y — центр в экранных пикселях. */
+    fun moveBubbleTo(x: Int, y: Int, center: Boolean = true): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return moveBubbleOnMain(x, y, center)
+        // updateViewLayout можно звать только из main thread (агент — worker).
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var result = false
+        mainHandler.post {
+            result = moveBubbleOnMain(x, y, center)
+            latch.countDown()
+        }
+        return try {
+            latch.await(2, java.util.concurrent.TimeUnit.SECONDS) && result
+        } catch (_: InterruptedException) {
+            false
+        }
+    }
+
+    private fun moveBubbleOnMain(x: Int, y: Int, center: Boolean): Boolean {
+        Log.d("LLDroid", "moveBubbleTo($x,$y,center=$center) view=${bubbleView != null}")
+        if (!SettingsManager.bubbleEnabled || bubbleDismissedForRun) return false
+        val dm = resources.displayMetrics
+        val existing = bubbleView
+        val w = if (existing != null && existing.width > 0) existing.width else dp(72)
+        val h = if (existing != null && existing.height > 0) existing.height else dp(72)
+        val nx = (if (center) x - w / 2 else x)
+            .coerceIn(0, (dm.widthPixels - w).coerceAtLeast(0))
+        val ny = (if (center) y - h / 2 else y)
+            .coerceIn(dp(24), (dm.heightPixels - h - dp(24)).coerceAtLeast(dp(24)))
+        // Запоминаем даже при скрытом индикаторе: в своём чате он не рисуется,
+        // но появится на этой позиции при переходе в другое приложение.
+        SettingsManager.bubbleX = nx
+        SettingsManager.bubbleY = ny
+        if (existing == null) {
+            if (ownAppForeground()) return true
+            showBubble()
+            return bubbleView != null
+        }
+        val params = bubbleParams ?: return false
+        val wm = bubbleWm ?: return false
+        bubbleMoveAnimator?.cancel()
+        bubbleMoveAnimator = null
+        params.x = nx
+        params.y = ny
+        try {
+            wm.updateViewLayout(existing, params)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "moveBubbleTo failed: ${e.message}")
+            return false
+        }
+        bubbleAccX = 0f
+        bubbleAccY = 0f
+        updateOverlayRect()
+        return true
+    }
+
+    /** Перемещение по углам: агенту проще, чем угадывать координаты. */
+    fun moveBubbleToCorner(corner: String): Boolean {
+        val dm = resources.displayMetrics
+        val margin = dp(8)
+        val top = dp(32)
+        val bottom = dm.heightPixels - dp(72) - dp(32)
+        val left = margin
+        val right = dm.widthPixels - dp(72) - margin
+        val (x, y) = when (corner.lowercase().replace('-', '_').replace(' ', '_')) {
+            "top_left" -> left to top
+            "top_right" -> right to top
+            "bottom_left" -> left to bottom
+            "bottom_right" -> right to bottom
+            else -> return false
+        }
+        return moveBubbleTo(x, y, center = false)
+    }
+
+    fun bubbleBounds(): Rect? = overlayRect
 
     private fun updateOverlayRect() {
         val view = bubbleView

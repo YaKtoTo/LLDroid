@@ -149,6 +149,7 @@ object AppText {
         "Прикрепить файл" to "Attach file",
         "Не удалось прикрепить файл" to "Could not attach file",
         "Убрать" to "Remove",
+        "Закрыть" to "Close",
         "Дождитесь завершения задачи" to "Wait for the current task to finish",
         "Список моделей пуст" to "Model list is empty",
         "Загрузить модели" to "Load models",
@@ -292,8 +293,7 @@ object AppText {
         "Shell-права ADB без root. Нужно приложение Shizuku." to
             "ADB shell rights without root. Requires the Shizuku app.",
         "О программе" to "About",
-        "Открыть память" to "Open memory",
-        "Факты, предпочтения и пути, которые агент подмешивает в каждый запрос." to
+        "Открыть память" to "Open memory",        "Факты, предпочтения и пути, которые агент подмешивает в каждый запрос." to
             "Facts, preferences and paths the agent injects into every request.",
         "Лицензии" to "Licenses",
         "Лицензия LLDroid" to "LLDroid license",

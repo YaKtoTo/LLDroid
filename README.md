@@ -58,12 +58,13 @@ The project consists of three independent parts.
 - Message queue: type and send while the agent is running; queued messages start automatically after a **successful** run, survive a restart (they reappear in the panel but do not auto-resume after process death), and can be removed or sent immediately. After an error or Stop the queue stays parked until you tap Send/Now.
 - Per-message menu: copy the full Markdown answer and user messages; retry the last answer; error/stopped labels under messages. Stop is global: composer, notification or the stop square on the badge.
 - Drafts per chat, jump-to-latest button with an unread badge, rounded composer with a circular send button.
-- Attachments: paperclip in the composer, images and files copied into app storage, thumbnails/chips in the chat. Attachments are passed to the agent as paths; images are inspected with `see_file`.
+- Attachments: paperclip in the composer, images and files copied into app storage. Pending files show as square thumbnails with a remove cross; sent images render as a thumbnail grid and open full-screen on tap. Attachments are passed to the agent as paths; images are inspected with `see_file`.
+- The floating indicator can be moved by the agent itself: the `bubble` tool (corner or coordinates) when the bubble covers a control it needs to see or tap.
 - Memory editor: Settings → Memory lets you add, pin, delete or clear facts and toggle memory injection.
 - Conversational tasks end with `reply`; device tasks end with `done` after verification against a fresh screen.
 - In-app language switch: Russian and English for the interface, labels, settings and notifications. The agent replies in the user's language; existing messages keep their original language.
 - Material Expressive 3, predictive back on Android 13+, smooth screen transitions.
-- Floating status bubble over other apps: draggable, snaps to the edge, shows a progress arc while running, has stop and close buttons, and can be disabled in Settings.
+- Floating status bubble over other apps: draggable, snaps to the edge, shows a progress arc while running, has stop and close buttons, and can be disabled in Settings. The agent can move it with the `bubble` tool when it blocks the UI.
 
 ### Observation and actions
 

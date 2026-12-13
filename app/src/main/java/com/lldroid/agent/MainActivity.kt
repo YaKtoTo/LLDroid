@@ -63,6 +63,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -73,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -121,6 +123,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleDebugIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Индикатор не должен висеть поверх собственного чата.
+        LldroidAccessibilityService.instance?.onHostForegroundChanged()
     }
 
     /** Debug-only hook for on-device Debian smoke tests via `am start --es debian_cmd ...`. */
@@ -779,33 +787,10 @@ fun MainScreen(
             }
 
             if (pendingAttachments.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    pendingAttachments.forEach { attachment ->
-                        AssistChip(
-                            onClick = {
-                                pendingAttachments = pendingAttachments - attachment
-                            },
-                            label = {
-                                Text(
-                                    attachment.name.take(24),
-                                    maxLines = 1,
-                                )
-                            },
-                            trailingIcon = {
-                                Icon(
-                                    Icons.Default.Clear,
-                                    contentDescription = AppText.t("Убрать"),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                        )
-                    }
-                }
+                PendingAttachmentsRow(
+                    attachments = pendingAttachments,
+                    onRemove = { pendingAttachments = pendingAttachments - it },
+                )
             }
 
             Surface(
@@ -1243,8 +1228,9 @@ fun ChatBubble(msg: ChatMessage) {
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                        msg.parts.filterIsInstance<ChatPart.AttachmentPart>()
-                            .forEach { UserAttachmentView(it.attachment) }
+                        UserAttachmentGrid(
+                            msg.parts.filterIsInstance<ChatPart.AttachmentPart>(),
+                        )
                     }
                 }
                 MessageFooter(msg)
@@ -1292,60 +1278,234 @@ fun ChatBubble(msg: ChatMessage) {
 }
 
 @Composable
-private fun UserAttachmentView(attachment: Attachment) {
-    if (attachment.mime.startsWith("image/")) {
-        val bitmap = remember(attachment.path) { decodeAttachment(attachment.path) }
+private fun PendingAttachmentsRow(
+    attachments: List<Attachment>,
+    onRemove: (Attachment) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        attachments.forEach { attachment ->
+            AttachmentTile(
+                attachment = attachment,
+                modifier = Modifier.size(64.dp),
+                onRemove = { onRemove(attachment) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentTile(
+    attachment: Attachment,
+    modifier: Modifier = Modifier,
+    onRemove: (() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val isImage = attachment.mime.startsWith("image/")
+    val bitmap = if (isImage) {
+        remember(attachment.path) { decodeAttachment(attachment.path, 512) }
+    } else {
+        null
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+    ) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = attachment.name,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .clip(RoundedCornerShape(12.dp)),
+                modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
-            return
-        }
-    }
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_attach),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_attach),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     attachment.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-                Text(
-                    formatBytes(attachment.size),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Clear,
+                    contentDescription = AppText.t("Убрать"),
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }
     }
 }
 
-private fun decodeAttachment(path: String): android.graphics.Bitmap? {
+@Composable
+private fun UserAttachmentGrid(parts: List<ChatPart.AttachmentPart>) {
+    if (parts.isEmpty()) return
+    val attachments = parts.map { it.attachment }
+    val images = attachments.filter { it.mime.startsWith("image/") }
+    val files = attachments.filterNot { it.mime.startsWith("image/") }
+    var preview by remember { mutableStateOf<Attachment?>(null) }
+
+    if (images.size == 1) {
+        val bitmap = remember(images[0].path) { decodeAttachment(images[0].path, 1024) }
+        val ratio = if (bitmap != null && bitmap.height > 0) {
+            (bitmap.width.toFloat() / bitmap.height).coerceIn(0.7f, 1.8f)
+        } else {
+            4f / 3f
+        }
+        AttachmentTile(
+            attachment = images[0],
+            modifier = Modifier
+                .width(220.dp)
+                .aspectRatio(ratio),
+            onClick = { preview = images[0] },
+        )
+    } else if (images.size > 1) {
+        images.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                row.forEach { attachment ->
+                    AttachmentTile(
+                        attachment = attachment,
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(1f),
+                        onClick = { preview = attachment },
+                    )
+                }
+                if (row.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    files.forEach { attachment ->
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_attach),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        attachment.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        formatBytes(attachment.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    preview?.let { attachment ->
+        AttachmentPreviewDialog(attachment) { preview = null }
+    }
+}
+
+@Composable
+private fun AttachmentPreviewDialog(attachment: Attachment, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+            ) {
+                val bitmap = remember(attachment.path) {
+                    decodeAttachment(attachment.path, 2048)
+                }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = attachment.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                } else {
+                    Text(
+                        attachment.name,
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .padding(12.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Clear,
+                    contentDescription = AppText.t("Закрыть"),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun decodeAttachment(path: String, maxDimension: Int = 1024): android.graphics.Bitmap? {
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
-        while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) {
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxDimension) {
             sample *= 2
         }
         BitmapFactory.decodeFile(
