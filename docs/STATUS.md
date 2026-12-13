@@ -13,8 +13,9 @@
 - **DSML parser**: DeepSeek native `<｜｜DSML｜｜ invoke>` превращается в обычный action; один вызов вместо повторного JSON-запроса. JVM-тесты `ToolCallParserTest`.
 - **Скорость**: batch не считает `screenChanged` на каждом шаге, `getCurrentPackage` без полного XML, `wait_stable`, downscale vision до 900 px.
 - **Взаимодействие**: `drag`, `long_press`, `paste_text`, `press_key ENTER` (IME/extra-keys/низ IME-окна), `system` (панели, громкость, яркость, lock screen, split screen, open_url, share).
-- **Duolingo**: `see` после downscale описывает шахматную доску; задача ещё не пройдена end-to-end, аудио-упражнения вне scope.
-- **Termux**: найден рабочий путь `terminal_toolbar_text_input` + `input_text`; end-to-end `echo hello` ещё не подтверждён.
+- **Duolingo**: агент сам открывает урок и смотрит на доску — `see` прикладывает настоящий скриншот к контексту модели. Live: сетка от `deepseek-flash` читается с ошибками (король h8 назван ладьёй, файлы/ранги местами на 1 в сторону), поэтому шахматная задача пока не решена. Нужна модель посильнее в vision; app-специфичного кода нет.
+- **Termux**: агент проходит задачу сам, без кода под Termux: `input_text` в toolbar → `press_key ENTER` (ACTION_IME_ENTER) → команда выполняется. Live: `echo AGENT3` → `AGENT3`, verify `yes`; `echo hello`, `uname -a`, `echo TEST123` тоже выполнены.
+- **Зрение**: для OpenAI-совместимых провайдеров `see`/`see_file` прикладывают картинку прямо к следующему запросу (base64 image_url), а не просят отдельное текстовое описание; vision-запросы идут с `thinking: disabled` и бюджетом 4096, чтобы reasoning не съедал ответ. Главный цикл — 4096 токенов.
 - **Модели и reasoning**: выбор модели в шапке, уровни Off/Low/Medium/High для поддерживающих моделей, провайдерские поля (OpenAI `reasoning_effort`/`max_completion_tokens`, Claude thinking/adaptive, Gemini thinkingConfig, DeepSeek thinking); fallback без reasoning при 400.
 - **Вложения и зрение по файлам**: скрепка, копирование в `filesDir/attachments`, чипы/миниатюры, `see_file` для картинок. Live: прикреплённый PNG → `see_file` → корректное описание Termux-скриншота.
 - **Бабл**: скрывается, когда LLDroid на переднем плане (не перекрывает композер), и возвращается поверх других приложений.

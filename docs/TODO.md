@@ -77,8 +77,8 @@
 - [x] Вложения в чат (скрепка, приватное хранение, чипы/миниатюры) и `see_file` для картинок; live-проверка PNG → Termux-описание.
 - [x] Бабл скрывается в своём приложении, чтобы не перекрывать композер.
 - [x] Batch без лишнего обхода дерева на каждом шаге; `wait_stable` для анимаций.
-- [ ] Termux end-to-end: toolbar input (`terminal_toolbar_text_input`) + ENTER; live-проверка `echo hello`.
-- [ ] Duolingo: `see` после downscale описывает доску; полный урок/шахматная задача ещё не пройдены end-to-end.
+- [x] Termux end-to-end: агент сам вводит команду в toolbar и жмёт ENTER (ACTION_IME_ENTER); live `echo hello`, `uname -a`, `echo TEST123`, `echo AGENT3` → вывод, verify yes. Без кода под Termux.
+- [ ] Duolingo: агент открывает урок и смотрит на доску (`see` прикладывает скриншот к контексту), но `deepseek-flash` читает фигуры с ошибками (король как ладья, сдвиг на 1 файл/ранг) — нужна более сильная vision-модель или иной способ распознавания. Аудио — вне scope.
 - [ ] NotificationListener (`notifications_list/open/reply`) — следующий системный слой.
 - [ ] Профили приложений/экранов для ускорения (Duolingo, Termux, настройки).
 - [ ] Аудио-упражнения Duolingo требуют микрофона — вне текущего scope.
