@@ -32,6 +32,9 @@ object AgentCore {
         /** Дельта нативных рассуждений модели (стрим). */
         data class ThinkingDelta(val text: String) : AgentEvent
 
+        /** Дельта финального ответа, вытащенная из JSON на лету. */
+        data class ReplyDelta(val text: String) : AgentEvent
+
         data class ToolCall(
         val title: String,
         val detail: String,
@@ -239,15 +242,23 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 pendingImage = null
                 pendingImageNote = ""
                 val nativeReasoning = java.util.concurrent.atomic.AtomicBoolean(false)
+                val replyStream = ReplyStreamExtractor()
                 val raw = callLLM(
                     messages,
                     4096,
                     image = image,
                     imageNote = imageNote,
-                ) { delta ->
-                    nativeReasoning.set(true)
-                    eventSink?.invoke(AgentEvent.ThinkingDelta(delta))
-                }
+                    onReasoning = { delta ->
+                        nativeReasoning.set(true)
+                        eventSink?.invoke(AgentEvent.ThinkingDelta(delta))
+                    },
+                    onContent = { chunk ->
+                        val fresh = replyStream.feed(chunk)
+                        if (fresh.isNotEmpty()) {
+                            eventSink?.invoke(AgentEvent.ReplyDelta(fresh))
+                        }
+                    },
+                )
                 Log.d("LLDroid", "LLM: ${raw.take(200)}")
                 val action = parseAction(raw)
                 if (action == null) {
@@ -1360,6 +1371,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         image: ByteArray? = null,
         imageNote: String = "",
         onReasoning: ((String) -> Unit)? = null,
+        onContent: ((String) -> Unit)? = null,
     ): String {
         val provider = SettingsManager.activeProvider()
         val apiKey = SettingsManager.apiKey(provider)
@@ -1428,6 +1440,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             },
             reasoningLevel = reasoningLevel,
             onReasoning = onReasoning,
+            onContent = onContent,
         ).content
     }
 }

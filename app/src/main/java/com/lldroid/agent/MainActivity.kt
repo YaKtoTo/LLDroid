@@ -1139,15 +1139,29 @@ fun CollapsibleGroup(
 }
 
 @Composable
-fun ThoughtView(text: String, stateKey: String) {
+fun ThoughtView(text: String, stateKey: String, live: Boolean = false) {
     var full by androidx.compose.runtime.saveable.rememberSaveable(key = "thought:$stateKey") {
         mutableStateOf(false)
     }
     var overflow by remember { mutableStateOf(false) }
+    var shown by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    LaunchedEffect(text, live) {
+        if (!live) {
+            shown = Int.MAX_VALUE
+            return@LaunchedEffect
+        }
+        if (shown == Int.MAX_VALUE) shown = 0
+        while (shown < text.length) {
+            // Догоняем накопленный текст плавно, а не рывками по дельте.
+            shown = minOf(text.length, shown + maxOf(1, (text.length - shown) / 6))
+            kotlinx.coroutines.delay(16)
+        }
+    }
+    val visible = if (shown == Int.MAX_VALUE) text else text.take(shown)
     Column(modifier = Modifier.fillMaxWidth()) {
         SelectionContainer {
             Text(
-                text = text,
+                text = visible,
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontStyle = FontStyle.Italic,
                 ),
@@ -1202,6 +1216,7 @@ fun ActivityBlockView(block: ActivityBlock, live: Boolean = false) {
                     is ChatPart.Thinking -> ThoughtView(
                         text = part.text,
                         stateKey = "${block.key}:p$idx",
+                        live = live,
                     )
                     is ChatPart.Tool -> ToolCardView(
                         card = part.card,
@@ -1213,6 +1228,21 @@ fun ActivityBlockView(block: ActivityBlock, live: Boolean = false) {
             }
         }
     }
+}
+
+@Composable
+private fun StreamingMarkdown(text: String) {
+    var shown by remember { mutableIntStateOf(0) }
+    LaunchedEffect(text) {
+        if (shown > text.length) shown = text.length
+        while (shown < text.length) {
+            // Печатаем ровно, даже если стрим пришёл крупными кусками.
+            shown = minOf(text.length, shown + 30)
+            kotlinx.coroutines.delay(30)
+        }
+    }
+    val visible = text.take(shown)
+    MarkdownMessage(text = "$visible ▌")
 }
 
 @Composable
@@ -1266,9 +1296,11 @@ fun ChatBubble(msg: ChatMessage) {
                         when (block) {
                             is TextBlock -> {
                                 val caret = msg.streaming && block === lastTextBlock
-                                MarkdownMessage(
-                                    text = if (caret) block.text + " ▌" else block.text,
-                                )
+                                if (caret) {
+                                    StreamingMarkdown(block.text)
+                                } else {
+                                    MarkdownMessage(block.text)
+                                }
                             }
                             is ActivityBlock -> ActivityBlockView(
                                 block,

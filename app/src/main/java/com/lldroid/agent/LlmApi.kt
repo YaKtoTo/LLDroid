@@ -76,6 +76,7 @@ object LlmApi {
         onRetry: ((Int, Long, String) -> Unit)? = null,
         reasoningLevel: ReasoningLevel = SettingsManager.reasoningLevel,
         onReasoning: ((String) -> Unit)? = null,
+        onContent: ((String) -> Unit)? = null,
     ): LlmReplyText {
         val reasoning = if (ModelSupport.supportsReasoning(provider, model)) {
             reasoningLevel
@@ -104,7 +105,12 @@ object LlmApi {
             }
         suspend fun call(level: ReasoningLevel?): LlmReplyText {
             if (wantsStream) {
-                return streamOpenAi(build(level, stream = true), onRetry) { onReasoning?.invoke(it) }
+                return streamOpenAi(
+                    build(level, stream = true),
+                    onRetry,
+                    onReasoning = { onReasoning?.invoke(it) },
+                    onContent = { onContent?.invoke(it) },
+                )
             }
             val reply = sendReply(provider, build(level, stream = false), onRetry)
             if (onReasoning != null && reply.reasoning.isNotBlank()) {
@@ -387,6 +393,7 @@ object LlmApi {
         request: Request,
         onRetry: ((Int, Long, String) -> Unit)?,
         onReasoning: (String) -> Unit,
+        onContent: (String) -> Unit = {},
     ): LlmReplyText = withContext(Dispatchers.IO) {
         Log.d("LLDroid", "LLM stream request")
         var attempt = 0
@@ -456,7 +463,10 @@ object LlmApi {
                             onReasoning.invoke(deltaReasoning)
                         }
                         val deltaContent = delta.opt("content") as? String ?: ""
-                        if (deltaContent.isNotEmpty()) content.append(deltaContent)
+                        if (deltaContent.isNotEmpty()) {
+                            content.append(deltaContent)
+                            onContent.invoke(deltaContent)
+                        }
                     }
                     val (clean, tagReasoning) = LlmReasoning.splitThinkTags(content.toString())
                     val allReasoning = listOf(reasoning.toString(), tagReasoning)
