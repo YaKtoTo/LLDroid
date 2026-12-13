@@ -269,13 +269,18 @@ object AgentSession {
         return id
     }
 
-    fun addUserMessage(text: String) {
-        if (title.isBlank()) title = text.replace("\n", " ").trim().take(48)
+    fun addUserMessage(text: String, attachments: List<Attachment> = emptyList()) {
+        val titleSeed = text.ifBlank { attachments.firstOrNull()?.name.orEmpty() }
+        if (title.isBlank()) title = titleSeed.replace("\n", " ").trim().take(48)
+        val parts = buildList {
+            if (text.isNotBlank()) add(ChatPart.Text(text))
+            attachments.forEach { add(ChatPart.AttachmentPart(it)) }
+        }
         messages.add(
             ChatMessage(
                 id = nextId++,
                 role = ChatRole.USER,
-                parts = listOf(ChatPart.Text(text)),
+                parts = parts,
                 createdAt = System.currentTimeMillis(),
                 status = MessageStatus.DONE,
             ),
@@ -494,6 +499,8 @@ object AgentSession {
                         is ChatPart.Thinking -> "thinking: " + part.text.take(200)
                         is ChatPart.Tool ->
                             "[${part.card.title}] ${part.card.detail} (${if (part.card.ok) "OK" else "FAIL"})"
+                        is ChatPart.AttachmentPart ->
+                            "[attachment: ${part.attachment.name}] ${part.attachment.path}"
                     }
                 }.joinToString("\n")
                 AgentCore.ChatTurn(

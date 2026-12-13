@@ -42,6 +42,8 @@ The project consists of three independent parts.
 - Persistent memory between chats: facts, preferences and paths; secrets are rejected by policy.
 - In-run context compression: old UI snapshots collapse instead of flooding the context window.
 - Automatic LLM retries with backoff on network errors, 408/425/429/5xx and `Retry-After`.
+- Reasoning levels (Off / Low / Medium / High) for supported models, with a switch in the top model menu. The harness sends the provider-specific field (`reasoning_effort`, Claude thinking, Gemini thinkingConfig, DeepSeek thinking) and falls back without it if the gateway rejects it.
+- Model picker in the chat header: switch the active model without opening Settings.
 - Does not control its own chat UI - the chat stays under user control.
 - Provider picker: Gemini, Claude, OpenAI, DeepSeek or NVIDIA NIM, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded, and refreshed when the API section is opened after the 6-hour cache TTL expires.
 - Remote connector for external agents: WSS, JSON-RPC 2.0 and a typed command set, independent of the LLM chat.
@@ -56,6 +58,7 @@ The project consists of three independent parts.
 - Message queue: type and send while the agent is running; queued messages start automatically after a **successful** run, survive a restart (they reappear in the panel but do not auto-resume after process death), and can be removed or sent immediately. After an error or Stop the queue stays parked until you tap Send/Now.
 - Per-message menu: copy the full Markdown answer and user messages; retry the last answer; error/stopped labels under messages. Stop is global: composer, notification or the stop square on the badge.
 - Drafts per chat, jump-to-latest button with an unread badge, rounded composer with a circular send button.
+- Attachments: paperclip in the composer, images and files copied into app storage, thumbnails/chips in the chat. Attachments are passed to the agent as paths; images are inspected with `see_file`.
 - Memory editor: Settings → Memory lets you add, pin, delete or clear facts and toggle memory injection.
 - Conversational tasks end with `reply`; device tasks end with `done` after verification against a fresh screen.
 - In-app language switch: Russian and English for the interface, labels, settings and notifications. The agent replies in the user's language; existing messages keep their original language.
@@ -65,7 +68,7 @@ The project consists of three independent parts.
 ### Observation and actions
 
 - Default observation: a compact accessibility tree with type (BTN/EDIT/TXT/…), label, resource ID, center coordinates and toggle state (`[ON]`/`[OFF]`). The full XML tree adds classes and exact bounds.
-- The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, a `screenshot` saved as a PNG, or a multimodal `see` call for image-capable providers.
+- The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, a `screenshot` saved as a PNG, a multimodal `see` call for the current screen, or `see_file` for an image file (chat attachment, Download, `/workspace`). Images are downscaled to 900 px before the vision request.
 - File tools: list, read (with offset paging), regex grep, tail, write (up to 1M chars), move, copy and mkdir inside the app storage, `/sdcard` and Debian `/workspace`.
 - Web tools: `web_search` through the provider configured in Settings - DeepSeek Search API (reuses the DeepSeek key), local SearXNG, or Exa, Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts by default; a Settings switch allows localhost/LAN for dev servers. A run has a budget of 12 web calls.
 - Clipboard get/set, permission deep links, and `request_permission` for files/accessibility/overlay/notifications.
@@ -302,7 +305,8 @@ LLDroid/
 - Web search follows the provider selected in Settings; a local SearXNG needs `json` in `search.formats` (html is optional). `webfetch` blocks local/private hosts unless explicitly enabled. Exa/Tavily/Brave/Serper are implemented, but live tests with real keys are still pending.
 - Memory stores facts and paths, not secrets: the keyword filter rejects passwords, tokens, 2FA and card data, but it is coarse — a plain high-entropy password without keywords can still be saved. Use a password manager for credentials.
 - Duolingo-style WebView/canvas screens are covered by auto-OCR, `drag` and `long_press`; audio exercises need a microphone tool and are not supported yet. Live Duolingo verification is pending.
-- Run limits: 12 web calls, `wait_for` up to 30 s, `scroll_to` up to 20 swipes, queue 20 messages, memory 200 entries × 500 chars.
+- Run limits: 12 web calls, `wait_for` up to 30 s, `scroll_to` up to 20 swipes, queue 20 messages, memory 200 entries × 500 chars, attachments up to 25 MB each.
+- "Off" for reasoning is best-effort: o-series, Gemini 2.5 Pro/3.x/4.x and Claude 5.x cannot always disable thinking, so the field is omitted and the model may still reason. The UI notes this in the model menu.
 - Privileged shell needs root or Shizuku enabled in Settings; destructive commands stay blocked.
 - Debian arm64 16 KB live testing is still pending a physical device; x86_64 16 KB is verified.
 - A long-lived shell session with a persistent `cwd`/TTY and task resume after process death are planned for 0.8.1.

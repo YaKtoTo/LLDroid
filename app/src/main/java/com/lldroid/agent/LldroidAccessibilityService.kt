@@ -430,6 +430,8 @@ class LldroidAccessibilityService : AccessibilityService() {
     private var bubbleWm: WindowManager? = null
     private var bubbleMoveAnimator: ValueAnimator? = null
     private var bubbleDismissedForRun = false
+    private var bubbleOwnForeground: Boolean? = null
+    private var lastRunCompleted = false
     private var bubbleAccX = 0f
     private var bubbleAccY = 0f
 
@@ -440,7 +442,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         MemoryStore.init(applicationContext)
         AgentSession.init(this)
         createNotificationChannel()
-        if (SettingsManager.bubbleEnabled) showBubble()
+        refreshBubbleForForeground()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -448,7 +450,11 @@ class LldroidAccessibilityService : AccessibilityService() {
         return START_NOT_STICKY
     }
 
-    fun runAgent(task: String, history: List<AgentCore.ChatTurn> = emptyList()) {
+    fun runAgent(
+        task: String,
+        history: List<AgentCore.ChatTurn> = emptyList(),
+        attachments: List<Attachment> = emptyList(),
+    ) {
         AgentSession.init(this)
         mainHandler.post {
             // Старый run должен полностью завершиться, иначе два цикла
@@ -457,21 +463,25 @@ class LldroidAccessibilityService : AccessibilityService() {
             if (old != null && old.isActive) {
                 old.cancel()
                 old.invokeOnCompletion {
-                    mainHandler.post { startAgentRun(task, history) }
+                    mainHandler.post { startAgentRun(task, history, attachments) }
                 }
             } else {
-                startAgentRun(task, history)
+                startAgentRun(task, history, attachments)
             }
         }
     }
 
-    private fun startAgentRun(task: String, history: List<AgentCore.ChatTurn>) {
+    private fun startAgentRun(
+        task: String,
+        history: List<AgentCore.ChatTurn>,
+        attachments: List<Attachment> = emptyList(),
+    ) {
         if (AgentSession.isRunning) return
         val runId = ++runSeq
-        AgentSession.addUserMessage(task)
+        AgentSession.addUserMessage(task, attachments)
         val agentId = AgentSession.startRun(task)
         bubbleDismissedForRun = false
-        showBubble()
+        refreshBubbleForForeground()
         agentJob = serviceScope.launch {
             var success = false
             try {
@@ -482,7 +492,7 @@ class LldroidAccessibilityService : AccessibilityService() {
                 Log.w("LLDroid", "startForeground failed: ${e.message}")
             }
             try {
-                val result = AgentCore.execute(task, history) { event ->
+                val result = AgentCore.execute(task, history, attachments) { event ->
                     launch(Dispatchers.Main) {
                         if (runId == runSeq) applyEvent(agentId, event)
                     }
@@ -540,6 +550,7 @@ class LldroidAccessibilityService : AccessibilityService() {
     private fun finishOk(agentId: Long, result: String, success: Boolean = true) {
         if (!success) {
             AgentSession.finishError(agentId, result)
+            lastRunCompleted = false
             setBubbleRunning(false)
             setBubbleCompleted(false)
             Toast.makeText(this, AppText.t("Ошибка"), Toast.LENGTH_SHORT).show()
@@ -554,6 +565,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         if (task.isNotBlank()) {
             AgentSession.maybeGenerateTitle(task, result)
         }
+        lastRunCompleted = true
         setBubbleRunning(false)
         setBubbleCompleted(true)
         Toast.makeText(this, AppText.t("Готово"), Toast.LENGTH_SHORT).show()
@@ -562,6 +574,7 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     private fun finishIncomplete(agentId: Long, reason: String) {
         AgentSession.finishIncomplete(agentId, reason)
+        lastRunCompleted = false
         setBubbleRunning(false)
         setBubbleCompleted(false)
         Toast.makeText(this, AppText.t("Не подтверждено"), Toast.LENGTH_SHORT).show()
@@ -605,6 +618,7 @@ class LldroidAccessibilityService : AccessibilityService() {
             AgentSession.markStopped(AppText.t("Остановлено пользователем"))
             Toast.makeText(this, AppText.t("Агент остановлен"), Toast.LENGTH_SHORT).show()
         }
+        lastRunCompleted = false
         setBubbleRunning(false)
         setBubbleCompleted(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -659,17 +673,30 @@ class LldroidAccessibilityService : AccessibilityService() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     fun refreshBubbleVisibility() {
-        if (!SettingsManager.bubbleEnabled) {
+        bubbleDismissedForRun = false
+        refreshBubbleForForeground()
+    }
+
+    private fun ownAppForeground(): Boolean = getCurrentPackage() == packageName
+
+    private fun refreshBubbleForForeground() {
+        val own = ownAppForeground()
+        val changed = bubbleOwnForeground != own
+        bubbleOwnForeground = own
+        if (!SettingsManager.bubbleEnabled || bubbleDismissedForRun || own) {
             hideBubble()
-        } else {
-            bubbleDismissedForRun = false
+            return
+        }
+        if (changed || bubbleView == null) {
             showBubble()
             setBubbleRunning(AgentSession.isRunning)
+            setBubbleCompleted(!AgentSession.isRunning && lastRunCompleted)
         }
     }
 
     private fun showBubble() {
         if (!SettingsManager.bubbleEnabled || bubbleDismissedForRun) return
+        if (ownAppForeground()) return
         if (bubbleView != null) {
             setBubbleRunning(AgentSession.isRunning)
             return
@@ -678,6 +705,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         val size = dp(72)
         val view = OverlayBubble(this, object : OverlayBubble.Listener {
             override fun onOpen() {
+                hideBubble()
                 try {
                     startActivity(
                         Intent(this@LldroidAccessibilityService, MainActivity::class.java)
@@ -853,7 +881,13 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            -> refreshBubbleForForeground()
+        }
+    }
 
     override fun onInterrupt() {}
 

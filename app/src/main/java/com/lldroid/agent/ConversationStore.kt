@@ -176,6 +176,12 @@ object ConversationStore {
                                 .put("detail", part.card.detail.take(500))
                                 .put("ok", part.card.ok)
                                 .put("terminalId", part.card.terminalId)
+                            is ChatPart.AttachmentPart -> JSONObject()
+                                .put("type", "attachment")
+                                .put("path", part.attachment.path)
+                                .put("name", part.attachment.name.take(200))
+                                .put("mime", part.attachment.mime)
+                                .put("size", part.attachment.size)
                         },
                     )
                 }
@@ -297,6 +303,14 @@ object ConversationStore {
                                 p.optString("detail").take(500),
                                 p.optBoolean("ok", true),
                                 p.optString("terminalId").ifBlank { null },
+                            ),
+                        )
+                        "attachment" -> ChatPart.AttachmentPart(
+                            Attachment(
+                                path = p.optString("path"),
+                                name = p.optString("name").take(200),
+                                mime = p.optString("mime"),
+                                size = p.optLong("size", 0L),
                             ),
                         )
                         else -> ChatPart.Text(p.optString("text").take(MAX_TEXT))

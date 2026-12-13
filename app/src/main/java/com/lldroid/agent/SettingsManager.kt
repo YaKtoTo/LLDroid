@@ -27,6 +27,7 @@ object SettingsManager {
     private const val KEY_BUBBLE_CLOSE_MIGRATED = "bubble_close_migrated"
     private const val KEY_MEMORY_ENABLED = "memory_enabled"
     private const val KEY_ALLOW_LOCAL_WEB = "allow_local_web"
+    private const val KEY_REASONING_LEVEL = "reasoning_level"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -101,6 +102,18 @@ object SettingsManager {
         }
         set(value) {
             if (isInitialized) prefs.edit().putBoolean(KEY_MEMORY_ENABLED, value).apply()
+        }
+
+    /** Уровень рассуждений для поддерживающих моделей. */
+    var reasoningLevel: ReasoningLevel
+        get() = try {
+            if (!isInitialized) ReasoningLevel.OFF
+            else ReasoningLevel.fromId(prefs.getString(KEY_REASONING_LEVEL, "off"))
+        } catch (_: Exception) {
+            ReasoningLevel.OFF
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putString(KEY_REASONING_LEVEL, value.id).apply()
         }
 
     /** Разрешить webfetch к localhost/LAN (по умолчанию выключено). */

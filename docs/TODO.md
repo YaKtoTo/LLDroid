@@ -73,6 +73,9 @@
 - [x] `system`: notifications/quick settings/power dialog/lock screen/split screen/settings panels/open_url/share/volume/mute/brightness.
 - [x] Авто-OCR при <3 подписанных элементах; downscale vision-скриншота до 900 px и fail-fast после 2 ошибок `see`.
 - [x] Сериализация run, async-сохранение, `INCOMPLETE`-статус, нормализация RUNNING→STOPPED.
+- [x] Выбор модели в шапке и уровни reasoning (Off/Low/Medium/High) с провайдерскими полями и fallback.
+- [x] Вложения в чат (скрепка, приватное хранение, чипы/миниатюры) и `see_file` для картинок; live-проверка PNG → Termux-описание.
+- [x] Бабл скрывается в своём приложении, чтобы не перекрывать композер.
 - [x] Batch без лишнего обхода дерева на каждом шаге; `wait_stable` для анимаций.
 - [ ] Termux end-to-end: toolbar input (`terminal_toolbar_text_input`) + ENTER; live-проверка `echo hello`.
 - [ ] Duolingo: `see` после downscale описывает доску; полный урок/шахматная задача ещё не пройдены end-to-end.

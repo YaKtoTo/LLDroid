@@ -217,6 +217,9 @@ object FileTools {
         }
     }
 
+    /** Путь, разрешённый политикой file_* (для vision по файлу). */
+    fun fileFor(path: String): File? = resolve(path)
+
     private fun resolve(path: String): File? {
         val srv = LldroidAccessibilityService.instance ?: return null
         if (path.isBlank()) return null

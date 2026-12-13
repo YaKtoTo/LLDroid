@@ -3,13 +3,17 @@ package com.lldroid.agent
 import android.content.Context
 
 class AgentManager(private val context: Context) {
-    fun runTask(task: String, history: List<AgentCore.ChatTurn>) {
+    fun runTask(
+        task: String,
+        history: List<AgentCore.ChatTurn>,
+        attachments: List<Attachment> = emptyList(),
+    ) {
         AgentSession.init(context)
         val srv = LldroidAccessibilityService.instance
         if (srv != null) {
-            srv.runAgent(task, history)
+            srv.runAgent(task, history, attachments)
         } else {
-            AgentSession.addUserMessage(task)
+            AgentSession.addUserMessage(task, attachments)
             val id = AgentSession.startRun(task)
             AgentSession.finishRun(
                 id,

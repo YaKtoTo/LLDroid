@@ -32,6 +32,14 @@ data class ToolCard(
     val terminalId: String? = null,
 )
 
+@Immutable
+data class Attachment(
+    val path: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+)
+
 /** Хронологическая часть сообщения — как парты в OpenCode. */
 sealed interface ChatPart {
     @Immutable
@@ -42,6 +50,9 @@ sealed interface ChatPart {
 
     @Immutable
     data class Tool(val card: ToolCard) : ChatPart
+
+    @Immutable
+    data class AttachmentPart(val attachment: Attachment) : ChatPart
 }
 
 @Immutable

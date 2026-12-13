@@ -15,6 +15,9 @@
 - **Взаимодействие**: `drag`, `long_press`, `paste_text`, `press_key ENTER` (IME/extra-keys/низ IME-окна), `system` (панели, громкость, яркость, lock screen, split screen, open_url, share).
 - **Duolingo**: `see` после downscale описывает шахматную доску; задача ещё не пройдена end-to-end, аудио-упражнения вне scope.
 - **Termux**: найден рабочий путь `terminal_toolbar_text_input` + `input_text`; end-to-end `echo hello` ещё не подтверждён.
+- **Модели и reasoning**: выбор модели в шапке, уровни Off/Low/Medium/High для поддерживающих моделей, провайдерские поля (OpenAI `reasoning_effort`/`max_completion_tokens`, Claude thinking/adaptive, Gemini thinkingConfig, DeepSeek thinking); fallback без reasoning при 400.
+- **Вложения и зрение по файлам**: скрепка, копирование в `filesDir/attachments`, чипы/миниатюры, `see_file` для картинок. Live: прикреплённый PNG → `see_file` → корректное описание Termux-скриншота.
+- **Бабл**: скрывается, когда LLDroid на переднем плане (не перекрывает композер), и возвращается поверх других приложений.
 - **Надёжность**: run сериализован, delayed-старты отменяемы, async-сохранение чата, `INCOMPLETE` вместо ложного «Готово», RUNNING→STOPPED при загрузке.
 
 ## Что работает сейчас

@@ -39,6 +39,43 @@ internal object ModelSupport {
     fun supportsVision(provider: LlmProvider, model: String): Boolean =
         supportsVision(ProviderConfig.builtIn(provider), model)
 
+    /**
+     * Эвристика: API не отдаёт флаг reasoning. Показываем управление только
+     * для семейств, где это точно/вероятно поддерживается.
+     */
+    fun supportsReasoning(provider: ProviderConfig, model: String): Boolean {
+        val id = model.lowercase().substringAfterLast('/')
+        if (id.isBlank()) return false
+        if (listOf("embedding", "embed", "tts", "whisper", "audio", "rerank", "guard")
+                .any { id.contains(it) }
+        ) {
+            return false
+        }
+        return when (provider.kind) {
+            ProviderKind.OPENAI -> when {
+                id.startsWith("o1-mini") || id.startsWith("o1-preview") -> false
+                id.contains("-codex") || id.contains("-pro") || id.contains("-chat") -> false
+                id.matches(Regex("^o[134](-|$)")) -> true
+                id.matches(Regex("^gpt-5(\\.\\d+)?(-|$)")) -> true
+                else -> false
+            }
+            ProviderKind.CLAUDE -> id.startsWith("claude-3-7") ||
+                id.matches(Regex("^claude-(opus|sonnet|haiku)-4(-|$)")) ||
+                id.matches(Regex("^claude-(opus|sonnet|haiku)-5(-|$)")) ||
+                id.contains("fable") || id.contains("mythos")
+            ProviderKind.GEMINI -> id.matches(Regex("^gemini-2\\.5-(flash|flash-lite|pro)")) ||
+                id.matches(Regex("^gemini-(3|4)(\\.\\d+)?-"))
+            ProviderKind.DEEPSEEK -> id.startsWith("deepseek-") && !id.contains("chat")
+            ProviderKind.NVIDIA -> listOf(
+                "nemotron", "deepseek-v4", "gpt-oss", "magistral", "qwq", "r1",
+            ).any { id.contains(it) }
+            ProviderKind.CUSTOM_OPENAI -> listOf(
+                "reason", "thinking", "r1", "qwq", "o1", "o3", "o4", "gpt-5",
+            ).any { id.contains(it) }
+        }
+    }
+
+
     /** Legacy DeepSeek names that should be rewritten to the current Flash ID. */
     fun migrateDeepSeek(model: String): String = when (model) {
         "deepseek-chat",
