@@ -43,6 +43,14 @@ object AgentCore {
         /** Дельта финального ответа, вытащенная из JSON на лету. */
         data class ReplyDelta(val text: String) : AgentEvent
 
+        /** Агент ждёт ответа пользователя. */
+        data class Ask(
+            val id: Long,
+            val question: String,
+            val options: List<String>,
+            val secret: Boolean,
+        ) : AgentEvent
+
         data class ToolCall(
         val title: String,
         val detail: String,
@@ -107,6 +115,7 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - memory_search {"query":str,"limit":int?} — find saved facts.
 - memory_list {"limit":int?} — list saved facts.
 - memory_delete {"id":long} — forget a fact.
+- ask_user {"question":str,"options":[str]?,"secret":bool?} — pause and ask the user in the app: logins, 2FA, choices. Set secret=true for passwords/codes; never ask for secrets in plain chat.
 - shell {"cmd":str,"timeout_ms":int?,"cwd":str?,"privileged":bool?,"backend":"auto"|"debian"|"android","show":bool?} — /bin/sh -c; multi-line scripts are allowed. backend=auto uses Debian when installed, otherwise Android. For Android, cwd is the app dir or a path under /sdcard, timeout_ms is 1000–120000, and privileged=true uses root/Shizuku only if enabled. For Debian, cwd is a guest path such as /workspace, /root or /sdcard, timeout_ms is 1000–600000. stdout and stderr are returned separately. show=true opens a live terminal window. Non-interactive: no destructive commands (rm -rf, mkfs, dd, reboot). Do not use privileged=true with backend=debian; use backend=android for Android system commands.
 - file_list {"path":str,"recursive":bool?,"max_entries":int?} — list a directory or walk it recursively. Prefer this over shell `ls`.
 - file_read {"path":str,"max_chars":int?,"offset":int?} — read a UTF-8 text file; use offset to page through large logs (up to 50k chars per call).
@@ -157,7 +166,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|see|see_file|see_region|see_grid|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -184,6 +193,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             lastTreePkg = null
             pendingImage = null
             pendingImageNote = ""
+            synchronized(askLock) {
+                pendingAsk = null
+                pendingAskId = 0
+            }
             var messages = JSONArray()
             messages.put(msg("system", systemPrompt()))
             val memoryBlock = MemoryStore.promptBlock(task)
@@ -841,6 +854,41 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName == "ask_user") {
+                    val question = params.optString("question").trim()
+                    if (question.isEmpty()) {
+                        messages.put(msg("user", "ask_user needs a non-empty question."))
+                        actionsDone++
+                        continue
+                    }
+                    val options = mutableListOf<String>()
+                    params.optJSONArray("options")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val option = arr.optString(i).trim()
+                            if (option.isNotEmpty()) options.add(option.take(80))
+                        }
+                    }
+                    val secret = params.optBoolean("secret", false)
+                    onEvent(AgentEvent.ToolCall("ask_user", question.take(100), true))
+                    val answer = askUser(question, options, secret)
+                    if (secret) {
+                        messages.put(
+                            msg(
+                                "user",
+                                "The user entered the requested secret. Use it now, never repeat it.",
+                            ),
+                        )
+                        messages.put(msg("user", "Secret value: $answer"))
+                    } else {
+                        messages.put(msg("user", "User answer: $answer"))
+                    }
+                    evidence.appendLine(
+                        "ask_user: " + if (secret) "secret provided" else answer.take(200),
+                    )
+                    actionsDone++
+                    continue
+                }
+
                 if (actionName.startsWith("memory_")) {
                     val result = when (actionName) {
                         "memory_save" -> {
@@ -1284,6 +1332,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
     /** Картинка, которую нужно приложить к следующему запросу к модели. */
     private var pendingImage: ByteArray? = null
     private var pendingImageNote: String = ""
+    private val askLock = Any()
+    private var askSeq = 0L
+    private var pendingAskId = 0L
+    private var pendingAsk: CompletableDeferred<String>? = null
     private var lastTreeHash: Int? = null
     private var lastTreePkg: String? = null
 
@@ -1684,6 +1736,44 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             }
             else -> false
         }
+    }
+
+    /** Пауза run: вопрос пользователю через UI. */
+    private suspend fun askUser(
+        question: String,
+        options: List<String>,
+        secret: Boolean,
+    ): String {
+        val deferred = CompletableDeferred<String>()
+        var id = 0L
+        synchronized(askLock) {
+            askSeq += 1
+            id = askSeq
+            pendingAskId = id
+            pendingAsk = deferred
+        }
+        eventSink?.invoke(AgentEvent.Ask(id, question, options, secret))
+        val answer = try {
+            withTimeoutOrNull(10 * 60 * 1000L) { deferred.await() }
+        } finally {
+            synchronized(askLock) {
+                if (pendingAsk === deferred) {
+                    pendingAsk = null
+                    pendingAskId = 0
+                }
+            }
+        }
+        return answer?.trim().orEmpty().ifEmpty {
+            "(the user did not answer; continue without it)"
+        }
+    }
+
+    /** Вызывается из UI, когда пользователь ответил на ask_user. */
+    fun submitAnswer(id: Long, answer: String): Boolean {
+        val deferred = synchronized(askLock) {
+            if (id == pendingAskId) pendingAsk else null
+        } ?: return false
+        return deferred.complete(answer)
     }
 
     private fun exec(block: ((Boolean) -> Unit) -> Unit): Boolean {

@@ -556,6 +556,8 @@ class LldroidAccessibilityService : AccessibilityService() {
                 AgentSession.setReply(agentId, event.text)
             is AgentCore.AgentEvent.ReplyDelta ->
                 AgentSession.appendReplyDelta(agentId, event.text)
+            is AgentCore.AgentEvent.Ask ->
+                AgentSession.setAsk(event.id, event.question, event.options, event.secret)
             AgentCore.AgentEvent.Verifying -> { /* тихий шаг, без мусора в ленте */ }
         }
     }

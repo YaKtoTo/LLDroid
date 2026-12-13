@@ -19,9 +19,17 @@ import kotlinx.coroutines.withContext
  * Мутации — только на Main-потоке.
  */
 object AgentSession {
+    data class AskRequest(
+        val id: Long,
+        val question: String,
+        val options: List<String>,
+        val secret: Boolean,
+    )
+
     val messages = mutableStateListOf<ChatMessage>()
     val queue = mutableStateListOf<QueuedMessage>()
     var isRunning by mutableStateOf(false)
+    var pendingAsk by mutableStateOf<AskRequest?>(null)
     var currentId by mutableStateOf("")
     var chats by mutableStateOf<List<ConvMeta>>(emptyList())
     var draft by mutableStateOf("")
@@ -328,8 +336,23 @@ object AgentSession {
         }
     }
 
-    fun setReply(agentId: Long, reply: String) {
-        val streamed = replyStreamingId == agentId
+    fun setAsk(id: Long, question: String, options: List<String>, secret: Boolean) {
+        pendingAsk = AskRequest(id, question, options, secret)
+    }
+
+    /** Ответ пользователя на ask_user; для secret значение уходит только в run. */
+    fun answerAsk(answer: String) {
+        val ask = pendingAsk ?: return
+        if (AgentCore.submitAnswer(ask.id, answer)) {
+            pendingAsk = null
+        }
+    }
+
+    fun cancelAsk() {
+        answerAsk("(cancelled by user)")
+    }
+
+    fun setReply(agentId: Long, reply: String) {        val streamed = replyStreamingId == agentId
         if (streamed) replyStreamingId = null
         update(agentId) { parts ->
             if (streamed && parts.lastOrNull() is ChatPart.Text) {
@@ -434,6 +457,7 @@ object AgentSession {
 
     private fun clearStreamingFlags() {
         replyStreamingId = null
+        pendingAsk = null
         for (i in messages.indices) {
             if (messages[i].streaming) {
                 messages[i] = messages[i].copy(streaming = false)

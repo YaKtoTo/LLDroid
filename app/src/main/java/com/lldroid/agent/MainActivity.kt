@@ -73,6 +73,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
@@ -892,6 +894,8 @@ fun MainScreen(
             }
         }
     }
+
+    AgentSession.pendingAsk?.let { ask -> AskUserDialog(ask) }
 }
 
 @Composable
@@ -1228,6 +1232,51 @@ fun ActivityBlockView(block: ActivityBlock, live: Boolean = false) {
             }
         }
     }
+}
+
+@Composable
+private fun AskUserDialog(ask: AgentSession.AskRequest) {
+    var value by remember(ask.id) { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { AgentSession.cancelAsk() },
+        title = { Text(AppText.t("Вопрос от агента")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(ask.question)
+                ask.options.forEach { option ->
+                    AssistChip(
+                        onClick = { AgentSession.answerAsk(option) },
+                        label = { Text(option) },
+                    )
+                }
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(AppText.t("Ответ")) },
+                    singleLine = true,
+                    visualTransformation = if (ask.secret) {
+                        PasswordVisualTransformation()
+                    } else {
+                        VisualTransformation.None
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { AgentSession.answerAsk(value) },
+                enabled = value.isNotBlank(),
+            ) {
+                Text(AppText.t("Отправить"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { AgentSession.cancelAsk() }) {
+                Text(AppText.t("Отмена"))
+            }
+        },
+    )
 }
 
 @Composable

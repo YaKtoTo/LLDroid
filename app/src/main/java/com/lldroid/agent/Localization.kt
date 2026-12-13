@@ -195,6 +195,8 @@ object AppText {
         "Название" to "Name",
         "Сохранить" to "Save",
         "Удалить" to "Delete",
+        "Вопрос от агента" to "Question from the agent",
+        "Ответ" to "Answer",
         "Отмена" to "Cancel",
         "Нельзя удалить во время работы" to "Cannot delete while the task is running",
         "Пока нет чатов" to "No chats yet",
