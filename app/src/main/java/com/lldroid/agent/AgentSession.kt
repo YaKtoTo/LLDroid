@@ -314,6 +314,19 @@ object AgentSession {
         }
     }
 
+    /** Дельта рассуждений из стрима: дописывается без перевода строки. */
+    fun appendThinkingDelta(agentId: Long, delta: String) {
+        if (delta.isEmpty()) return
+        update(agentId) { parts ->
+            val last = parts.lastOrNull()
+            if (last is ChatPart.Thinking) {
+                parts.dropLast(1) + ChatPart.Thinking((last.text + delta).takeLast(6000))
+            } else {
+                (parts + ChatPart.Thinking(delta)).takeLast(120)
+            }
+        }
+    }
+
     fun setReply(agentId: Long, reply: String) {
         update(agentId) { parts -> (parts + ChatPart.Text(reply)).takeLast(120) }
     }

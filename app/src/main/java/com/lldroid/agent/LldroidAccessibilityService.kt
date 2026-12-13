@@ -540,7 +540,9 @@ class LldroidAccessibilityService : AccessibilityService() {
     private fun applyEvent(agentId: Long, event: AgentCore.AgentEvent) {
         when (event) {
             is AgentCore.AgentEvent.Thinking ->
-                AgentSession.appendThinking(agentId, event.text.take(300))
+                AgentSession.appendThinking(agentId, event.text.take(4000))
+            is AgentCore.AgentEvent.ThinkingDelta ->
+                AgentSession.appendThinkingDelta(agentId, event.text)
             is AgentCore.AgentEvent.ToolCall ->
                 AgentSession.appendCard(
                     agentId,

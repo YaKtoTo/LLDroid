@@ -2,7 +2,10 @@ package com.lldroid.agent
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -45,41 +48,104 @@ object LlmApi {
         maxTokens: Int,
         onRetry: ((Int, Long, String) -> Unit)? = null,
         reasoningLevel: ReasoningLevel = SettingsManager.reasoningLevel,
-    ): String {
+    ): String = completeReply(
+        provider,
+        apiKey,
+        model,
+        messages,
+        maxTokens,
+        onRetry,
+        reasoningLevel,
+        null,
+    ).content
+
+    /**
+     * Полный ответ модели: контент + нативные рассуждения.
+     *
+     * Для OpenAI-совместимых провайдеров с [onReasoning] включается SSE-стрим:
+     * дельты `reasoning_content` приходят по мере генерации, поэтому мысли
+     * можно показывать живьём. Остальные провайдеры отдают рассуждения одним
+     * блоком после ответа.
+     */
+    suspend fun completeReply(
+        provider: ProviderConfig,
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        maxTokens: Int,
+        onRetry: ((Int, Long, String) -> Unit)? = null,
+        reasoningLevel: ReasoningLevel = SettingsManager.reasoningLevel,
+        onReasoning: ((String) -> Unit)? = null,
+    ): LlmReplyText {
         val reasoning = if (ModelSupport.supportsReasoning(provider, model)) {
             reasoningLevel
         } else {
             null
         }
-        fun build(level: ReasoningLevel?): Request = when (provider.kind) {
-            ProviderKind.OPENAI,
-            ProviderKind.DEEPSEEK,
-            ProviderKind.NVIDIA,
-            ProviderKind.CUSTOM_OPENAI,
-            -> openAiCompatible(
-                chatUrl(provider),
-                apiKey,
-                model,
-                messages,
-                maxTokens,
-                level,
-                provider.kind,
-            )
-            ProviderKind.CLAUDE -> claude(apiKey, model, messages, maxTokens, level)
-            ProviderKind.GEMINI -> gemini(apiKey, model, messages, maxTokens, level)
+        val wantsStream = onReasoning != null && provider.kind.isOpenAiCompatible()
+        fun build(level: ReasoningLevel?, stream: Boolean): Request =
+            when (provider.kind) {
+                ProviderKind.OPENAI,
+                ProviderKind.DEEPSEEK,
+                ProviderKind.NVIDIA,
+                ProviderKind.CUSTOM_OPENAI,
+                -> openAiCompatible(
+                    chatUrl(provider),
+                    apiKey,
+                    model,
+                    messages,
+                    maxTokens,
+                    level,
+                    provider.kind,
+                    stream,
+                )
+                ProviderKind.CLAUDE -> claude(apiKey, model, messages, maxTokens, level)
+                ProviderKind.GEMINI -> gemini(apiKey, model, messages, maxTokens, level)
+            }
+        suspend fun call(level: ReasoningLevel?): LlmReplyText {
+            if (wantsStream) {
+                return streamOpenAi(build(level, stream = true), onRetry) { onReasoning?.invoke(it) }
+            }
+            val reply = sendReply(provider, build(level, stream = false), onRetry)
+            if (onReasoning != null && reply.reasoning.isNotBlank()) {
+                onReasoning.invoke(reply.reasoning)
+            }
+            return reply
         }
         return try {
-            send(provider, build(reasoning), onRetry)
+            call(reasoning)
         } catch (e: Exception) {
-            // Кастомные/NVIDIA-шлюзы иногда отвергают reasoning-поля.
-            if (reasoning != null && reasoning != ReasoningLevel.OFF && isReasoningRejected(e)) {
+            if (wantsStream && isStreamRejected(e)) {
+                Log.w("LLDroid", "Stream rejected, retrying without streaming: ${e.message}")
+                val reply = sendReply(provider, build(reasoning, stream = false), onRetry)
+                if (onReasoning != null && reply.reasoning.isNotBlank()) {
+                    onReasoning.invoke(reply.reasoning)
+                }
+                reply
+            } else if (reasoning != null && reasoning != ReasoningLevel.OFF &&
+                isReasoningRejected(e)
+            ) {
+                // Кастомные/NVIDIA-шлюзы иногда отвергают reasoning-поля.
                 Log.w("LLDroid", "Reasoning rejected, retrying without it: ${e.message}")
-                send(provider, build(null), onRetry)
+                call(null)
             } else {
                 throw e
             }
         }
     }
+
+    private fun isStreamRejected(e: Exception): Boolean {
+        val message = e.message ?: return false
+        if (!message.contains("HTTP 400")) return false
+        return message.lowercase().contains("stream")
+    }
+
+
+    private fun ProviderKind.isOpenAiCompatible(): Boolean =
+        this == ProviderKind.OPENAI ||
+            this == ProviderKind.DEEPSEEK ||
+            this == ProviderKind.NVIDIA ||
+            this == ProviderKind.CUSTOM_OPENAI
 
     private fun isReasoningRejected(e: Exception): Boolean {
         val message = e.message ?: return false
@@ -115,7 +181,7 @@ object LlmApi {
             ProviderKind.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
             ProviderKind.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
         }
-        return send(provider, request, onRetry, maxRetries = 1)
+        return sendReply(provider, request, onRetry, maxRetries = 1).content
     }
 
     suspend fun listModels(provider: ProviderConfig, apiKey: String): List<String> =
@@ -236,12 +302,12 @@ object LlmApi {
         }
     }
 
-    private suspend fun send(
+    private suspend fun sendReply(
         provider: ProviderConfig,
         request: Request,
         onRetry: ((Int, Long, String) -> Unit)? = null,
         maxRetries: Int = MAX_RETRIES,
-    ): String {
+    ): LlmReplyText {
         Log.d("LLDroid", "LLM request: ${provider.id}")
         var attempt = 0
         while (true) {
@@ -257,16 +323,16 @@ object LlmApi {
                 continue
             }
             if (code in 200..299) {
-                val text = when (provider.kind) {
+                val reply = when (provider.kind) {
                     ProviderKind.OPENAI,
                     ProviderKind.DEEPSEEK,
                     ProviderKind.NVIDIA,
                     ProviderKind.CUSTOM_OPENAI,
-                    -> parseOpenAi(body)
-                    ProviderKind.CLAUDE -> parseClaude(body)
-                    ProviderKind.GEMINI -> parseGemini(body)
+                    -> LlmReasoning.openAi(body)
+                    ProviderKind.CLAUDE -> LlmReasoning.claude(body)
+                    ProviderKind.GEMINI -> geminiReply(body)
                 }
-                if (text.isBlank()) {
+                if (reply.content.isBlank()) {
                     Log.d("LLDroid", "LLM empty body: ${body.take(1200)}")
                     if (attempt < maxRetries) {
                         val wait = backoffMs(attempt)
@@ -278,7 +344,7 @@ object LlmApi {
                     }
                     throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
                 }
-                return text
+                return reply
             }
             val retryable = code == 408 || code == 425 || code == 429 || code in 500..599
             if (!retryable || attempt >= maxRetries) {
@@ -290,6 +356,147 @@ object LlmApi {
             delay(wait)
             attempt++
         }
+    }
+
+    /** Gemini: отдельно обрабатываем блокировку и finishReason. */
+    private fun geminiReply(body: String): LlmReplyText {
+        val json = JSONObject(body)
+        val candidates = json.optJSONArray("candidates")
+        if (candidates == null || candidates.length() == 0) {
+            val reason = json.optJSONObject("promptFeedback")?.optString("blockReason")
+            if (!reason.isNullOrBlank()) {
+                throw Exception(AppText.f("Gemini: запрос заблокирован ({0})", reason))
+            }
+            return LlmReplyText("", "")
+        }
+        val reply = LlmReasoning.gemini(body)
+        if (reply.content.isBlank()) {
+            val finish = candidates.getJSONObject(0).optString("finishReason")
+            if (finish.isNotBlank() && finish != "STOP") {
+                throw Exception("Gemini: finishReason=$finish")
+            }
+        }
+        return reply
+    }
+
+    /**
+     * SSE-стрим OpenAI-совместимого API: reasoning-дельты отдаём сразу,
+     * контент копим до конца. Если шлюз ответил обычным JSON — парсим его.
+     */
+    private suspend fun streamOpenAi(
+        request: Request,
+        onRetry: ((Int, Long, String) -> Unit)?,
+        onReasoning: (String) -> Unit,
+    ): LlmReplyText = withContext(Dispatchers.IO) {
+        Log.d("LLDroid", "LLM stream request")
+        var attempt = 0
+        var emitted = false
+        while (true) {
+            val call = client.newCall(request)
+            currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause is kotlinx.coroutines.CancellationException) call.cancel()
+            }
+            val outcome: StreamOutcome = try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val body = response.body?.string().orEmpty()
+                        val retryable = response.code == 408 || response.code == 425 ||
+                            response.code == 429 || response.code in 500..599
+                        if (retryable && attempt < MAX_RETRIES) {
+                            val wait = response.header("Retry-After")
+                                ?.toLongOrNull()?.times(1000L)
+                                ?.coerceIn(0L, 30_000L)
+                                ?: backoffMs(attempt)
+                            onRetry?.invoke(attempt + 1, wait, "HTTP ${response.code}")
+                            delay(wait)
+                            attempt++
+                            return@use StreamOutcome.Retry
+                        }
+                        throw Exception("HTTP ${response.code} — ${errorText(body)}")
+                    }
+                    val contentType = response.header("Content-Type").orEmpty()
+                    if (!contentType.contains("text/event-stream", ignoreCase = true)) {
+                        val body = response.body?.string().orEmpty()
+                        val reply = LlmReasoning.openAi(body)
+                        if (reply.reasoning.isNotBlank()) {
+                            emitted = true
+                            onReasoning.invoke(reply.reasoning)
+                        }
+                        return@use StreamOutcome.Done(reply)
+                    }
+                    val source = response.body?.source()
+                        ?: throw Exception(AppText.t("пустой ответ"))
+                    val content = StringBuilder()
+                    val reasoning = StringBuilder()
+                    while (true) {
+                        if (!currentCoroutineContext().isActive) {
+                            call.cancel()
+                            throw kotlinx.coroutines.CancellationException()
+                        }
+                        val line = source.readUtf8Line() ?: break
+                        if (line.isEmpty() || line.startsWith(":")) continue
+                        if (!line.startsWith("data:")) continue
+                        val data = line.substring(5).trim()
+                        if (data == "[DONE]") break
+                        val json = try {
+                            JSONObject(data)
+                        } catch (_: Exception) {
+                            continue
+                        }
+                        val delta = json.optJSONArray("choices")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("delta")
+                            ?: continue
+                        val deltaReasoning = (delta.opt("reasoning_content") as? String)
+                            ?: (delta.opt("reasoning") as? String)
+                            ?: ""
+                        if (deltaReasoning.isNotEmpty()) {
+                            reasoning.append(deltaReasoning)
+                            emitted = true
+                            onReasoning.invoke(deltaReasoning)
+                        }
+                        val deltaContent = delta.opt("content") as? String ?: ""
+                        if (deltaContent.isNotEmpty()) content.append(deltaContent)
+                    }
+                    val (clean, tagReasoning) = LlmReasoning.splitThinkTags(content.toString())
+                    val allReasoning = listOf(reasoning.toString(), tagReasoning)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n\n")
+                    StreamOutcome.Done(LlmReplyText(clean, allReasoning))
+                }
+            } catch (e: IOException) {
+                if (emitted || attempt >= MAX_RETRIES) throw e
+                val wait = backoffMs(attempt)
+                Log.w("LLDroid", "LLM stream error, retry ${attempt + 1}: ${e.message}")
+                onRetry?.invoke(attempt + 1, wait, e.message ?: "network")
+                delay(wait)
+                attempt++
+                continue
+            }
+            when (outcome) {
+                is StreamOutcome.Done -> {
+                    if (outcome.reply.content.isBlank()) {
+                        if (attempt < MAX_RETRIES && !emitted) {
+                            val wait = backoffMs(attempt)
+                            onRetry?.invoke(attempt + 1, wait, "empty response")
+                            delay(wait)
+                            attempt++
+                            continue
+                        }
+                        throw Exception(AppText.t("пустой ответ модели"))
+                    }
+                    return@withContext outcome.reply
+                }
+                StreamOutcome.Retry -> continue
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        throw IllegalStateException("stream loop")
+    }
+
+    private sealed interface StreamOutcome {
+        data class Done(val reply: LlmReplyText) : StreamOutcome
+        data object Retry : StreamOutcome
     }
 
     private suspend fun executeCall(request: Request): Triple<Int, String, Long?> =
@@ -440,10 +647,14 @@ object LlmApi {
         maxTokens: Int,
         reasoning: ReasoningLevel? = null,
         providerKind: ProviderKind? = null,
+        stream: Boolean = false,
     ): Request {
         val body = JSONObject().apply {
             put("model", model)
             put("messages", messages)
+            if (stream) {
+                put("stream", true)
+            }
             val useCompletionTokens = providerKind == ProviderKind.OPENAI &&
                 model.lowercase().let {
                     it.startsWith("o1") || it.startsWith("o3") ||
@@ -696,68 +907,6 @@ object LlmApi {
             out.put(JSONObject().put("role", "user").put("content", "Continue."))
         }
         return out
-    }
-
-    private fun parseOpenAi(body: String): String {
-        val choices = JSONObject(body).optJSONArray("choices") ?: return ""
-        if (choices.length() == 0) return ""
-        val message = choices.getJSONObject(0).optJSONObject("message") ?: return ""
-        val content = message.opt("content")
-        val text = when (content) {
-            is String -> content
-            is JSONArray -> buildString {
-                for (i in 0 until content.length()) {
-                    val part = content.optJSONObject(i) ?: continue
-                    val value = part.optString("text")
-                    if (value.isNotBlank()) append(value)
-                }
-            }
-            else -> ""
-        }
-        // Пустой content при непустом reasoning_content означает, что модель
-        // потратила весь лимит на рассуждения; это ошибка бюджета, не ответ.
-        return text
-    }
-
-    private fun parseClaude(body: String): String {
-        val blocks = JSONObject(body).optJSONArray("content") ?: return ""
-        val sb = StringBuilder()
-        for (i in 0 until blocks.length()) {
-            val block = blocks.getJSONObject(i)
-            if (block.optString("type") == "text") {
-                (block.opt("text") as? String)?.let { sb.append(it) }
-            }
-        }
-        return sb.toString()
-    }
-
-    private fun parseGemini(body: String): String {
-        val json = JSONObject(body)
-        val candidates = json.optJSONArray("candidates") ?: return ""
-        if (candidates.length() == 0) {
-            val reason = json.optJSONObject("promptFeedback")?.optString("blockReason")
-            if (!reason.isNullOrBlank()) {
-                throw Exception(AppText.f("Gemini: запрос заблокирован ({0})", reason))
-            }
-            return ""
-        }
-        val candidate = candidates.getJSONObject(0)
-        val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
-        val sb = StringBuilder()
-        if (parts != null) {
-            for (i in 0 until parts.length()) {
-                val part = parts.getJSONObject(i)
-                if (part.optBoolean("thought", false)) continue
-                (part.opt("text") as? String)?.let { sb.append(it) }
-            }
-        }
-        if (sb.isEmpty()) {
-            val finish = candidate.optString("finishReason")
-            if (finish.isNotBlank() && finish != "STOP") {
-                throw Exception("Gemini: finishReason=$finish")
-            }
-        }
-        return sb.toString()
     }
 
     private fun errorText(body: String): String {
