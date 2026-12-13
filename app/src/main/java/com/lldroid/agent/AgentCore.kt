@@ -1,5 +1,6 @@
 package com.lldroid.agent
 
+import android.graphics.BitmapFactory
 import android.util.Log
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -72,7 +73,7 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - drag {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — slow drag for word tiles, sliders and carousels (default 800 ms)
 - long_press {"x":int,"y":int,"duration_ms":int?} — long press for context menus and drag handles
 - input_text {"text":str,"node":int?,"label":str?,"rid":str?} — type into a specific field; without a locator it uses the focused field.
-- paste_text {"text":str} — put text on the clipboard and ACTION_PASTE into the focused field; use in WebView when input_text is ignored. In Termux the terminal view is not editable: tap the toolbar input (rid terminal_toolbar_text_input), use input_text with that rid, then press_key ENTER. The harness appends the newline itself, so do not tap the ⇳/arrow key on the Termux toolbar: it only inserts text into the terminal without executing.
+- paste_text {"text":str} — put text on the clipboard and ACTION_PASTE into the focused field; use in WebView when input_text is ignored. In terminal apps the main terminal area is usually not editable: type into the app's own toolbar input, then press_key ENTER. Some terminals only insert the text into the command line without running it; then tap the terminal area (so the soft keyboard switches to a real Enter key) and press_key ENTER again.
 - scroll {"direction":"down"|"up","node":int?,"label":str?,"rid":str?} — scroll the screen or a scrollable element.
 - scroll_to {"text":str?,"rid":str?,"direction":"down"|"up","max_swipes":int?} — swipe until the element appears.
 - clipboard_get {} — read the clipboard (may be blocked on Android 10+).
@@ -104,8 +105,8 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - screenshot {"path":str?} — save a pixel-perfect PNG of the current screen, returns the saved path. Always available. Remember this ability — use it to preserve error dialogs, images or anything OCR might miss, BEFORE it disappears. Default path goes to Download (or app files).
 - ocr {} — run on-device OCR on a fresh screenshot and return text fragments with coordinates. Use it when the accessibility tree lacks text or labels.
 - ui_tree {} — return the full accessibility tree XML. Use it when the compact tree is not detailed enough.
-- see {"question":str?} — ask the selected multimodal LLM to look at a fresh screenshot and answer a question about the visual layout, icons or images. Works only with image-capable providers; otherwise use ocr/ui_tree.
-- see_file {"path":str,"question":str?} — send an image file (chat attachment, Download, /workspace) to the vision model. Use this for attached images before answering.
+- see {"question":str?} — look at the current screen. With an image-capable model the harness attaches the real screenshot to your next turn, so inspect it directly and give tap coordinates in real screen pixels. On text-only providers it returns a written description. Otherwise use ocr/ui_tree.
+- see_file {"path":str,"question":str?} — attach an image file (chat attachment, Download, /workspace) to the next turn, or describe it on text-only providers. Use this for attached images before answering.
 - done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
 - reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
 
@@ -162,6 +163,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             withContext(Dispatchers.IO) {
             lastTreeHash = null
             lastTreePkg = null
+            pendingImage = null
+            pendingImageNote = ""
             var messages = JSONArray()
             messages.put(msg("system", systemPrompt()))
             val memoryBlock = MemoryStore.promptBlock(task)
@@ -213,7 +216,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     eventSink?.invoke(AgentEvent.Note(AppText.t("Контекст: старые шаги сжаты")))
                 }
 
-                val raw = callLLM(messages, 2048)
+                val image = pendingImage
+                val imageNote = pendingImageNote
+                pendingImage = null
+                pendingImageNote = ""
+                val raw = callLLM(messages, 4096, image = image, imageNote = imageNote)
                 Log.d("LLDroid", "LLM: ${raw.take(200)}")
                 val action = parseAction(raw)
                 if (action == null) {
@@ -266,7 +273,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     TesseractVisionProvider.invalidateCache()
                     val verdict = verify(
                         goal,
-                        LldroidAccessibilityService.getVerificationScreen(2500),
+                        LldroidAccessibilityService.getUiSummary().take(2500),
                         evidence.toString().take(3000),
                     )
                     if (verdict == null) {
@@ -493,6 +500,38 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "Describe the current Android screen: visible text, important " +
                             "controls, icons and their approximate positions.",
                     )
+                    if (VisionTools.nativeImageSupported()) {
+                        val bitmap = ActionExecutor.captureScreenshotBitmap()
+                        val png = bitmap?.let { VisionTools.encodeBitmap(it) }
+                        bitmap?.recycle()
+                        if (png == null) {
+                            visionFailures++
+                            onEvent(AgentEvent.ToolCall("see", "no screenshot", false))
+                            messages.put(msg("user", "see: could not capture the screen."))
+                            actionsDone++
+                            continue
+                        }
+                        visionFailures = 0
+                        val dm = LldroidAccessibilityService.instance?.resources?.displayMetrics
+                        pendingImage = png
+                        pendingImageNote = "Attached: the current screen, downscaled by the " +
+                            "harness. Real screen is ${dm?.widthPixels ?: 0}x" +
+                            "${dm?.heightPixels ?: 0} px; use real screen pixels for taps. " +
+                            "Your question about it: $question"
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "see(\"${short(question)}\")",
+                                "screen attached",
+                                true,
+                            ),
+                        )
+                        messages.put(
+                            msg("user", "see: the screenshot is attached to this turn."),
+                        )
+                        evidence.appendLine("see: screenshot attached")
+                        actionsDone++
+                        continue
+                    }
                     val (ok, text) = runVision(question)
                     if (ok) visionFailures = 0 else visionFailures++
                     onEvent(
@@ -510,6 +549,38 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "question",
                         "Describe this image: visible text, objects, layout and important details.",
                     )
+                    if (VisionTools.nativeImageSupported()) {
+                        val file = FileTools.fileFor(path)
+                        val bitmap = file?.takeIf { it.isFile }?.let {
+                            try {
+                                BitmapFactory.decodeFile(it.absolutePath)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                        if (bitmap != null) {
+                            val png = VisionTools.encodeBitmap(bitmap)
+                            bitmap.recycle()
+                            if (png != null) {
+                                pendingImage = png
+                                pendingImageNote = "Attached image file: $path. " +
+                                    "Your question about it: $question"
+                                onEvent(
+                                    AgentEvent.ToolCall(
+                                        "see_file(\"${path.substringAfterLast('/')}\")",
+                                        "image attached",
+                                        true,
+                                    ),
+                                )
+                                messages.put(
+                                    msg("user", "see_file: the image is attached to this turn."),
+                                )
+                                evidence.appendLine("see_file: image attached")
+                                actionsDone++
+                                continue
+                            }
+                        }
+                    }
                     val (ok, text) = VisionTools.describeFile(path, question)
                     onEvent(
                         AgentEvent.ToolCall(
@@ -885,6 +956,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
     }
 
     private var eventSink: ((AgentEvent) -> Unit)? = null
+    /** Картинка, которую нужно приложить к следующему запросу к модели. */
+    private var pendingImage: ByteArray? = null
+    private var pendingImageNote: String = ""
     private var lastTreeHash: Int? = null
     private var lastTreePkg: String? = null
 
@@ -1223,6 +1297,8 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         messages: JSONArray,
         maxTokens: Int,
         reasoningLevel: ReasoningLevel = SettingsManager.reasoningLevel,
+        image: ByteArray? = null,
+        imageNote: String = "",
     ): String {
         val provider = SettingsManager.activeProvider()
         val apiKey = SettingsManager.apiKey(provider)
@@ -1247,11 +1323,35 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             ReasoningLevel.MEDIUM -> maxOf(maxTokens, 8192)
             ReasoningLevel.HIGH -> maxOf(maxTokens, 12288)
         }
+        val requestMessages = if (image != null && VisionTools.nativeImageSupported()) {
+            val base64 = android.util.Base64.encodeToString(
+                image,
+                android.util.Base64.NO_WRAP,
+            )
+            val parts = JSONArray()
+                .put(
+                    JSONObject().put("type", "text").put(
+                        "text",
+                        imageNote.ifBlank { "The current screen is attached." },
+                    ),
+                )
+                .put(
+                    JSONObject().put("type", "image_url").put(
+                        "image_url",
+                        JSONObject().put("url", "data:image/png;base64,$base64"),
+                    ),
+                )
+            JSONArray(messages.toString()).put(
+                JSONObject().put("role", "user").put("content", parts),
+            )
+        } else {
+            messages
+        }
         return LlmApi.complete(
             provider,
             apiKey,
             model,
-            messages,
+            requestMessages,
             effectiveMaxTokens,
             onRetry = { attempt, waitMs, reason ->
                 eventSink?.invoke(

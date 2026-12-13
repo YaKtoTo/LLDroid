@@ -99,6 +99,8 @@ object LlmApi {
         onRetry: ((Int, Long, String) -> Unit)? = null,
     ): String {
         val base64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
+        // Vision-ответы не должны тратить бюджет на reasoning: у DeepSeek
+        // thinking включён по умолчанию, и content приходит пустым.
         val request = when (provider.kind) {
             ProviderKind.OPENAI,
             ProviderKind.DEEPSEEK,
@@ -107,6 +109,8 @@ object LlmApi {
             -> openAiVision(
                 chatUrl(provider),
                 apiKey, model, prompt, base64, maxTokens,
+                ReasoningLevel.OFF,
+                provider.kind,
             )
             ProviderKind.CLAUDE -> claudeVision(apiKey, model, prompt, base64, maxTokens)
             ProviderKind.GEMINI -> geminiVision(apiKey, model, prompt, base64, maxTokens)
@@ -331,6 +335,8 @@ object LlmApi {
         prompt: String,
         base64: String,
         maxTokens: Int,
+        reasoning: ReasoningLevel? = null,
+        providerKind: ProviderKind? = null,
     ): Request {
         val content = JSONArray()
             .put(JSONObject().put("type", "text").put("text", prompt))
@@ -349,6 +355,8 @@ object LlmApi {
             model,
             messages,
             maxTokens,
+            reasoning,
+            providerKind,
         )
     }
 

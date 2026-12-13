@@ -6,6 +6,42 @@ import java.io.ByteArrayOutputStream
 
 /** Зрение по файлам, а не только по свежему скриншоту. */
 object VisionTools {
+    /** Может ли активная модель получить картинку прямо в контексте запроса. */
+    fun nativeImageSupported(): Boolean {
+        val provider = SettingsManager.activeProvider()
+        val model = SettingsManager.model(provider)
+        if (model.isBlank()) return false
+        if (!ModelSupport.supportsVision(provider, model)) return false
+        return provider.kind == ProviderKind.OPENAI ||
+            provider.kind == ProviderKind.DEEPSEEK ||
+            provider.kind == ProviderKind.NVIDIA ||
+            provider.kind == ProviderKind.CUSTOM_OPENAI
+    }
+
+    /** Уменьшает картинку до maxDim по длинной стороне и кодирует в PNG. */
+    fun encodeBitmap(bitmap: Bitmap, maxDim: Int = 900): ByteArray? {
+        val scale = minOf(
+            1f,
+            maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat(),
+        )
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            bitmap
+        }
+        return try {
+            val out = ByteArrayOutputStream()
+            if (!scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) null else out.toByteArray()
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+    }
+
     suspend fun describeFile(path: String, question: String): Pair<Boolean, String> {
         val file = FileTools.fileFor(path)
             ?: return false to "ERROR: path is not allowed: $path"
@@ -35,30 +71,8 @@ object VisionTools {
         if (!ModelSupport.supportsVision(provider, model)) {
             return false to "ERROR: ${provider.label}/$model does not support images"
         }
-        val maxDim = 900
-        val scale = minOf(
-            1f,
-            maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat(),
-        )
-        val scaled = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
-                bitmap,
-                (bitmap.width * scale).toInt().coerceAtLeast(1),
-                (bitmap.height * scale).toInt().coerceAtLeast(1),
-                true,
-            )
-        } else {
-            bitmap
-        }
-        val png = try {
-            val out = ByteArrayOutputStream()
-            if (!scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                return false to "ERROR: cannot encode image"
-            }
-            out.toByteArray()
-        } finally {
-            if (scaled !== bitmap) scaled.recycle()
-        }
+        val png = encodeBitmap(bitmap, 900)
+            ?: return false to "ERROR: cannot encode image"
         return try {
             val answer = LlmApi.describeImage(
                 provider,
@@ -68,7 +82,7 @@ object VisionTools {
                     "Describe this image: visible text, objects, layout and important details."
                 },
                 png,
-                2048,
+                4096,
             )
             true to answer
         } catch (e: Exception) {
