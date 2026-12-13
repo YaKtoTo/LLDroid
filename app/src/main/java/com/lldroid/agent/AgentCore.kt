@@ -1185,14 +1185,15 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         if (messagesChars(messages) <= COMPACT_THRESHOLD_CHARS) return messages
         if (messages.length() <= COMPACT_KEEP_RECENT + 6) return messages
         var headEnd = -1
+        // Goal и вся история до него (system + прошлые реплики) неприкосновенны.
         for (i in 0 until messages.length()) {
-            val m = messages.optJSONObject(i) ?: continue
-            val role = m.optString("role")
-            val content = m.optString("content")
-            if (role == "system" || content.startsWith("Goal: ")) {
-                headEnd = i
-            } else {
-                break
+            val content = messages.optJSONObject(i)?.optString("content").orEmpty()
+            if (content.startsWith("Goal: ")) headEnd = i
+        }
+        if (headEnd < 0) {
+            for (i in 0 until messages.length()) {
+                val m = messages.optJSONObject(i) ?: continue
+                if (m.optString("role") == "system") headEnd = i else break
             }
         }
         val olderStart = headEnd + 1
