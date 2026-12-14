@@ -30,9 +30,9 @@
 - [x] `BUSY` на одном `DeviceSession`: два параллельных `ui.snapshot` → один OK (`snapshotId=1`), второй `BUSY` (live 2026-12-14, `scripts/live_busy.py`). Второй реальный коннект/устройство (4009) — отдельно, нужен второй девайс.
 - [x] Проверить `DEVICE_LOCKED` после блокировки экрана: `input.tap` и `input.key HOME` вернули `DEVICE_LOCKED`, оба запроса попали в аудит.
 - [ ] Проверить локальную остановку из уведомления на всех прошивках.
-- [ ] Проверить `wss://` с настоящим сертификатом (Tao, 2026-12-14: не проверял; сейчас только `ws://localhost` через `adb reverse`). Варианты: Caddy `wss.example.com { reverse_proxy 127.0.0.1:8765 }`; host `--certfile fullchain.pem --keyfile privkey.pem`; cloudflared quick tunnel (`cloudflared tunnel --url http://127.0.0.1:8765`) даёт доверенный `https://*.trycloudflare.com` с WebSocket; локальный CA (mkcert) требует system store (root/эмулятор), user CA на stock Android не доверяется.
-- [ ] Решить identity: token-only + system TLS (подписал ли Tao?) или mTLS/pinning. Сейчас mTLS/pinning нет — это P1 identity decision, не баг.
-- Tao review 2026-12-14 (feat/0.8.3): P0 нет; P1 — WSS live не подтверждён и identity (mTLS/pinning); P2 — BUSY вторым устройством, local stop на всех прошивках, release APK, ACK rotation re-pair.
+- [x] Проверить `wss://` с настоящим сертификатом (2026-12-14: cloudflared quick tunnel, read-only token; device connected over wss, ping + ui.snapshot OK, tap → CAPABILITY_DISABLED; tunnel/host killed, token revoked).
+- [x] Identity v1: token-only + system TLS принят Tao; host 127.0.0.1 по умолчанию, TLS вне loopback, short-lived scoped token + hash at rest + rotation/revoke, one-time code + rate limit. mTLS/pinning — P2, не P1.
+- Tao review 2026-12-14 (feat/0.8.3): P0 — нет, P1 — нет (identity v1 принят, WSS live подтверждён); остаются P2: BUSY вторым устройством, local stop на всех прошивках, release APK, ACK rotation re-pair.
 - [x] `input.key ENTER` через IME: сначала настоящая Enter-кнопка IME (как в агенте), fallback — перевод строки в поле; live-проверка на устройстве за следующим прогоном.
 - [x] Выпустить новые релизы: 0.3.0, 0.4.0, 0.5.0 (динамические модели и Shizuku), 0.5.1 (лицензии и коннектор), 0.5.2 (новая иконка).
 - [ ] Решить, нужен ли отдельный `release`-вариант APK с подписью (сейчас debug; к 1.0.0 / F-Droid).
