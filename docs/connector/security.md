@@ -23,6 +23,20 @@
 - Origin проверяется по allowlist, если браузер прислал заголовок `Origin`.
   Устройство (OkHttp) Origin не шлёт.
 
+## Identity model (v1)
+
+- **v1 принят: token-only + system TLS.** Хост выдаёт short-lived scoped token;
+  на хосте хранится только SHA-256 hash, на устройстве — Keystore; rotation,
+  revoke, one-time pairing code и rate limit обязательны. Хост по умолчанию
+  слушает `127.0.0.1`; вне loopback — только TLS.
+- `hello` не содержит ни pairing code, ни token: nonce + challenge-response.
+- **mTLS и certificate pinning — P2**, не P1: для v1 достаточно системного TLS
+  и host-issued токена.
+- Live WSS (2026-12-14): cloudflared quick tunnel, свежий **read-only** токен;
+  устройство подключилось по `wss://`, `connector.ping` и `ui.snapshot` — OK,
+  `input.tap` → `CAPABILITY_DISABLED`. После теста tunnel и host остановлены,
+  токен отозван, URL/токены не сохранялись.
+
 ## Pairing
 
 - Код — 6 цифр, генерируется на устройстве, действует 5 минут.

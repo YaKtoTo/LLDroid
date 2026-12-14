@@ -40,7 +40,7 @@ The project consists of three independent parts.
 - Per-task step limit (10-500) or unlimited, plus batched actions: several taps/swipes/waits in one model turn instead of one round-trip per click.
 - Taps, text input and scrolling by accessibility node (`node`, `text`, `rid`) with a coordinate fallback; `wait_for`, `wait_gone` and `scroll_to` for animations, toasts and long lists.
 - Persistent memory between chats: facts, preferences and paths; secrets are rejected by policy.
-- In-run context compression: old UI snapshots collapse instead of flooding the context window.
+- In-run context compaction is model-driven: old steps are summarized by the model instead of being truncated; the system prompt, goal and the last 8 messages stay intact.
 - Automatic LLM retries with backoff on network errors, 408/425/429/5xx and `Retry-After`.
 - Reasoning levels (Off / Low / Medium / High) for supported models, with a switch in the top model menu. The harness sends the provider-specific field (`reasoning_effort`, Claude thinking, Gemini thinkingConfig, DeepSeek thinking) and falls back without it if the gateway rejects it. Native reasoning (`reasoning_content`, Claude thinking blocks, Gemini thought parts) is streamed into the chat and shown live.
 - Model picker in the chat header: switch the active model without opening Settings.
@@ -69,7 +69,7 @@ The project consists of three independent parts.
 ### Observation and actions
 
 - Default observation: a compact accessibility tree with type (BTN/EDIT/TXT/…), label, resource ID, center coordinates and toggle state (`[ON]`/`[OFF]`). The full XML tree adds classes and exact bounds.
-- The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, a `screenshot` saved as a PNG, a multimodal `see` call for the current screen, or `see_file` for an image file (chat attachment, Download, `/workspace`). Images are downscaled to 900 px before the vision request.
+- The agent chooses extra vision tools per step: on-device OCR (Tesseract, rus+eng), the full UI tree XML, a `screenshot` saved as a PNG, a multimodal `see` call for the current screen, `see_file` for an image file (chat attachment, Download, `/workspace`), `see_region` to crop and upscale a screen area, `see_grid` to overlay labeled coordinates, and `ocr_region` for upscaled regional OCR. Images are downscaled to 900 px before the vision request.
 - File tools: list, read (with offset paging), regex grep, tail, write (up to 1M chars), move, copy and mkdir inside the app storage, `/sdcard` and Debian `/workspace`.
 - Web tools: `web_search` through the provider configured in Settings - DeepSeek Search API (reuses the DeepSeek key), local SearXNG, or Exa, Tavily, Brave Search and Serper with a key; DuckDuckGo/Bing stay as a no-key fallback. `webfetch` returns page text/HTML and blocks local/private hosts by default; a Settings switch allows localhost/LAN for dev servers. A run has a budget of 12 web calls.
 - Clipboard get/set, permission deep links, and `request_permission` for files/accessibility/overlay/notifications.

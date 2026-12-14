@@ -181,6 +181,11 @@ object AppText {
         "Связь с LLM: повтор {0}/5 через {1} мс ({2})" to
             "LLM connection: retry {0}/5 in {1} ms ({2})",
         "Контекст: старые шаги сжаты" to "Context: older steps compressed",
+        "Контекст: старые шаги сжаты моделью" to "Context: older steps compressed by the model",
+        "Контекст: модель сжимает старые шаги…" to
+            "Context: the model is compressing older steps…",
+        "Контекст: модель недоступна — жёсткая обрезка" to
+            "Context: model unavailable — hard trim",
         "Вниз" to "Jump to latest",
         "Повторить" to "Retry",
         "Разрешить localhost и LAN" to "Allow localhost and LAN",
@@ -190,6 +195,8 @@ object AppText {
         "Название" to "Name",
         "Сохранить" to "Save",
         "Удалить" to "Delete",
+        "Вопрос от агента" to "Question from the agent",
+        "Ответ" to "Answer",
         "Отмена" to "Cancel",
         "Нельзя удалить во время работы" to "Cannot delete while the task is running",
         "Пока нет чатов" to "No chats yet",

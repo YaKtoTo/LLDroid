@@ -90,7 +90,8 @@ class ConnectorService : Service() {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
+        // Ping идёт каждые 20 с; 90 с без единого байта — соединение мертво.
+        .readTimeout(90, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
@@ -119,7 +120,7 @@ class ConnectorService : Service() {
             if (generation != socketGeneration.get()) return
             // OkHttp 4.12 не умеет maxWebSocketFrameSize: фрейм уже аллоцирован,
             // поэтому проверяем размер до JSON-парсинга и закрываем соединение.
-            if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_FRAME_BYTES) {
+            if (text.toByteArray(Charsets.UTF_8).size > ConnectorProtocol.MAX_INCOMING_FRAME_BYTES) {
                 webSocket.close(1009, "frame too large")
                 return
             }

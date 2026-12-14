@@ -17,23 +17,25 @@
 - [x] Live-проверка treeHash на устройстве: 64 hex, смена/стабильность, password/OTP-ввод не меняет hash.
 - [x] Android P1: `DEVICE_LOCKED` для snapshot/capture/shell (allow-while-locked off), snapshot TTL 1500 мс + foreground/rotation/treeHash + инвалидация после действия, memory quotas (cache 1 MiB/64, artifacts 24 MiB/5 мин, inline 1 MiB), shell argv-allowlist + approval на каждый вызов, auth lockout 5/5 мин + device-side expiresAt.
 - [x] Android P2: input per-package blocklist, pairing code encrypted + clipboard убран, responseCache `method+id`, cleanup на stop/destroy/reconnect, `event.stopped.reason`, `input.sensitive`/`tap.durationMs`, API29 `screen.capture` → `UNSUPPORTED`, POST_NOTIFICATIONS fallback, RU/EN строки. Глобальный `FLAG_SECURE` снят в 0.8: приложение снова можно скриншотить и демонстрировать.
-- [ ] Остаточные P2: OkHttp 4.12 не умеет frame cap до аллокации; autofill hints недоступны в AccessibilityNodeInfo; `input.key ENTER` в части приложений не отправляет форму; при выключенных notifications approval доступен только в in-app dialog (background → TIMEOUT).
+- [x] Остаточные P2: OkHttp 4.12 — входящий кап 1 МиБ + read timeout 90 с, остаточная аллокация фрейма до проверки задокументирована; autofill hints закрыты `isPassword`/`inputType`/`hintText`/`viewId` (поле `autofillHints` остаётся для хостов); `input.key ENTER` переведён на IME-путь; approval при выключенных notifications — in-app dialog и TIMEOUT (осознанно, задокументировано).
 - [x] Contract: полная per-method LACP schema + 45 examples + jsonschema/contract tests в CI; CLI camelCase; artifact strictness (id/offset/nextOffset/eof/sha/size).
 - [x] ACK split-brain: pending-token сохраняется до ACK; если ACK потерян, следующий hello с этим токеном принимается и promotes в current. Rotation при потере ACK требует re-pair (documented residual).
 - [x] Старый example token: device token отозван, устройство перепарено 2026-12-07; историческое значение не совпадает с текущим host token и недействительно. History rewrite не делали — нужно отдельное подтверждение; в истории остаётся мёртвое значение.
 - [x] Live pairing lockout: после 5 неудачных auth устройство вернуло `retryAfterMs≈180000`, закрыло 4003; реальный host с валидным токеном получил TIMEOUT.
 - [x] Live shell approval: `getprop` → approval → stdout 16/exit 0; повторный вызов снова требует approval (кнопки «На 5 минут» нет); `echo '$(id)'` вернул литерал, `getprop ...; id` не выполнил `id`; `rm`/`sh -c`/`cat`/`pm uninstall`/`dumpsys notification` → FORBIDDEN без prompt, `logcat` → INVALID_PARAMS; после теста approval-запросов нет, устройство снова заблокировано.
-- [ ] MCP-адаптер поверх LACP (отдельный слой, не в v1).
-- [ ] Облачный pairing-сервис и вход по аккаунту (в v1 хост запускает пользователь).
+- [ ] MCP-адаптер поверх LACP — перенесено в 0.9.
+- [ ] Облачный pairing-сервис и вход по аккаунту — перенесено в 0.9.
 - [x] Проверить `BUSY` и `connector.cancel` на устройстве: пока ждёт подтверждения shell, `ui.snapshot` получил `BUSY`, `cancel` освободил устройство, исходный запрос вернул `CANCELLED`.
 - [x] Проверить подтверждение shell/app launch на устройстве: диалог «Разрешить / На 5 минут / Запретить», grant на 5 минут пропускает второй shell без вопроса, запуск Settings подтверждён. После P1 shell требует подтверждение на каждый вызов; grant остаётся только для app.launch.
-- [ ] Проверить `BUSY` вторым реальным клиентом (второй hello); сейчас проверены параллельные команды одного клиента.
+- [x] `BUSY` на одном `DeviceSession`: два параллельных `ui.snapshot` → один OK (`snapshotId=1`), второй `BUSY` (live 2026-12-14, `scripts/live_busy.py`). Второй реальный коннект/устройство (4009) — отдельно, нужен второй девайс.
 - [x] Проверить `DEVICE_LOCKED` после блокировки экрана: `input.tap` и `input.key HOME` вернули `DEVICE_LOCKED`, оба запроса попали в аудит.
 - [ ] Проверить локальную остановку из уведомления на всех прошивках.
-- [ ] Проверить `wss://` с реальным сертификатом (сейчас проверен `ws://localhost` через `adb reverse`).
-- [ ] `input.key ENTER`: в части приложений не отправляет форму (нужен IME-путь).
+- [x] Проверить `wss://` с настоящим сертификатом (2026-12-14: cloudflared quick tunnel, read-only token; device connected over wss, ping + ui.snapshot OK, tap → CAPABILITY_DISABLED; tunnel/host killed, token revoked).
+- [x] Identity v1: token-only + system TLS принят Tao; host 127.0.0.1 по умолчанию, TLS вне loopback, short-lived scoped token + hash at rest + rotation/revoke, one-time code + rate limit. mTLS/pinning — P2, не P1.
+- Tao review 2026-12-14 (feat/0.8.3): P0 — нет, P1 — нет (identity v1 принят, WSS live подтверждён); остаются P2: BUSY вторым устройством, local stop на всех прошивках, release APK, ACK rotation re-pair.
+- [x] `input.key ENTER` через IME: сначала настоящая Enter-кнопка IME (как в агенте), fallback — перевод строки в поле; live-проверка на устройстве за следующим прогоном.
 - [x] Выпустить новые релизы: 0.3.0, 0.4.0, 0.5.0 (динамические модели и Shizuku), 0.5.1 (лицензии и коннектор), 0.5.2 (новая иконка).
-- [ ] Решить, нужен ли отдельный `release`-вариант APK с подписью (сейчас debug).
+- [ ] Решить, нужен ли отдельный `release`-вариант APK с подписью (сейчас debug; к 1.0.0 / F-Droid).
 
 ## Приложение
 
@@ -122,6 +124,8 @@
 
 ### Следующий патч (0.8.3)
 
+- [x] Модельный автокомпакт: старая середина контекста сжимается саммари модели, system+goal и последние 8 сообщений остаются; жёсткая обрезка — только если модель недоступна.
+- [x] Зрение: `see_region` (кроп + upscale), `see_grid` (сетка с реальными координатами), `ocr_region` (upscale + OCR), `hint`/`[pw]`/`[scroll]` в дереве UI.
 - [ ] Checkpoint/resume: сохранять состояние run (task, messages, evidence, счётчики) и предлагать «Продолжить» после смерти процесса.
 - [ ] `screen_diff`: компактный дифф добавленных/удалённых элементов после действия.
 - [ ] Shell background/TTY: `background`, лог в файл, `shell_logs`, `shell_kill`, `script -qec` для pty.
@@ -133,7 +137,7 @@
 - [ ] События смены состояния приложения без опроса (уведомления/окна).
 - [x] Файлы: `file_read` с `offset`, `file_grep`, `file_tail`; запись до 1M символов (сделано в 0.8).
 - [x] Local web opt-in: private/local адреса по настройке, с предупреждением (сделано в 0.8).
-- [ ] `ask_user`: пауза run, вопрос в чат, продолжение после ответа (логины/2FA/разрешения).
+- [x] `ask_user`: пауза run, диалог в приложении, варианты/свободный ввод/secret; live-проверка «любимый цвет» → ответ blue → run продолжился.
 - [ ] Share/export: чат в Markdown/JSON и отдельное сообщение через Android share sheet.
 - [ ] Ветки: edit-and-resend создаёт ветку, переключение между ветками.
 - [ ] Модель в композере: быстрый выбор модели для следующего сообщения.
@@ -142,6 +146,8 @@
 
 ### 0.9
 
+- [ ] MCP-адаптер поверх LACP: выставить методы коннектора как MCP-инструменты для Claude Desktop/Cursor и других клиентов.
+- [ ] Облачный pairing-сервис и вход по аккаунту вместо локального хоста.
 - [ ] Скиллы: локальные пакеты (Markdown + manifest), индекс в system prompt,
       инструмент `skill(name)`, импорт из файла/URL, экран «Скиллы».
 - [ ] MCP-клиент: Streamable HTTP/SSE, конфиг серверов, `tools/list` → инструменты агента,
@@ -149,7 +155,7 @@
 - [ ] Фоновые/отложенные задачи: WorkManager + foreground-уведомление, best-effort.
 - [ ] Уведомления и буфер обмена: NotificationListener, `ACTION_COPY/PASTE`.
 - [ ] Очередь задач: несколько задач подряд, статусы, отмена.
-- [ ] OCR: upscale, psm, мелкий текст и иконки.
+- [x] OCR: `ocr_region` с upscale и региональным OCR (сделано в 0.8.3); общий upscale/psm для мелкого текста — дальше по необходимости.
 - [ ] Вложения: изображения/файлы, камера, голосовой ввод.
 - [ ] Slash-команды: `/new`, `/stop`, `/model`, `/clear`, `/compact`, `/memory`.
 - [ ] Поиск по всем чатам, pin/archive/folders.
@@ -157,12 +163,20 @@
 
 ### 1.0
 
+- [ ] Release keystore + GitHub-секреты + workflow подписанного release APK; 1.0.0 в F-Droid (metadata, fastlane, anti-features, reproducible build).
 - [ ] Сабагенты: дочерние сессии со своим контекстом, моделью и набором инструментов;
       родитель ставит задачу и получает результат; параллельный запуск, лимиты,
       отмена и просмотр шагов.
 - [ ] SMS, звонки, камера, микрофон.
 - [ ] MCP-сервер поверх LACP-коннектора.
 - [ ] Видео/непрерывное наблюдение экрана.
+
+### Проверки на устройствах
+
+- [ ] Остановка из foreground-уведомления: Poco HyperOS 3, Samsung OneUI 8, Samsung OneUI 5/6, Redmi armv7 LineageOS 10.
+      Шаги: установить 0.8.2, включить accessibility, запустить долгую задачу (например, «Open Settings и wait 60 секунд»),
+      нажать «Стоп» в уведомлении; проверить, что run остановлен и бабл сброшен; повторить с заблокированным экраном и с выключенной оптимизацией батареи.
+- [ ] Approval при выключенных уведомлениях: в foreground должен открыться in-app dialog, в background — понятный TIMEOUT; проверить на тех же устройствах.
 
 ### Не делаем автоматически
 

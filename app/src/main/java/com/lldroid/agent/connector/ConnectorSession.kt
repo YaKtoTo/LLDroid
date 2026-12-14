@@ -146,7 +146,7 @@ class ConnectorSession(
     }
 
     fun limits(): JSONObject = JSONObject().apply {
-        put("maxFrameBytes", ConnectorProtocol.MAX_FRAME_BYTES)
+        put("maxFrameBytes", ConnectorProtocol.MAX_INCOMING_FRAME_BYTES)
         put("maxScreenshotBytes", ConnectorProtocol.MAX_SCREENSHOT_BYTES)
         put("maxInlineScreenshotBytes", ConnectorProtocol.MAX_INLINE_SCREENSHOT_BYTES)
         put("maxArtifactBytes", ConnectorArtifacts.MAX_TOTAL_BYTES)
@@ -380,7 +380,12 @@ class ConnectorSession(
                     "BACK" -> runAction { cb -> ActionExecutor.pressBack(cb) }
                     "HOME" -> runAction { cb -> ActionExecutor.pressHome(cb) }
                     "RECENTS" -> runAction { cb -> ActionExecutor.pressRecents(cb) }
-                    "ENTER" -> withContext(Dispatchers.Main) { pressEnter() }
+                    "ENTER" -> {
+                        // Сначала настоящая IME-кнопка Enter (как в агенте): она
+                        // отправляет форму там, где keyevent/новый абзац не работают.
+                        val viaIme = runAction { cb -> ActionExecutor.pressEnter(cb) }
+                        viaIme || withContext(Dispatchers.Main) { pressEnterNewline() }
+                    }
                     else -> throw ConnectorException(
                         ConnectorErrors.INVALID_PARAMS,
                         "key must be BACK, HOME, RECENTS or ENTER",
@@ -686,7 +691,7 @@ class ConnectorSession(
         }
     }
 
-    private fun pressEnter(): Boolean {
+    private fun pressEnterNewline(): Boolean {
         val service = LldroidAccessibilityService.instance ?: return false
         val root = service.rootInActiveWindow ?: return false
         try {
