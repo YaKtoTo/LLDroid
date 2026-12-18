@@ -127,7 +127,8 @@
 - [x] Checkpoint/resume: `run_checkpoint.json` (task, messages, evidence, счётчики) перед каждым шагом; баннер «Задача была прервана» → «Продолжить с места остановки»; live после `kill -9`.
 - [x] `screen_diff`: процент изменённых ячеек и до 8 областей в пикселях по сетке 36×64; baseline первым вызовом; JVM-тесты; live 63% после quick settings.
 - [x] Shell background/TTY: `shell background=true`, лог в `filesDir/shell_jobs`, `shell_logs`, `shell_kill` (дерево процессов через `/proc` + `Os.kill`), `shell_jobs`, `pty=true` на Debian через `script -qec`; live проверены.
-- [ ] Long-lived shell session: `shell_session_open/send/close` с сохранением cwd и окружения.
+- [x] Long-lived shell session: `shell_session_open/send/close` с сохранением cwd и окружения; `shell_parallel` 1–5 команд одновременно; live проверены.
+- [x] DSML-парсер: битые границы параметров и JSON-массивы в `string="false"`.
 
 ### Патч 0.8.4 (ветка `fix/0.8.4`, не выпущен)
 
@@ -145,9 +146,9 @@
 - [x] Checkpoint/resume: сохранять состояние run (task, messages, evidence, счётчики) и предлагать «Продолжить» после смерти процесса (сделано в 0.8.5).
 - [x] `screen_diff`: компактный дифф добавленных/удалённых элементов после действия (сделано в 0.8.5; плюс пиксельный дифф по скриншоту).
 - [x] Shell background/TTY: `background`, лог в файл, `shell_logs`, `shell_kill`, `script -qec` для pty (сделано в 0.8.5).
-- [ ] Long-lived shell session: `shell_session_open/send/close` с сохранением cwd и окружения.
+- [x] Long-lived shell session: `shell_session_open/send/close` с сохранением cwd и окружения (сделано в 0.8.5).
 - [ ] Structured errors: JSON-код/причина/подсказка вместо текста; опциональный dry-run для опасных последовательностей.
-- [ ] Параллельный shell: независимые команды одним вызовом.
+- [x] Параллельный shell: независимые команды одним вызовом (`shell_parallel`, сделано в 0.8.5).
 - [ ] `input_text` для юникода/спецсимволов через ADBKeyboard-подход.
 - [ ] Screen record и сравнение кадров N/N-1.
 - [ ] События смены состояния приложения без опроса (уведомления/окна).

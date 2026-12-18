@@ -6,14 +6,17 @@
 
 ## Последний коммит
 
-Версия 0.8.5 (ветка `feat/0.8.5`, в работе): фоновые shell-задачи и PTY, `shell_logs`/`shell_kill`/`shell_jobs`, чекпоинт и «Продолжить» после смерти процесса, `screen_diff` по скриншоту.
+Версия 0.8.5 (ветка `feat/0.8.5`, в работе): фоновый shell и PTY, `shell_parallel`, долгоживущие shell-сессии (`shell_session_open/send/close`), чекпоинт и «Продолжить» после смерти процесса, `screen_diff` по скриншоту, устойчивый DSML-парсер.
 
 ## 0.8.5 (ветка `feat/0.8.5`)
 
 - **Shell background/TTY**: `shell` с `background=true` запускает задачу через `ShellJobs`, пишет stdout+stderr в `filesDir/shell_jobs/<id>.log`, возвращает job id и путь; `shell_logs` читает хвост лога и статус, `shell_kill` убивает всё дерево процессов (PRoot + bash + дочерние через `/proc` и `Os.kill`), `shell_jobs` показывает список. `pty=true` на Debian оборачивает команду в `script -qec` (на Android честная ошибка — `script` нет). Live: фоновая `sleep 60` + `shell_kill` → `exit=137` за ~20 мс, дерево процессов пустое; `pty=true` + `tty` → `/dev/pts/0`; фоновая печать `tick1..3` читается через `shell_logs`.
 - **Checkpoint/resume**: `RunCheckpointStore` сохраняет `run_checkpoint.json` (chatId, agentId, task, goal, messages, evidence, actionsDone, iterations) перед каждым запросом к LLM; при штатном завершении/остановке файл удаляется. После смерти процесса в чате появляется баннер «Задача была прервана» с «Продолжить с места остановки»/«Удалить»; resume продолжает цикл в том же чате с восстановленными messages/evidence/счётчиками и новым сообщением агента, не добавляя user-сообщение. Live: `kill -9` во время batch-ожидания → баннер → resume (`resume=true`, iter=1) → `OK`, чекпоинт удалён.
 - **screen_diff**: сравнение скриншотов по сетке 36×64 (порог яркости), процент изменённых ячеек и до 8 связных областей в пикселях экрана; первый вызов — baseline. Live: после `system quick_settings` — `~63% changed`; JVM-тесты `ScreenDiffCoreTest`.
-- **Проверено**: 155 JVM-тестов, `assembleDebug`, `legal assets OK`, live на Poco (`versionName=0.8.5`).
+- **Долгоживущие shell-сессии**: `shell_session_open` (Debian `bash --noprofile --norc` под PRoot / Android `sh` / root `sh`, без Shizuku), `shell_session_send` (stdout+stderr merged, маркер с `$?`, timeout закрывает сессию), `shell_session_close` (kill дерева). `cd`/`export` сохраняются между вызовами. Live: 4 команды (`cd ..`, `pwd`, `export MYVAR=hello`, `echo $MYVAR`) → `exit=0`, вывод `hello`, закрытие → `exit=137`.
+- **Параллельный shell**: `shell_parallel` 1–5 независимых команд (строки или объекты с cwd/backend/privileged/timeout), одновременный запуск через `async`, общий вывод с exit-кодами. Live: 2 команды → `2 ok` за 211 мс.
+- **DSML-парсер**: терпим к потерянному `>`/`<` на границе параметров (раньше id втягивал следующий параметр) и парсит JSON-массивы/объекты в `string="false"` (`shell_parallel.commands`); JVM-тесты `ToolCallParserTest`.
+- **Проверено**: 158 JVM-тестов, `assembleDebug`, `legal assets OK`, live на Poco (`versionName=0.8.5`).
 
 ## 0.8.4 (ветка `fix/0.8.4`, не выпущена)
 

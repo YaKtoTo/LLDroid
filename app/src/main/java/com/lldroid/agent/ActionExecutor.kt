@@ -470,6 +470,123 @@ object ActionExecutor {
         val error: String = "",
     )
 
+    data class SessionLaunch(
+        val builder: ProcessBuilder?,
+        val backend: String,
+        val cwd: String,
+        val allowSudo: Boolean,
+        val error: String = "",
+    )
+
+    /**
+     * Готовит запуск долгоживущей shell-сессии (`shell_session_open`).
+     * Процесс стартует ShellSessions; здесь проверяются политика, cwd и
+     * выбирается бэкенд (Debian bash / Android sh / root sh).
+     */
+    fun shellSessionLaunch(
+        sessionId: String,
+        cwd: String?,
+        privileged: Boolean,
+        requestedBackend: String,
+    ): SessionLaunch {
+        val request = requestedBackend.trim().lowercase()
+        val debianReady = DebianManager.isReady()
+        val useDebian = when (request) {
+            "debian" -> true
+            "android" -> false
+            else -> debianReady && SettingsManager.debianShellDefault
+        }
+        if (request == "debian" && !debianReady) {
+            return SessionLaunch(null, "debian", "", false, "Debian is not installed")
+        }
+        if (useDebian && privileged) {
+            return SessionLaunch(
+                null, "debian", "", true,
+                "privileged host commands must use backend=android; inside Debian use sudo/lldroid-priv",
+            )
+        }
+        if (useDebian) {
+            val abi = DebianAbi.forDevice()
+                ?: return SessionLaunch(null, "debian", "", true, "unsupported ABI")
+            val guestCwd = when {
+                cwd.isNullOrBlank() -> "/workspace"
+                cwd.trim().startsWith("/") -> cwd.trim()
+                else -> return SessionLaunch(
+                    null, "debian", "", true,
+                    "Debian cwd must be an absolute guest path",
+                )
+            }
+            return try {
+                val ctx = DebianManager.applicationContext()
+                PrivilegeBridge.ensureStarted(ctx)
+                val spec = ProotCommand.Spec(
+                    abi = abi,
+                    rootfs = DebianPaths.rootfs,
+                    workspace = DebianPaths.workspace,
+                    command = "exec bash --noprofile --norc",
+                    cwd = guestCwd,
+                    extraEnv = PrivilegeBridge.env(sessionId),
+                )
+                val pb = ProotCommand.processBuilder(ctx, spec)
+                pb.redirectErrorStream(true)
+                SessionLaunch(pb, "debian", guestCwd, true)
+            } catch (e: Exception) {
+                SessionLaunch(
+                    null, "debian", guestCwd, true,
+                    "session start failed: ${e.message}",
+                )
+            }
+        }
+        if (request == "shizuku") {
+            return SessionLaunch(
+                null, "shizuku", "", false,
+                "long-lived shell sessions are not supported with Shizuku; use Debian, plain or root",
+            )
+        }
+        val srv = a11y
+            ?: return SessionLaunch(null, "plain", "", false, "service unavailable")
+        val backend = if (privileged) {
+            when {
+                SettingsManager.useRoot && rootAvailable() -> "root"
+                SettingsManager.useShizuku && ShizukuBridge.granted() -> return SessionLaunch(
+                    null, "shizuku", "", false,
+                    "long-lived shell sessions are not supported with Shizuku; use Debian, plain or root",
+                )
+                else -> return SessionLaunch(
+                    null, "plain", "", false,
+                    "privileged shell is not enabled in Settings (root/Shizuku)",
+                )
+            }
+        } else {
+            "plain"
+        }
+        val workDir = resolveWorkDir(srv, cwd)
+            ?: return SessionLaunch(
+                null, backend, "", false,
+                "cwd is not allowed or does not exist: ${cwd ?: "?"}",
+            )
+        return try {
+            val pb = if (backend == "root") {
+                ProcessBuilder(
+                    "su", "-c",
+                    "cd ${shQuote(workDir.absolutePath)} && exec sh",
+                )
+            } else {
+                ProcessBuilder("sh").directory(workDir)
+            }
+            pb.redirectErrorStream(true)
+            SessionLaunch(pb, backend, workDir.absolutePath, false)
+        } catch (e: Exception) {
+            SessionLaunch(
+                null, backend, workDir.absolutePath, false,
+                "session start failed: ${e.message}",
+            )
+        }
+    }
+
+    fun isSessionCommandAllowed(command: String, allowSudo: Boolean): Boolean =
+        !isBlocked(command, allowSudo = allowSudo)
+
     private val SHELL_DENY_RE = listOf(
         Regex("""\brm\s+(?:-[^\s]*\s+)*/(?:\s|$|;)"""),
         Regex("""\bdd\b""", RegexOption.IGNORE_CASE),

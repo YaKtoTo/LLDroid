@@ -31,10 +31,6 @@ object ToolCallParser {
             """<[^>]*invoke\s+name\s*=\s*"([^"]+)"[^>]*>(.*?)</[^>]*invoke>""",
             flags,
         )
-        val paramRegex = Regex(
-            """<[^>]*parameter\s+name\s*=\s*"([^"]+)"[^>]*>(.*?)</[^>]*parameter>""",
-            flags,
-        )
         val invokes = invokeRegex.findAll(text).toList()
         if (invokes.isEmpty()) {
             // Иногда модель теряет обёртку invoke и оставляет только parameters.
@@ -67,13 +63,36 @@ object ToolCallParser {
             return JSONObject().put("action", action).put("params", params)
         }
         val actions = JSONArray()
+        val paramOpen = Regex(
+            """<[^>]*parameter\s+name\s*=\s*"([^"]+)"([^>]*)>""",
+            flags,
+        )
+        val stringAttr = Regex("""string\s*=\s*"true"""", RegexOption.IGNORE_CASE)
+        val closingTail = Regex("""(?is)\s*</[^>]*parameter[^>]*>\s*$""")
+        val closingTailUnterminated = Regex("""(?is)\s*</[^>]*parameter\s*$""")
         for (invoke in invokes) {
             val action = invoke.groupValues[1].trim()
             if (action.isBlank()) continue
             val params = JSONObject()
-            for (param in paramRegex.findAll(invoke.groupValues[2])) {
-                val name = param.groupValues[1].trim()
-                val value = param.groupValues[2].trim()
+            val body = invoke.groupValues[2]
+            val opens = paramOpen.findAll(body).toList()
+            for (idx in opens.indices) {
+                val open = opens[idx]
+                val name = open.groupValues[1].trim()
+                val isString = stringAttr.containsMatchIn(open.groupValues[2])
+                val valueStart = open.range.last + 1
+                val valueEnd = if (idx + 1 < opens.size) {
+                    opens[idx + 1].range.first
+                } else {
+                    body.length
+                }
+                if (valueStart > valueEnd) continue
+                // Модель иногда теряет `>`/`<` на границе параметров:
+                // хвостовой закрывающий тег срезаем, остальное — значение.
+                val value = body.substring(valueStart, valueEnd)
+                    .replace(closingTail, "")
+                    .replace(closingTailUnterminated, "")
+                    .trim()
                 if (name == "params" && value.startsWith("{")) {
                     val nested = try {
                         JSONObject(value)
@@ -85,7 +104,14 @@ object ToolCallParser {
                         continue
                     }
                 }
-                params.put(name, decodeScalar(value))
+                val parsed: Any = when {
+                    !isString && value.startsWith("[") ->
+                        runCatching { JSONArray(value) }.getOrNull() ?: decodeScalar(value)
+                    !isString && value.startsWith("{") ->
+                        runCatching { JSONObject(value) }.getOrNull() ?: decodeScalar(value)
+                    else -> decodeScalar(value)
+                }
+                params.put(name, parsed)
             }
             actions.put(JSONObject().put("action", action).put("params", params))
         }

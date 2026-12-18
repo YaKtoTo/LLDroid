@@ -61,6 +61,50 @@ class ToolCallParserTest {
     }
 
     @Test
+    fun parsesDsmlArrayParameter() {
+        val raw = """
+            <｜｜DSML｜｜ calls>
+            <｜｜DSML｜｜ invoke name="shell_parallel">
+            <｜｜DSML｜｜ parameter name="commands" string="false">["echo one", "echo two"]</｜｜DSML｜｜ parameter>
+            </｜｜DSML｜｜ invoke>
+            </｜｜DSML｜｜ calls>
+        """.trimIndent()
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("shell_parallel", action.optString("action"))
+        val commands = action.optJSONObject("params")!!.optJSONArray("commands")!!
+        assertEquals(2, commands.length())
+        assertEquals("echo one", commands.optString(0))
+        assertEquals("echo two", commands.optString(1))
+    }
+
+    @Test
+    fun stringAttributeKeepsJsonLookingText() {
+        val raw = """
+            <｜｜DSML｜｜ invoke name="input_text">
+            <｜｜DSML｜｜ parameter name="text" string="true">[not a json array]</｜｜DSML｜｜ parameter>
+            </｜｜DSML｜｜ invoke>
+        """.trimIndent()
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("[not a json array]", action.optJSONObject("params")!!.optString("text"))
+    }
+
+    @Test
+    fun parsesDsmlWithBrokenParameterBoundary() {
+        val raw = """
+            <｜｜DSML｜｜ calls>
+            <｜｜DSML｜｜ invoke name="shell_session_send">
+            <｜｜DSML｜｜ parameter name="id" string="true">sess-1</｜｜DSML｜｜ parameter name="cmd" string="true">pwd</｜｜DSML｜｜ parameter>
+            </｜｜DSML｜｜ invoke>
+            </｜｜DSML｜｜ calls>
+        """.trimIndent()
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("shell_session_send", action.optString("action"))
+        val params = action.optJSONObject("params")!!
+        assertEquals("sess-1", params.optString("id"))
+        assertEquals("pwd", params.optString("cmd"))
+    }
+
+    @Test
     fun parsesMalformedDsmlWithoutInvokeWrapper() {
         val raw = """
             <｜｜DSML｜｜ calls>

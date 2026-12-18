@@ -40,65 +40,6 @@ object ShellJobs {
         @Volatile var killed: Boolean = false
     }
 
-    /** Прямые дочерние PID текущего процесса (для определения PID задания). */
-    private fun directChildren(parentPid: Int): Set<Int> {
-        val out = HashSet<Int>()
-        val entries = runCatching { File("/proc").list() }.getOrNull() ?: return out
-        for (name in entries) {
-            val pid = name.toIntOrNull() ?: continue
-            val ppid = runCatching {
-                val stat = File("/proc/$name/stat").readText()
-                val close = stat.lastIndexOf(')')
-                if (close < 0) return@runCatching null
-                stat.substring(close + 2).split(' ').getOrNull(1)?.toIntOrNull()
-            }.getOrNull()
-            if (ppid == parentPid) out += pid
-        }
-        return out
-    }
-
-    /** Все потомки rootPid (включая его), по таблице /proc. */
-    private fun processTree(rootPid: Int): List<Int> {
-        val childrenByParent = HashMap<Int, MutableList<Int>>()
-        val entries = runCatching { File("/proc").list() }.getOrNull() ?: return listOf(rootPid)
-        for (name in entries) {
-            val pid = name.toIntOrNull() ?: continue
-            val ppid = runCatching {
-                val stat = File("/proc/$name/stat").readText()
-                val close = stat.lastIndexOf(')')
-                if (close < 0) return@runCatching null
-                stat.substring(close + 2).split(' ').getOrNull(1)?.toIntOrNull()
-            }.getOrNull() ?: continue
-            childrenByParent.getOrPut(ppid) { ArrayList() }.add(pid)
-        }
-        val out = ArrayList<Int>()
-        val stack = ArrayDeque<Int>()
-        stack.add(rootPid)
-        val seen = HashSet<Int>()
-        while (stack.isNotEmpty()) {
-            val cur = stack.removeLast()
-            if (!seen.add(cur)) continue
-            out += cur
-            childrenByParent[cur]?.forEach { stack.add(it) }
-        }
-        return out
-    }
-
-    private fun killTree(rootPid: Int): Int {
-        val tree = processTree(rootPid)
-        var killed = 0
-        // Сначала листья (sleep/bash), затем proot/оболочка.
-        for (pid in tree.asReversed()) {
-            if (pid <= 1) continue
-            val ok = runCatching {
-                android.system.Os.kill(pid, android.system.OsConstants.SIGKILL)
-                true
-            }.getOrDefault(false)
-            if (ok) killed++
-        }
-        return killed
-    }
-
     data class Draft(
         val id: String,
         val command: String,
@@ -166,9 +107,9 @@ object ShellJobs {
         return try {
             builder.redirectErrorStream(true)
             builder.redirectOutput(ProcessBuilder.Redirect.appendTo(job.logFile))
-            val before = directChildren(android.os.Process.myPid())
+            val before = ProcessTree.directChildren(android.os.Process.myPid())
             val proc = builder.start()
-            val after = directChildren(android.os.Process.myPid())
+            val after = ProcessTree.directChildren(android.os.Process.myPid())
             job.pid = (after - before).firstOrNull()
             job.process = proc
             val watcher = Thread({
@@ -358,7 +299,7 @@ object ShellJobs {
             val pid = job.pid
             // Убиваем всё дерево (PRoot + bash + sleep/сборка), иначе gости
             // остаются жить после destroy() одного proot.
-            val killed = if (pid != null) killTree(pid) else 0
+            val killed = if (pid != null) ProcessTree.killTree(pid) else 0
             runCatching { proc.destroyForcibly() }
             return if (killed > 0) {
                 "Killed job ${job.id} ($killed processes)"

@@ -41,6 +41,14 @@ object AgentCore {
     /** Результат вызова LLM: текст + фактический размер промпта из usage. */
     private data class LlmResult(val content: String, val promptTokens: Int)
 
+    private data class ParallelShellSpec(
+        val cmd: String,
+        val cwd: String?,
+        val backend: String,
+        val privileged: Boolean,
+        val timeoutMs: Long,
+    )
+
     sealed interface AgentEvent {
         data class Thinking(val text: String) : AgentEvent
 
@@ -132,6 +140,10 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - shell_logs {"id":str,"max_chars":int?,"tail_lines":int?} - status and output tail of a background shell job from `shell background=true`.
 - shell_kill {"id":str} - stop a running background shell job.
 - shell_jobs {} - list recent background shell jobs (id, command, status).
+- shell_parallel {"commands":[str|{"cmd":str,"cwd":str?,"backend":"auto"|"debian"|"android","privileged":bool?,"timeout_ms":int?}, ...],"backend":"auto"|"debian"|"android"?,"cwd":str?,"privileged":bool?,"timeout_ms":int?} - run 1-5 independent shell commands concurrently and return all results with exit codes; use for independent checks/builds, not for dependent steps.
+- shell_session_open {"cwd":str?,"backend":"auto"|"debian"|"android","privileged":bool?} - open a long-lived shell session that keeps cwd, env and exported variables between commands; returns session id. Prefer it for cd/export/venv/REPL steps instead of prefixing cd every time. For one-off long builds use shell background=true.
+- shell_session_send {"id":str,"cmd":str,"timeout_ms":int?} - run a command in the session (stdout+stderr merged) and return output + exit code. On timeout the session is closed.
+- shell_session_close {"id":str} - close the session and kill its process tree.
 - file_list {"path":str,"recursive":bool?,"max_entries":int?,"glob":str?} - list a directory or walk it recursively; glob matches a file name or relative path (*.log, build/*.txt). Shows size and mtime. Prefer this over shell `ls`.
 - file_read {"path":str,"max_chars":int?,"offset":int?,"start_line":int?,"max_lines":int?} - read a UTF-8 text file. Use offset/max_chars for big logs, or start_line/max_lines for safe line paging (does not cut UTF-8 or lines). Up to 50k chars per call.
 - file_grep {"path":str,"pattern":str,"ignore_case":bool?,"max_matches":int?} — regex search inside a file with line numbers.
@@ -181,7 +193,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|ui_diff|screen_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|ui_diff|screen_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -1508,6 +1520,188 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName == "shell_session_open") {
+                    val res = ShellSessions.open(
+                        cwd = params.optString("cwd").trim().ifBlank { null },
+                        backend = params.optString("backend", "auto"),
+                        privileged = params.optBoolean("privileged", false),
+                    )
+                    val body = if (res.ok) {
+                        "Opened session ${res.id}\nbackend: ${res.backend}\ncwd: ${res.cwd}\n" +
+                            "Use shell_session_send {\"id\":\"${res.id}\",\"cmd\":\"...\"} and " +
+                            "shell_session_close {\"id\":\"${res.id}\"}."
+                    } else {
+                        "Session open failed: ${res.error}"
+                    }
+                    Log.d("LLDroid", "SESSION open ok=${res.ok} id=${res.id} backend=${res.backend}")
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "shell_session_open",
+                            if (res.ok) "${res.id} · ${res.backend}" else res.error.take(160),
+                            res.ok,
+                        ),
+                    )
+                    messages.put(msg("user", "Tool result shell_session_open:\n$body"))
+                    evidence.appendLine(
+                        "shell_session_open: " +
+                            if (res.ok) "${res.id} (${res.backend})" else "failed: ${res.error.take(120)}",
+                    )
+                    continue
+                }
+
+                if (actionName == "shell_session_send") {
+                    val sessionId = params.optString("id").trim()
+                    val cmd = params.optString("cmd")
+                    val timeout = params.optLong("timeout_ms", 15000L)
+                    val res = ShellSessions.send(sessionId, cmd, timeout)
+                    val ok = res.ok && res.exitCode == 0
+                    val body = buildString {
+                        appendLine("session: $sessionId")
+                        appendLine("exit: ${res.exitCode ?: "-"}")
+                        if (res.error.isNotBlank()) appendLine("note: ${res.error}")
+                        appendLine("output:")
+                        append(res.output.ifBlank { "(empty)" }.take(8000))
+                    }.trim()
+                    Log.d("LLDroid", "SESSION send id=$sessionId exit=${res.exitCode} ok=${res.ok} err=${res.error}")
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "shell_session_send($sessionId)",
+                            if (res.ok) {
+                                "exit=${res.exitCode} · ${short(res.output, 80)}"
+                            } else {
+                                res.error.take(140)
+                            },
+                            ok,
+                        ),
+                    )
+                    messages.put(msg("user", "Tool result shell_session_send:\n$body"))
+                    evidence.appendLine(
+                        "shell_session_send($sessionId): exit=${res.exitCode}; " +
+                            "out=${res.output.take(300)}",
+                    )
+                    continue
+                }
+
+                if (actionName == "shell_session_close") {
+                    val sessionId = params.optString("id").trim()
+                    val res = ShellSessions.close(sessionId)
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "shell_session_close($sessionId)",
+                            res.message.take(140),
+                            res.ok,
+                        ),
+                    )
+                    messages.put(msg("user", "Tool result shell_session_close:\n${res.message}"))
+                    evidence.appendLine("shell_session_close($sessionId): ${res.message.take(200)}")
+                    continue
+                }
+
+                if (actionName == "shell_parallel") {
+                    val rawCommands = params.opt("commands")
+                    val arr = when (rawCommands) {
+                        is JSONArray -> rawCommands
+                        is String -> runCatching { JSONArray(rawCommands.trim()) }.getOrNull()
+                        else -> null
+                    }
+                    if (arr == null || arr.length() == 0) {
+                        messages.put(msg("user", "shell_parallel needs a non-empty commands array."))
+                        continue
+                    }
+                    val defCwd = params.optString("cwd", "").ifBlank { null }
+                    val defBackend = params.optString("backend", "auto")
+                    val defPriv = params.optBoolean("privileged", false)
+                    val defTimeout = params.optLong("timeout_ms", 15000L)
+                        .coerceIn(1000L, 600_000L)
+                    val specs = ArrayList<ParallelShellSpec>()
+                    for (i in 0 until minOf(arr.length(), 5)) {
+                        when (val item = arr.opt(i)) {
+                            is JSONObject -> {
+                                val cmd = item.optString("cmd").trim()
+                                if (cmd.isEmpty()) continue
+                                specs += ParallelShellSpec(
+                                    cmd = cmd,
+                                    cwd = item.optString("cwd", "").ifBlank { defCwd },
+                                    backend = item.optString("backend", defBackend),
+                                    privileged = item.optBoolean("privileged", defPriv),
+                                    timeoutMs = item.optLong("timeout_ms", defTimeout)
+                                        .coerceIn(1000L, 600_000L),
+                                )
+                            }
+                            is String -> {
+                                if (item.isBlank()) continue
+                                specs += ParallelShellSpec(
+                                    cmd = item,
+                                    cwd = defCwd,
+                                    backend = defBackend,
+                                    privileged = defPriv,
+                                    timeoutMs = defTimeout,
+                                )
+                            }
+                            else -> {}
+                        }
+                    }
+                    if (specs.isEmpty()) {
+                        messages.put(msg("user", "shell_parallel: no valid commands."))
+                        continue
+                    }
+                    fun capOut(s: String, n: Int): String =
+                        if (s.length <= n) s else s.take(n) + "…[+${s.length - n} chars]"
+                    val started = System.currentTimeMillis()
+                    val results = coroutineScope {
+                        specs.map { spec ->
+                            async {
+                                spec to runCatching {
+                                    ActionExecutor.shell(
+                                        spec.cmd,
+                                        timeoutMs = spec.timeoutMs,
+                                        maxChars = 8000,
+                                        cwd = spec.cwd,
+                                        privileged = spec.privileged,
+                                        requestedBackend = spec.backend,
+                                    )
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    val elapsed = System.currentTimeMillis() - started
+                    val okCount = results.count {
+                        it.second.isSuccess && it.second.getOrNull()?.exitCode == 0
+                    }
+                    val ok = okCount == results.size
+                    val body = buildString {
+                        appendLine(
+                            "shell_parallel: ${results.size} commands, $okCount ok, ${elapsed}ms",
+                        )
+                        results.forEachIndexed { idx, (spec, outcome) ->
+                            appendLine("[${idx + 1}] ${spec.cmd.replace('\n', ' ').take(160)}")
+                            val res = outcome.getOrNull()
+                            if (res == null) {
+                                appendLine(
+                                    "exception: ${outcome.exceptionOrNull()?.message?.take(200)}",
+                                )
+                            } else {
+                                appendLine("backend: ${res.backend} exit: ${res.exitCode}")
+                                appendLine("stdout: ${capOut(res.stdout, 2500).ifBlank { "(empty)" }}")
+                                appendLine("stderr: ${capOut(res.stderr, 1200).ifBlank { "(empty)" }}")
+                            }
+                        }
+                    }.trim()
+                    Log.d("LLDroid", "SHELL PARALLEL: ${results.size} cmds -> $okCount ok in ${elapsed}ms")
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "shell_parallel(${results.size})",
+                            "$okCount/${results.size} ok · ${elapsed}ms",
+                            ok,
+                        ),
+                    )
+                    messages.put(msg("user", "Tool result shell_parallel:\n${body.take(9000)}"))
+                    evidence.appendLine(
+                        "shell_parallel: ${results.size} cmds, $okCount ok in ${elapsed}ms",
+                    )
+                    continue
+                }
+
                 if (actionName == "shell_logs") {
                     val jobId = params.optString("id").trim()
                     val maxChars = params.optInt("max_chars", 8000).coerceIn(500, 20_000)
@@ -2147,6 +2341,10 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "shell_logs" -> "shell_logs(${params.optString("id")})"
         "shell_kill" -> "shell_kill(${params.optString("id")})"
         "shell_jobs" -> "shell_jobs"
+        "shell_parallel" -> "shell_parallel(${params.optJSONArray("commands")?.length() ?: 0})"
+        "shell_session_open" -> "shell_session_open"
+        "shell_session_send" -> "shell_session_send(${params.optString("id")})"
+        "shell_session_close" -> "shell_session_close(${params.optString("id")})"
         "screenshot" -> "screenshot"
         "ocr" -> "ocr"
         "ui_tree" -> "ui_tree"
