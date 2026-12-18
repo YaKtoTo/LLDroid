@@ -1,6 +1,4 @@
-LLDroid — Third-Party Notices
-Version: 0.7.0
-Last updated: 2026-12-09
+LLDroid - Third-Party Notices
 
 LLDroid itself is licensed under the Apache License, Version 2.0.
 See LICENSE for the full text.
@@ -83,6 +81,7 @@ Artifacts:
   org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10
   org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10
   org.jetbrains.kotlin:kotlin-stdlib:2.0.0
+  org.jetbrains.kotlin:kotlin-stdlib-common:2.0.0
   org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0
   org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0
   org.jetbrains:annotations:23.0.0
@@ -173,6 +172,16 @@ Artifacts:
   dev.rikka.shizuku:provider:13.1.5
   dev.rikka.shizuku:shared:13.1.5
 Copyright RikkaApps
+License: Apache License 2.0
+
+2.11 Apache Commons Codec, IO and Lang
+--------------------------------------
+Transitive runtime dependencies of Apache Commons Compress.
+Artifacts:
+  commons-codec:commons-codec:1.17.1
+  commons-io:commons-io:2.16.1
+  org.apache.commons:commons-lang3:3.16.0
+Copyright The Apache Software Foundation
 License: Apache License 2.0
 
 ==============================================================================

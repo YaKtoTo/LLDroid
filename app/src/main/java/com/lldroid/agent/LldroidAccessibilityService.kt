@@ -112,7 +112,14 @@ class LldroidAccessibilityService : AccessibilityService() {
         private fun buildSummary(root: AccessibilityNodeInfo): String {
             val sb = StringBuilder()
             val pkg = root.packageName?.toString() ?: ""
-            sb.appendLine("App: $pkg | children: ${root.childCount}")
+            val dm = instance?.resources?.displayMetrics
+            val screen = if (dm != null) {
+                val density = String.format(java.util.Locale.US, "%.2f", dm.density)
+                " | screen ${dm.widthPixels}x${dm.heightPixels} @${density}x"
+            } else {
+                ""
+            }
+            sb.appendLine("App: $pkg$screen | children: ${root.childCount}")
             val idx = intArrayOf(0)
             collectLabeled(root, sb, idx, 0, lenient = false)
             if (idx[0] == 0) {
@@ -190,8 +197,12 @@ class LldroidAccessibilityService : AccessibilityService() {
                     if (node.isCheckable) append(if (node.isChecked) " [ON]" else " [OFF]")
                     if (node.isPassword) append(" [pw]")
                     if (node.isScrollable) append(" [scroll]")
+                    if (!node.isEnabled) append(" [disabled]")
                 }
-                sb.appendLine("[${idx[0]}] $type \"${shown.take(300)}\"$r$state @ ($cx,$cy)")
+                sb.appendLine(
+                    "[${idx[0]}] $type \"${shown.take(300)}\"$r$state " +
+                        "@ ($cx,$cy) ${rect.width()}x${rect.height()}",
+                )
                 idx[0]++
             }
             for (i in 0 until node.childCount) {

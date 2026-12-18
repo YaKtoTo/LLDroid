@@ -313,26 +313,51 @@ object AgentSession {
     }
 
     fun appendThinking(agentId: Long, line: String) {
-        update(agentId) { parts ->
-            val last = parts.lastOrNull()
-            if (last is ChatPart.Thinking) {
-                parts.dropLast(1) + ChatPart.Thinking((last.text + "\n" + line).take(3000))
-            } else {
-                (parts + ChatPart.Thinking(line)).takeLast(120)
-            }
-        }
+        update(agentId) { parts -> appendThoughtPart(parts, line, delta = false) }
     }
 
     /** Дельта рассуждений из стрима: дописывается без перевода строки. */
     fun appendThinkingDelta(agentId: Long, delta: String) {
         if (delta.isEmpty()) return
-        update(agentId) { parts ->
-            val last = parts.lastOrNull()
-            if (last is ChatPart.Thinking) {
-                parts.dropLast(1) + ChatPart.Thinking((last.text + delta).takeLast(6000))
-            } else {
-                (parts + ChatPart.Thinking(delta)).takeLast(120)
+        update(agentId) { parts -> appendThoughtPart(parts, delta, delta = true) }
+    }
+
+    /**
+     * Мысль/план дописывается в текущий Thinking-блок. Если после него уже
+     * идёт стримовый ответ (Text), план остаётся перед ответом, а не создаёт
+     * второй блок после него.
+     */
+    private fun appendThoughtPart(
+        parts: List<ChatPart>,
+        text: String,
+        delta: Boolean,
+    ): List<ChatPart> {
+        if (text.isEmpty()) return parts
+        fun merge(old: String): String = if (delta) {
+            (old + text).takeLast(6000)
+        } else {
+            (old + "\n" + text).take(3000)
+        }
+        val last = parts.lastOrNull()
+        if (last is ChatPart.Thinking) {
+            return parts.dropLast(1) + ChatPart.Thinking(merge(last.text))
+        }
+        val lastThinkingIdx = parts.indexOfLast { it is ChatPart.Thinking }
+        if (lastThinkingIdx >= 0) {
+            val after = parts.subList(lastThinkingIdx + 1, parts.size)
+            if (after.isNotEmpty() && after.all { it is ChatPart.Text }) {
+                val old = parts[lastThinkingIdx] as ChatPart.Thinking
+                return parts.toMutableList().also {
+                    it[lastThinkingIdx] = ChatPart.Thinking(merge(old.text))
+                }
             }
+        }
+        val trailingText = parts.takeLastWhile { it is ChatPart.Text }
+        return if (trailingText.isNotEmpty()) {
+            val head = parts.dropLast(trailingText.size)
+            (head + ChatPart.Thinking(text) + trailingText).takeLast(120)
+        } else {
+            (parts + ChatPart.Thinking(text)).takeLast(120)
         }
     }
 
@@ -352,15 +377,21 @@ object AgentSession {
         answerAsk("(cancelled by user)")
     }
 
-    fun setReply(agentId: Long, reply: String) {        val streamed = replyStreamingId == agentId
+    fun setReply(agentId: Long, reply: String) {
+        val streamed = replyStreamingId == agentId
         if (streamed) replyStreamingId = null
         update(agentId) { parts ->
-            if (streamed && parts.lastOrNull() is ChatPart.Text) {
-                // Черновик уже показан стримом — заменяем каноническим текстом.
-                parts.dropLast(1) + ChatPart.Text(reply)
-            } else {
-                (parts + ChatPart.Text(reply)).takeLast(120)
+            if (streamed) {
+                // Черновик уже показан стримом — заменяем последний Text,
+                // даже если после него успел появиться блок мыслей.
+                val idx = parts.indexOfLast { it is ChatPart.Text }
+                if (idx >= 0) {
+                    return@update parts.toMutableList().also {
+                        it[idx] = ChatPart.Text(reply)
+                    }
+                }
             }
+            (parts + ChatPart.Text(reply)).takeLast(120)
         }
     }
 
@@ -387,11 +418,19 @@ object AgentSession {
             return
         }
         val cur = messages[idx]
-        val lastText = cur.parts.filterIsInstance<ChatPart.Text>().lastOrNull()?.text?.trim().orEmpty()
-        val parts = if (result.isBlank() || lastText == result.trim()) {
-            cur.parts
+        val streamed = replyStreamingId == agentId
+        val lastTextIdx = cur.parts.indexOfLast { it is ChatPart.Text }
+        val lastText = if (lastTextIdx >= 0) {
+            (cur.parts[lastTextIdx] as ChatPart.Text).text.trim()
         } else {
-            (cur.parts + ChatPart.Text(result)).takeLast(120)
+            ""
+        }
+        val parts = when {
+            result.isBlank() || lastText == result.trim() -> cur.parts
+            streamed && lastTextIdx >= 0 -> cur.parts.toMutableList().also {
+                it[lastTextIdx] = ChatPart.Text(result)
+            }
+            else -> (cur.parts + ChatPart.Text(result)).takeLast(120)
         }
         messages[idx] = cur.copy(
             parts = parts,

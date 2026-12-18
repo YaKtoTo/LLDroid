@@ -382,6 +382,32 @@ object ActionExecutor {
         }
     }
 
+    fun clearFocusedText(callback: (Boolean) -> Unit) {
+        val srv = a11y ?: run { callback(false); return }
+        val root = srv.rootInActiveWindow ?: run { callback(false); return }
+        try {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused == null) {
+                callback(false)
+                return
+            }
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    "",
+                )
+            }
+            val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            focused.recycle()
+            callback(ok)
+        } catch (e: Exception) {
+            Log.w("LLDroid", "clearFocusedText failed: ${e.message}")
+            callback(false)
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
+        }
+    }
+
     fun pressHome(callback: (Boolean) -> Unit) {
         val srv = a11y ?: run { callback(false); return }
         callback(srv.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))

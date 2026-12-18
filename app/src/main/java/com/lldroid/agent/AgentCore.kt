@@ -5,7 +5,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,6 +17,7 @@ import com.lldroid.agent.debian.DebianAbi
 import com.lldroid.agent.debian.DebianManager
 import com.lldroid.agent.debian.QemuRuntime
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -28,11 +33,13 @@ object AgentCore {
     /** Маркер «run завершился, но цель не подтверждена» — не выдаём за успех. */
     const val INCOMPLETE_PREFIX = "\u0000LLDROID_INCOMPLETE\u0000"
 
-    private const val COMPACT_THRESHOLD_CHARS = 48_000
     private const val COMPACT_KEEP_RECENT = 8
     private const val COMPACT_MAX_SOURCE = 24_000
 
     data class ChatTurn(val role: String, val text: String)
+
+    /** Результат вызова LLM: текст + фактический размер промпта из usage. */
+    private data class LlmResult(val content: String, val promptTokens: Int)
 
     sealed interface AgentEvent {
         data class Thinking(val text: String) : AgentEvent
@@ -95,13 +102,15 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - swipe {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — swipe gesture
 - drag {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — slow drag for word tiles, sliders and carousels (default 800 ms)
 - long_press {"x":int,"y":int,"duration_ms":int?} — long press for context menus and drag handles
-- input_text {"text":str,"node":int?,"label":str?,"rid":str?} — type into a specific field; without a locator it uses the focused field.
+- input_text {"text":str,"node":int?,"label":str?,"rid":str?,"clear":bool?,"ime_action":"search"|"send"|"go"|"done"?} - type into a specific field; without a locator it uses the focused field. clear=true clears the focused field first. ime_action presses the field's Enter/Search/Send action after typing (same as press_key ENTER).
 - paste_text {"text":str} — put text on the clipboard and ACTION_PASTE into the focused field; use in WebView when input_text is ignored. In terminal apps the main terminal area is usually not editable: type into the app's own toolbar input, then press_key ENTER. Some terminals only insert the text into the command line without running it; then tap the terminal area (so the soft keyboard switches to a real Enter key) and press_key ENTER again.
 - scroll {"direction":"down"|"up","node":int?,"label":str?,"rid":str?} — scroll the screen or a scrollable element.
 - scroll_to {"text":str?,"rid":str?,"direction":"down"|"up","max_swipes":int?} — swipe until the element appears.
 - clipboard_get {} — read the clipboard (may be blocked on Android 10+).
 - clipboard_set {"text":str} — copy text to the clipboard.
 - request_permission {"kind":"files"|"accessibility"|"overlay"|"notifications"} — open the right settings screen; the user confirms.
+- check_permission {} — report granted/not for accessibility, overlay, write_settings, notifications and all-files access without guessing from EACCES.
+- ui_dump {} — write the full UI tree XML to /sdcard/Download/lldroid_ui.xml and return the path + size; use file_grep/shell on the file instead of loading XML into context.
 - press_key {"key":"HOME"|"BACK"|"RECENTS"|"ENTER"} — system button or IME Enter
 - bubble {"corner":"top_left"|"top_right"|"bottom_left"|"bottom_right"} or {"x":int,"y":int} — move your floating indicator if it covers a control you must see or tap. x/y is the desired bubble center in screen pixels.
 - press_recents {} — open recent apps
@@ -109,7 +118,9 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - wait {"ms":int} — pause
 - wait_for {"text":str?,"rid":str?,"timeout_ms":int?} — wait until text/resource-id appears
 - wait_gone {"text":str?,"rid":str?,"timeout_ms":int?} — wait until it disappears
-- wait_stable {"stable_ms":int?,"timeout_ms":int?} — wait until the UI stops changing (animations, transitions)
+- wait_stable {"stable_ms":int?,"timeout_ms":int?} - wait until the UI stops changing (animations, transitions)
+- wait_for_change {"timeout_ms":int?,"stable_ms":int?} - wait until the screen changes, then return a compact diff (added/removed lines). Use after taps that open a screen or a dialog.
+- ui_diff {} - show only what changed since the snapshot you just saw. Cheap alternative to asking for the full tree again.
 - system {"kind":"notifications|quick_settings|power_dialog|lock_screen|split_screen|settings|open_url|share|volume_up|volume_down|mute|unmute|brightness","panel":str?,"url":str?,"text":str?,"value":int?} — safe system panels/actions; no root.
 - memory_save {"text":str,"tags":[str]?,"pinned":bool?} — remember a durable fact, preference or path. NEVER save passwords, tokens, 2FA codes or card data.
 - memory_search {"query":str,"limit":int?} — find saved facts.
@@ -117,8 +128,8 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - memory_delete {"id":long} — forget a fact.
 - ask_user {"question":str,"options":[str]?,"secret":bool?} — pause and ask the user in the app: logins, 2FA, choices. Set secret=true for passwords/codes; never ask for secrets in plain chat.
 - shell {"cmd":str,"timeout_ms":int?,"cwd":str?,"privileged":bool?,"backend":"auto"|"debian"|"android","show":bool?} — /bin/sh -c; multi-line scripts are allowed. backend=auto uses Debian when installed, otherwise Android. For Android, cwd is the app dir or a path under /sdcard, timeout_ms is 1000–120000, and privileged=true uses root/Shizuku only if enabled. For Debian, cwd is a guest path such as /workspace, /root or /sdcard, timeout_ms is 1000–600000. stdout and stderr are returned separately. show=true opens a live terminal window. Non-interactive: no destructive commands (rm -rf, mkfs, dd, reboot). Do not use privileged=true with backend=debian; use backend=android for Android system commands.
-- file_list {"path":str,"recursive":bool?,"max_entries":int?} — list a directory or walk it recursively. Prefer this over shell `ls`.
-- file_read {"path":str,"max_chars":int?,"offset":int?} — read a UTF-8 text file; use offset to page through large logs (up to 50k chars per call).
+- file_list {"path":str,"recursive":bool?,"max_entries":int?,"glob":str?} - list a directory or walk it recursively; glob matches a file name or relative path (*.log, build/*.txt). Shows size and mtime. Prefer this over shell `ls`.
+- file_read {"path":str,"max_chars":int?,"offset":int?,"start_line":int?,"max_lines":int?} - read a UTF-8 text file. Use offset/max_chars for big logs, or start_line/max_lines for safe line paging (does not cut UTF-8 or lines). Up to 50k chars per call.
 - file_grep {"path":str,"pattern":str,"ignore_case":bool?,"max_matches":int?} — regex search inside a file with line numbers.
 - file_tail {"path":str,"lines":int?} — last N lines of a file.
 - file_write {"path":str,"content":str,"append":bool?} — create or replace a UTF-8 text file (up to 1M chars).
@@ -162,11 +173,11 @@ You may batch several actions in one reply when the sequence is predictable:
   {"action":"wait","params":{"ms":600}},
   {"action":"tap","params":{"text":"Wi-Fi"}}
 ]}
-Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply/observation/file/web/shell steps inside, stop on the first failed step. A batch is one observation; the screen is re-read after it, so verify the result before the next batch. Use a separate action for `ocr`, `see`, `screenshot`, `file_*`, `web_*`, `shell` and memory.
+Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply/observation/file/web/shell steps inside, stop on the first failed step. A step may include "if_exists":"text" or {"text":str,"rid":str}; if it is not found in the current tree, the step is skipped. A batch is one observation; the screen is re-read after it, so verify the result before the next batch. Use a separate action for `ocr`, `see`, `screenshot`, `file_*`, `web_*`, `shell` and memory.
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|see|see_file|see_region|see_grid|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|ui_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -191,8 +202,37 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             withContext(Dispatchers.IO) {
             lastTreeHash = null
             lastTreePkg = null
+            lastUiSnapshot = emptyList()
+            lastUiSnapshotPkg = ""
             pendingImage = null
             pendingImageNote = ""
+            val runProvider = SettingsManager.activeProvider()
+            val runModel = SettingsManager.model(runProvider)
+            activeProviderId = runProvider.id
+            try {
+                LlmApi.ensureContextWindow(
+                    runProvider,
+                    SettingsManager.apiKey(runProvider),
+                    runModel,
+                )
+            } catch (_: Exception) {
+                // Сеть/провайдер недоступны — остаётся семейная эвристика.
+            }
+            contextLimitTokens = ContextWindow.resolve(runProvider, runModel)
+            compactOutputReserve = when (SettingsManager.reasoningLevel) {
+                ReasoningLevel.OFF, ReasoningLevel.LOW -> 4096
+                ReasoningLevel.MEDIUM -> 8192
+                ReasoningLevel.HIGH -> 12288
+            }
+            compactTriggerTokens = TokenBudget.compactTrigger(
+                contextLimitTokens,
+                compactOutputReserve,
+            )
+            Log.d(
+                "LLDroid",
+                "CONTEXT: model=$runModel limit=$contextLimitTokens " +
+                    "trigger=$compactTriggerTokens",
+            )
             synchronized(askLock) {
                 pendingAsk = null
                 pendingAskId = 0
@@ -216,6 +256,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var repeatCount = 0
             var actionsDone = 0
             var webCalls = 0
+            var overflowRecoveries = 0
+            // Фактический prompt_tokens последнего основного запроса — база для
+            // расчёта заполнения контекста (точнее любой локальной оценки).
+            var lastActualPrompt = 0
+            var lastRawAtCall = 0
+            var lastHadImage = false
             val evidence = StringBuilder()
             val maxIters = SettingsManager.actionLimit
             val unlimited = maxIters == SettingsManager.UNLIMITED_ACTION_LIMIT
@@ -223,6 +269,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             // Безлимит: Int.MAX_VALUE в 1..maxIters не переполняется и не ограничивает цикл.
             for (iter in 1..maxIters) {
                 var uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
+                val baseUiSummary = uiSummary
                 val currentApp = LldroidAccessibilityService.instance
                     ?.getCurrentPackage()
                     .orEmpty()
@@ -240,6 +287,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "\nOCR fallback failed: ${ocrText.take(200)}"
                     }
                 }
+                lastUiSnapshot = baseUiSummary.lines().filter { it.isNotBlank() }
+                lastUiSnapshotPkg = currentApp
                 val bubble = LldroidAccessibilityService.overlayRect
                 val bubbleLine = if (bubble != null) {
                     "Bubble (yours): ${bubble.toShortString()} — move it with bubble if it " +
@@ -255,9 +304,33 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     ),
                 )
 
+                val ratio = SettingsManager.tokenRatio(activeProviderId)
+                val rawNow = TokenBudget.rawEstimate(messages) +
+                    if (pendingImage != null) TokenBudget.IMAGE_TOKENS else 0
+                val estNow = TokenBudget.estimate(
+                    messages,
+                    ratio,
+                    image = pendingImage != null,
+                )
+                // Если прошлый запрос вернул usage.prompt_tokens — считаем от
+                // него фактическое заполнение + добавленные сообщения.
+                val tokensNow = if (lastActualPrompt > 0 && !lastHadImage) {
+                    (lastActualPrompt + ((rawNow - lastRawAtCall) * ratio).toInt())
+                        .coerceAtLeast(1)
+                } else {
+                    estNow
+                }
+                Log.d(
+                    "LLDroid",
+                    "CONTEXT: used=$tokensNow/$contextLimitTokens " +
+                        "trigger=$compactTriggerTokens actual=$lastActualPrompt raw=$rawNow",
+                )
                 val beforeCompact = messages
-                messages = compactContext(messages)
+                messages = compactContext(messages, tokensNow)
                 if (messages !== beforeCompact) {
+                    lastActualPrompt = 0
+                    lastRawAtCall = 0
+                    lastHadImage = false
                     eventSink?.invoke(
                         AgentEvent.Note(AppText.t("Контекст: старые шаги сжаты моделью")),
                     )
@@ -267,24 +340,89 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val imageNote = pendingImageNote
                 pendingImage = null
                 pendingImageNote = ""
+                val rawAtCall = TokenBudget.rawEstimate(messages) +
+                    if (image != null) TokenBudget.IMAGE_TOKENS else 0
                 val nativeReasoning = java.util.concurrent.atomic.AtomicBoolean(false)
                 val replyStream = ReplyStreamExtractor()
-                val raw = callLLM(
-                    messages,
-                    4096,
-                    image = image,
-                    imageNote = imageNote,
-                    onReasoning = { delta ->
-                        nativeReasoning.set(true)
-                        eventSink?.invoke(AgentEvent.ThinkingDelta(delta))
-                    },
-                    onContent = { chunk ->
-                        val fresh = replyStream.feed(chunk)
-                        if (fresh.isNotEmpty()) {
-                            eventSink?.invoke(AgentEvent.ReplyDelta(fresh))
+                val llm = try {
+                    callLLM(
+                        messages,
+                        4096,
+                        image = image,
+                        imageNote = imageNote,
+                        onReasoning = { delta ->
+                            nativeReasoning.set(true)
+                            eventSink?.invoke(AgentEvent.ThinkingDelta(delta))
+                        },
+                        onContent = { chunk ->
+                            val fresh = replyStream.feed(chunk)
+                            if (fresh.isNotEmpty()) {
+                                eventSink?.invoke(AgentEvent.ReplyDelta(fresh))
+                            }
+                        },
+                    )
+                } catch (e: Exception) {
+                    val err = e.message.orEmpty()
+                    if (ContextWindow.isOverflowError(err) && overflowRecoveries < 3) {
+                        overflowRecoveries++
+                        Log.w("LLDroid", "CONTEXT overflow: $err")
+                        val parsed = ContextWindow.parseErrorLimit(err)
+                        if (parsed != null) {
+                            contextLimitTokens = parsed
+                            compactTriggerTokens = TokenBudget.compactTrigger(
+                                contextLimitTokens,
+                                compactOutputReserve,
+                            )
+                            SettingsManager.setContextWindow(
+                                activeProviderId,
+                                runModel,
+                                parsed,
+                            )
+                            Log.w("LLDroid", "CONTEXT overflow: provider limit=$parsed")
+                        } else {
+                            contextLimitTokens = minOf(
+                                contextLimitTokens,
+                                maxOf(32_000, tokensNow * 4 / 5),
+                            )
+                            compactTriggerTokens = TokenBudget.compactTrigger(
+                                contextLimitTokens,
+                                compactOutputReserve,
+                            )
+                            Log.w(
+                                "LLDroid",
+                                "CONTEXT overflow: new local limit=$contextLimitTokens",
+                            )
                         }
-                    },
-                )
+                        eventSink?.invoke(
+                            AgentEvent.Note(
+                                AppText.t(
+                                    "Контекст: окно модели меньше — сжимаю и повторяю…",
+                                ),
+                            ),
+                        )
+                        messages = compactContext(
+                            messages,
+                            tokensNow,
+                            force = true,
+                            keepRecent = 4,
+                        )
+                        lastActualPrompt = 0
+                        lastRawAtCall = 0
+                        lastHadImage = false
+                        if (image != null) {
+                            pendingImage = image
+                            pendingImageNote = imageNote
+                        }
+                        continue
+                    }
+                    throw e
+                }
+                val raw = llm.content
+                if (llm.promptTokens > 0) {
+                    lastActualPrompt = llm.promptTokens
+                    lastRawAtCall = rawAtCall
+                    lastHadImage = image != null
+                }
                 Log.d("LLDroid", "LLM: ${raw.take(200)}")
                 val action = parseAction(raw)
                 if (action == null) {
@@ -445,6 +583,71 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName == "ui_diff") {
+                    val now = LldroidAccessibilityService.getUiSummary()
+                    val diff = uiDiff(lastUiSnapshot, snapshotLines(now))
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "ui_diff",
+                            AppText.f("{0} строк изменений", diff.lines().size),
+                            true,
+                        ),
+                    )
+                    messages.put(msg("user", "UI diff since the snapshot you saw:\n$diff"))
+                    continue
+                }
+
+                if (actionName == "wait_for_change") {
+                    val timeout = params.optLong("timeout_ms", 5000L)
+                        .coerceIn(250L, 30_000L)
+                    val stableMs = params.optLong("stable_ms", 450L)
+                        .coerceIn(0L, 3000L)
+                    val baseline = snapshotLines(LldroidAccessibilityService.getUiSummary())
+                    val started = System.currentTimeMillis()
+                    var changed = false
+                    while (System.currentTimeMillis() - started < timeout) {
+                        currentCoroutineContext().ensureActive()
+                        delay(200L)
+                        val now = snapshotLines(LldroidAccessibilityService.getUiSummary())
+                        if (now != baseline) {
+                            changed = true
+                            break
+                        }
+                    }
+                    var stableAt = System.currentTimeMillis()
+                    var final = snapshotLines(LldroidAccessibilityService.getUiSummary())
+                    if (changed && stableMs > 0) {
+                        while (System.currentTimeMillis() - started < timeout) {
+                            currentCoroutineContext().ensureActive()
+                            delay(150L)
+                            val now = snapshotLines(LldroidAccessibilityService.getUiSummary())
+                            if (now != final) {
+                                final = now
+                                stableAt = System.currentTimeMillis()
+                            } else if (System.currentTimeMillis() - stableAt >= stableMs) {
+                                break
+                            }
+                        }
+                    }
+                    final = snapshotLines(LldroidAccessibilityService.getUiSummary())
+                    val elapsed = System.currentTimeMillis() - started
+                    val diff = uiDiff(baseline, final)
+                    val detail = if (changed) {
+                        AppText.f("изменилось за {0} мс", elapsed)
+                    } else {
+                        AppText.f("без изменений за {0} мс", elapsed)
+                    }
+                    onEvent(AgentEvent.ToolCall("wait_for_change", detail, changed))
+                    messages.put(
+                        msg(
+                            "user",
+                            "wait_for_change: ${if (changed) "CHANGED" else "TIMEOUT"} " +
+                                "after ${elapsed}ms.\n$diff",
+                        ),
+                    )
+                    continue
+                }
+
                 if (actionName == "wait_stable") {
                     val stableMs = params.optLong("stable_ms", 500L).coerceIn(200L, 3000L)
                     val timeout = params.optLong("timeout_ms", 5000L).coerceIn(500L, 15_000L)
@@ -558,6 +761,82 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     onEvent(AgentEvent.ToolCall("ui_tree", "${xml.length} chars", ok))
                     messages.put(msg("user", "Full UI tree XML:\n${xml.take(8000)}"))
                     evidence.appendLine("ui_tree: ${xml.take(300)}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "ui_dump") {
+                    val srv = LldroidAccessibilityService.instance
+                    val xml = LldroidAccessibilityService.getUiTree()
+                    val file = File(
+                        Environment.getExternalStorageDirectory(),
+                        "Download/lldroid_ui.xml",
+                    )
+                    val written = try {
+                        file.parentFile?.mkdirs()
+                        file.writeText(xml)
+                        true
+                    } catch (e: Exception) {
+                        Log.w("LLDroid", "ui_dump ext failed: ${e.message}")
+                        false
+                    }
+                    val target = if (written) {
+                        file
+                    } else {
+                        val dir = srv?.filesDir
+                        if (dir != null) {
+                            File(dir, "lldroid_ui.xml").apply { writeText(xml) }
+                        } else {
+                            file
+                        }
+                    }
+                    val ok = xml.isNotBlank()
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "ui_dump",
+                            "${target.absolutePath} (${xml.length} chars)",
+                            ok,
+                        ),
+                    )
+                    messages.put(
+                        msg(
+                            "user",
+                            "UI tree written to ${target.absolutePath} (${xml.length} chars). " +
+                                "Use file_grep/shell on it instead of loading the XML into context.",
+                        ),
+                    )
+                    evidence.appendLine("ui_dump: ${target.absolutePath}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "check_permission") {
+                    val srv = LldroidAccessibilityService.instance
+                    val ctx = srv?.applicationContext
+                    val lines = mutableListOf<String>()
+                    lines += "accessibility: ${srv != null}"
+                    if (ctx != null) {
+                        lines += "overlay: ${Settings.canDrawOverlays(ctx)}"
+                        lines += "write_settings: ${Settings.System.canWrite(ctx)}"
+                        lines += "notifications: " +
+                            NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+                        val files = if (Build.VERSION.SDK_INT >= 30) {
+                            Environment.isExternalStorageManager()
+                        } else {
+                            true
+                        }
+                        lines += "files: $files"
+                    }
+                    val text = lines.joinToString("\n")
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "check_permission",
+                            lines.joinToString(", ").take(100),
+                            true,
+                        ),
+                    )
+                    messages.put(msg("user", "Permission status:\n$text"))
+                    evidence.appendLine("check_permission: ${lines.joinToString(", ")}")
                     actionsDone++
                     continue
                 }
@@ -1001,11 +1280,22 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             path,
                             params.optBoolean("recursive", false),
                             params.optInt("max_entries", 500),
+                            params.optString("glob").trim().ifBlank { null },
                         )
                         "file_read" -> FileTools.read(
                             path,
                             params.optInt("max_chars", 8000),
                             params.optInt("offset", 0),
+                            if (params.has("start_line")) {
+                                params.optInt("start_line", 1)
+                            } else {
+                                null
+                            },
+                            if (params.has("max_lines")) {
+                                params.optInt("max_lines", 200)
+                            } else {
+                                null
+                            },
                         )
                         "file_grep" -> FileTools.grep(
                             path,
@@ -1220,18 +1510,23 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
     }
 
     /**
-     * Бюджет контекста: старые UI-снимки схлопываются, длинные старые
-     * результаты режутся, последние 6 сообщений остаются нетронутыми.
+     * Автокомпакт по реальному окну модели, а не по фиксированному числу
+     * символов. Срабатывает при подходе к [compactTriggerTokens] (окно минус
+     * резерв на ответ). Системный промпт, цель и последние
+     * [COMPACT_KEEP_RECENT] сообщений остаются нетронутыми; середина
+     * заменяется саммари модели. Если модель недоступна — жёсткая обрезка.
      */
-    /**
-     * Автокомпакт: старые шаги сжимает сама модель, а не жёсткая обрезка.
-     * Системный промпт, цель и последние [COMPACT_KEEP_RECENT] сообщений
-     * остаются нетронутыми; середина заменяется саммари модели. Если модель
-     * недоступна — только тогда срабатывает старая обрезка.
-     */
-    private suspend fun compactContext(messages: JSONArray): JSONArray {
-        if (messagesChars(messages) <= COMPACT_THRESHOLD_CHARS) return messages
-        if (messages.length() <= COMPACT_KEEP_RECENT + 6) return messages
+    private suspend fun compactContext(
+        messages: JSONArray,
+        usedTokens: Int,
+        force: Boolean = false,
+        keepRecent: Int = COMPACT_KEEP_RECENT,
+    ): JSONArray {
+        val ratio = SettingsManager.tokenRatio(activeProviderId)
+        if (!force && usedTokens <= compactTriggerTokens) return messages
+        if (messages.length() <= keepRecent + 2) {
+            return trimContext(messages, force = true, keepRecent = keepRecent)
+        }
         var headEnd = -1
         // Goal и вся история до него (system + прошлые реплики) неприкосновенны.
         for (i in 0 until messages.length()) {
@@ -1245,8 +1540,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             }
         }
         val olderStart = headEnd + 1
-        val olderEnd = messages.length() - COMPACT_KEEP_RECENT
-        if (olderEnd - olderStart < 4) return messages
+        val olderEnd = messages.length() - keepRecent
+        if (olderEnd - olderStart < 2) {
+            return trimContext(messages, force = true, keepRecent = keepRecent)
+        }
         val source = StringBuilder()
         for (i in olderStart until olderEnd) {
             val m = messages.optJSONObject(i) ?: continue
@@ -1259,9 +1556,19 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 break
             }
         }
-        if (source.isBlank()) return messages
+        if (source.isBlank()) {
+            return trimContext(messages, force = true, keepRecent = keepRecent)
+        }
+        val percent = (usedTokens * 100L / contextLimitTokens.coerceAtLeast(1)).toInt()
         eventSink?.invoke(
-            AgentEvent.Note(AppText.t("Контекст: модель сжимает старые шаги…")),
+            AgentEvent.Note(
+                AppText.f(
+                    "Контекст: ~{0}% окна ({1} из {2} токенов) — сжимаю старые шаги…",
+                    percent,
+                    usedTokens,
+                    contextLimitTokens,
+                ),
+            ),
         )
         val prompt = JSONArray()
             .put(
@@ -1275,7 +1582,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             )
             .put(msg("user", source.toString()))
         val summary = try {
-            callLLM(prompt, 700, ReasoningLevel.OFF).trim()
+            callLLM(prompt, 700, ReasoningLevel.OFF).content.trim()
         } catch (e: Exception) {
             Log.w("LLDroid", "compact failed: ${e.message}")
             ""
@@ -1284,7 +1591,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             eventSink?.invoke(
                 AgentEvent.Note(AppText.t("Контекст: модель недоступна — жёсткая обрезка")),
             )
-            return trimContext(messages)
+            return trimContext(messages, force = true, keepRecent = keepRecent)
         }
         val out = JSONArray()
         for (i in 0..headEnd) messages.optJSONObject(i)?.let { out.put(it) }
@@ -1298,13 +1605,32 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         for (i in olderEnd until messages.length()) {
             messages.optJSONObject(i)?.let { out.put(it) }
         }
-        Log.d("LLDroid", "compact: ${messagesChars(messages)} -> ${messagesChars(out)} chars")
-        return out
+        val after = TokenBudget.estimate(out, ratio)
+        Log.d(
+            "LLDroid",
+            "compact: $usedTokens -> $after tokens (${messagesChars(messages)} -> " +
+                "${messagesChars(out)} chars, force=$force trigger=$compactTriggerTokens)",
+        )
+        // Если после саммари окно всё ещё переполнено (огромные свежие
+        // результаты инструментов), добираем жёсткой обрезкой.
+        return if (after > compactTriggerTokens) {
+            trimContext(out, force = force, keepRecent = keepRecent)
+        } else {
+            out
+        }
     }
 
-    private fun trimContext(messages: JSONArray): JSONArray {
-        if (messagesChars(messages) <= 24_000) return messages
-        val keepFrom = maxOf(0, messages.length() - 6)
+    private fun trimContext(
+        messages: JSONArray,
+        force: Boolean = false,
+        keepRecent: Int = COMPACT_KEEP_RECENT,
+    ): JSONArray {
+        val ratio = SettingsManager.tokenRatio(activeProviderId)
+        if (!force && TokenBudget.estimate(messages, ratio) <= compactTriggerTokens) {
+            return messages
+        }
+        if (messages.length() <= 3) return messages
+        val keepFrom = maxOf(0, messages.length() - keepRecent.coerceIn(3, 6))
         val out = JSONArray()
         for (i in 0 until messages.length()) {
             val m = messages.optJSONObject(i) ?: continue
@@ -1325,7 +1651,32 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             }
             out.put(JSONObject().put("role", role).put("content", compact))
         }
-        return out
+        if (TokenBudget.estimate(out, ratio) <= compactTriggerTokens) return out
+        // Последний рубеж: даже свежие сообщения могут быть гигантскими
+        // (file_read, shell). Систему, цель и последние 3 не трогаем.
+        val keepTail = maxOf(0, out.length() - 3)
+        val aggressive = JSONArray()
+        for (i in 0 until out.length()) {
+            val m = out.optJSONObject(i) ?: continue
+            val role = m.optString("role")
+            val content = m.optString("content")
+            val protected = role == "system" ||
+                content.startsWith("Goal: ") ||
+                i >= keepTail
+            aggressive.put(
+                if (protected) {
+                    m
+                } else {
+                    JSONObject().put("role", role).put("content", content.take(240))
+                },
+            )
+        }
+        Log.d(
+            "LLDroid",
+            "trim: ${messagesChars(messages)} chars -> ${messagesChars(aggressive)} chars " +
+                "(force=$force trigger=$compactTriggerTokens)",
+        )
+        return aggressive
     }
 
     private var eventSink: ((AgentEvent) -> Unit)? = null
@@ -1338,6 +1689,15 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
     private var pendingAsk: CompletableDeferred<String>? = null
     private var lastTreeHash: Int? = null
     private var lastTreePkg: String? = null
+    private var lastUiSnapshot: List<String> = emptyList()
+    private var lastUiSnapshotPkg: String = ""
+    private var activeProviderId: String = ""
+    private var contextLimitTokens: Int = ContextWindow.DEFAULT_TOKENS
+    private var compactOutputReserve: Int = 4096
+    private var compactTriggerTokens: Int = TokenBudget.compactTrigger(
+        ContextWindow.DEFAULT_TOKENS,
+        4096,
+    )
 
     private fun cropAndScale(
         src: Bitmap,
@@ -1441,6 +1801,35 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         }
     }
 
+    private fun snapshotLines(summary: String): List<String> =
+        summary.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("App: ") }
+            // Индексы узлов плывут между снимками — сравниваем содержимое строк.
+            .map { it.replaceFirst(Regex("""^\[\d+]\s*"""), "") }
+
+    /** Компактная дельта двух снимков: только добавленные и исчезнувшие строки. */
+    private fun uiDiff(old: List<String>, new: List<String>): String {
+        val oldCounts = old.groupingBy { it }.eachCount()
+        val newCounts = new.groupingBy { it }.eachCount()
+        val added = ArrayList<String>()
+        val removed = ArrayList<String>()
+        for ((line, count) in newCounts) {
+            val extra = count - (oldCounts[line] ?: 0)
+            repeat(extra.coerceAtLeast(0)) { if (added.size < 40) added += line }
+        }
+        for ((line, count) in oldCounts) {
+            val extra = count - (newCounts[line] ?: 0)
+            repeat(extra.coerceAtLeast(0)) { if (removed.size < 40) removed += line }
+        }
+        if (added.isEmpty() && removed.isEmpty()) return "No visible changes."
+        return buildString {
+            appendLine("+${added.size} added, -${removed.size} removed")
+            added.take(40).forEach { appendLine("+ $it") }
+            removed.take(40).forEach { appendLine("- $it") }
+        }.trim()
+    }
+
     private fun screenChanged(): Boolean {
         val cur = LldroidAccessibilityService.getUiSummary()
         val hash = cur.hashCode()
@@ -1468,7 +1857,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
 """.trimIndent()
         Log.d("LLDroid", "VERIFY: asking model")
         val raw = try {
-            callLLM(JSONArray().put(msg("user", prompt)), 256, ReasoningLevel.OFF)
+            callLLM(JSONArray().put(msg("user", prompt)), 256, ReasoningLevel.OFF).content
         } catch (e: Exception) {
             Log.d("LLDroid", "VERIFY: error ${e.message}")
             return null
@@ -1540,6 +1929,8 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "paste_text" -> "paste_text(\"${short(params.optString("text"))}\")"
         "system" -> "system(${params.optString("kind")})"
         "wait_stable" -> "wait_stable(${params.optLong("stable_ms", 500)}ms)"
+        "wait_for_change" -> "wait_for_change(${params.optLong("timeout_ms", 5000)}ms)"
+        "ui_diff" -> "ui_diff"
         "scroll" -> {
             val dir = if (params.optString("direction").equals("up", true)) "up" else "down"
             val target = when {
@@ -1556,6 +1947,8 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "screenshot" -> "screenshot"
         "ocr" -> "ocr"
         "ui_tree" -> "ui_tree"
+        "ui_dump" -> "ui_dump"
+        "check_permission" -> "check_permission"
         "see" -> "see(\"${short(params.optString("question"))}\")"
         "press_recents" -> "press_recents"
         "done" -> "done"
@@ -1602,6 +1995,25 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 )
                 failed = true
                 break
+            }
+            val condition = step.opt("if_exists")
+            if (condition != null) {
+                val summaryNow = LldroidAccessibilityService.getUiSummary()
+                val found = when (condition) {
+                    is String -> condition.isBlank() ||
+                        summaryNow.contains(condition, ignoreCase = true)
+                    is JSONObject -> {
+                        val text = condition.optString("text")
+                        val rid = condition.optString("rid")
+                        (text.isBlank() || summaryNow.contains(text, ignoreCase = true)) &&
+                            (rid.isBlank() || summaryNow.contains("#$rid", ignoreCase = true))
+                    }
+                    else -> true
+                }
+                if (!found) {
+                    summary.appendLine("${i + 1}. $name skipped (if_exists not found)")
+                    continue
+                }
             }
             if (name == "wait") {
                 val ms = p.optLong("ms", 1000L).coerceIn(0L, 30_000L)
@@ -1692,11 +2104,21 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 val node = if (params.has("node")) params.optInt("node") else null
                 val label = params.optString("label").trim().ifBlank { null }
                 val rid = params.optString("rid").trim().ifBlank { null }
-                if (node != null || label != null || rid != null) {
+                var ok = if (node != null || label != null || rid != null) {
                     exec { ActionExecutor.setTextNode(node, label, rid, value, it) }
                 } else {
-                    exec { ActionExecutor.inputText(value, it) }
+                    var ready = true
+                    if (params.optBoolean("clear", false)) {
+                        ready = exec { ActionExecutor.clearFocusedText(it) }
+                    }
+                    ready && exec { ActionExecutor.inputText(value, it) }
                 }
+                // "search"/"send"/"go"/"done" — это IME-действие поля:
+                // accessibility умеет только ACTION_IME_ENTER.
+                if (ok && params.optString("ime_action").isNotBlank()) {
+                    ok = exec { ActionExecutor.pressEnter(it) }
+                }
+                ok
             }
             "scroll" -> {
                 val node = if (params.has("node")) params.optInt("node") else null
@@ -1807,7 +2229,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         imageNote: String = "",
         onReasoning: ((String) -> Unit)? = null,
         onContent: ((String) -> Unit)? = null,
-    ): String {
+    ): LlmResult {
         val provider = SettingsManager.activeProvider()
         val apiKey = SettingsManager.apiKey(provider)
         if (apiKey.isBlank() && provider.builtIn) {
@@ -1855,7 +2277,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         } else {
             messages
         }
-        return LlmApi.completeReply(
+        val reply = LlmApi.completeReply(
             provider,
             apiKey,
             model,
@@ -1876,7 +2298,24 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             reasoningLevel = reasoningLevel,
             onReasoning = onReasoning,
             onContent = onContent,
-        ).content
+        )
+        if (reply.promptTokens > 0) {
+            // Калибруем локальную оценку по фактическому usage провайдера.
+            val estimated = TokenBudget.rawEstimate(messages) +
+                if (image != null) TokenBudget.IMAGE_TOKENS else 0
+            val ratio = TokenBudget.calibratedRatio(
+                SettingsManager.tokenRatio(provider.id),
+                estimated,
+                reply.promptTokens,
+            )
+            SettingsManager.setTokenRatio(provider.id, ratio)
+            Log.d(
+                "LLDroid",
+                "TOKENS: estimated=$estimated actual=${reply.promptTokens} " +
+                    "ratio=${"%.2f".format(java.util.Locale.US, ratio)}",
+            )
+        }
+        return LlmResult(reply.content, reply.promptTokens)
     }
 }
 

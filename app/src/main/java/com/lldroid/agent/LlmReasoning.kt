@@ -4,7 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Ответ модели: видимый контент и отдельные рассуждения. */
-data class LlmReplyText(val content: String, val reasoning: String)
+data class LlmReplyText(
+    val content: String,
+    val reasoning: String,
+    /** prompt_tokens/input_tokens из usage, 0 — провайдер не сообщил. */
+    val promptTokens: Int = 0,
+)
 
 /**
  * Разбор рассуждений из ответов разных провайдеров.
@@ -85,10 +90,15 @@ object LlmReasoning {
     }
 
     fun openAi(body: String): LlmReplyText {
-        val choices = JSONObject(body).optJSONArray("choices") ?: return LlmReplyText("", "")
-        if (choices.length() == 0) return LlmReplyText("", "")
+        val root = JSONObject(body)
+        val promptTokens = root.optJSONObject("usage")?.let { usage ->
+            usage.optInt("prompt_tokens", usage.optInt("input_tokens", 0))
+        } ?: 0
+        val choices = root.optJSONArray("choices")
+            ?: return LlmReplyText("", "", promptTokens)
+        if (choices.length() == 0) return LlmReplyText("", "", promptTokens)
         val message = choices.getJSONObject(0).optJSONObject("message")
-            ?: return LlmReplyText("", "")
+            ?: return LlmReplyText("", "", promptTokens)
         val content = when (val value = message.opt("content")) {
             is String -> value
             is JSONArray -> buildString {
@@ -104,11 +114,14 @@ object LlmReasoning {
         val reasoning = listOf(messageReasoning(message), tagReasoning)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
-        return LlmReplyText(clean, reasoning)
+        return LlmReplyText(clean, reasoning, promptTokens)
     }
 
     fun claude(body: String): LlmReplyText {
-        val blocks = JSONObject(body).optJSONArray("content") ?: return LlmReplyText("", "")
+        val root = JSONObject(body)
+        val promptTokens = root.optJSONObject("usage")?.optInt("input_tokens", 0) ?: 0
+        val blocks = root.optJSONArray("content")
+            ?: return LlmReplyText("", "", promptTokens)
         val content = StringBuilder()
         val reasoning = StringBuilder()
         for (i in 0 until blocks.length()) {
@@ -121,17 +134,24 @@ object LlmReasoning {
                 }
             }
         }
-        return LlmReplyText(content.toString().trim(), reasoning.toString().trim())
+        return LlmReplyText(
+            content.toString().trim(),
+            reasoning.toString().trim(),
+            promptTokens,
+        )
     }
 
     fun gemini(body: String): LlmReplyText {
-        val candidates = JSONObject(body).optJSONArray("candidates")
-            ?: return LlmReplyText("", "")
-        if (candidates.length() == 0) return LlmReplyText("", "")
+        val root = JSONObject(body)
+        val promptTokens = root.optJSONObject("usageMetadata")
+            ?.optInt("promptTokenCount", 0) ?: 0
+        val candidates = root.optJSONArray("candidates")
+            ?: return LlmReplyText("", "", promptTokens)
+        if (candidates.length() == 0) return LlmReplyText("", "", promptTokens)
         val parts = candidates.optJSONObject(0)
             ?.optJSONObject("content")
             ?.optJSONArray("parts")
-            ?: return LlmReplyText("", "")
+            ?: return LlmReplyText("", "", promptTokens)
         val content = StringBuilder()
         val reasoning = StringBuilder()
         for (i in 0 until parts.length()) {
@@ -144,6 +164,10 @@ object LlmReasoning {
                 content.append(text)
             }
         }
-        return LlmReplyText(content.toString().trim(), reasoning.toString().trim())
+        return LlmReplyText(
+            content.toString().trim(),
+            reasoning.toString().trim(),
+            promptTokens,
+        )
     }
 }

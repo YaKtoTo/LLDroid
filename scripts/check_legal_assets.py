@@ -70,6 +70,14 @@ def main() -> None:
     if (legal_dir / "NOTICE").read_bytes() != (root / "NOTICE").read_bytes():
         fail("app/src/main/assets/legal/NOTICE differs from the root NOTICE")
 
+    # The app version is intentionally not pinned in the notices header:
+    # the file describes dependencies, which do not change with every release.
+    header = (legal_dir / "THIRD_PARTY_NOTICES.txt").read_text(
+        encoding="utf-8", errors="replace"
+    ).splitlines()[:3]
+    if any(line.strip().lower().startswith("version:") for line in header):
+        fail("THIRD_PARTY_NOTICES.txt must not pin an app version in the header")
+
     if not apk.is_file():
         fail(f"APK not found: {apk}")
 

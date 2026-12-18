@@ -190,42 +190,97 @@ object LlmApi {
         return sendReply(provider, request, onRetry, maxRetries = 1).content
     }
 
-    suspend fun listModels(provider: ProviderConfig, apiKey: String): List<String> =
-        when (provider.kind) {
-            ProviderKind.OPENAI -> modelsOpenAi(
-                "https://api.openai.com/v1/models",
-                apiKey,
+    suspend fun listModels(provider: ProviderConfig, apiKey: String): List<String> {
+        val entries = fetchModelEntries(provider, apiKey)
+        saveContextHints(provider, entries)
+        return entries.map { it.id }
+    }
+
+    /**
+     * Догружает размер контекстного окна активной модели из `/models`, если
+     * он ещё неизвестен. Ошибки сети не должны ломать запуск задачи.
+     */
+    suspend fun ensureContextWindow(
+        provider: ProviderConfig,
+        apiKey: String,
+        model: String,
+    ) {
+        if (model.isBlank()) return
+        if (provider.builtIn && apiKey.isBlank()) return
+        if (SettingsManager.contextWindow(provider.id, model) > 0) return
+        val key = provider.id + "|" + model
+        val now = System.currentTimeMillis()
+        val last = contextProbeAt[key]
+        if (last != null && now - last < 10 * 60_000L) return
+        contextProbeAt[key] = now
+        try {
+            val entries = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                fetchModelEntries(provider, apiKey)
+            } ?: return
+            saveContextHints(provider, entries)
+            val found = SettingsManager.contextWindow(provider.id, model)
+            Log.d(
+                "LLDroid",
+                "CONTEXT API: ${provider.id}/$model -> " +
+                    if (found > 0) "$found" else "not advertised",
             )
-            ProviderKind.DEEPSEEK -> modelsOpenAi(
-                "https://api.deepseek.com/models",
-                apiKey,
-            )
-            ProviderKind.NVIDIA -> modelsOpenAi(
-                "https://integrate.api.nvidia.com/v1/models",
-                apiKey,
-            )
-            ProviderKind.CUSTOM_OPENAI -> listCustomModels(provider.baseUrl, apiKey)
-            ProviderKind.CLAUDE -> modelsClaude(apiKey)
-            ProviderKind.GEMINI -> modelsGemini(apiKey)
+        } catch (_: Exception) {
+            // Эвристика ContextWindow останется запасным вариантом.
         }
+    }
+
+    private val contextProbeAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    data class ModelEntry(val id: String, val contextTokens: Int)
+
+    private suspend fun fetchModelEntries(
+        provider: ProviderConfig,
+        apiKey: String,
+    ): List<ModelEntry> = when (provider.kind) {
+        ProviderKind.OPENAI -> modelsOpenAi(
+            "https://api.openai.com/v1/models",
+            apiKey,
+        )
+        ProviderKind.DEEPSEEK -> modelsOpenAi(
+            "https://api.deepseek.com/models",
+            apiKey,
+        )
+        ProviderKind.NVIDIA -> modelsOpenAi(
+            "https://integrate.api.nvidia.com/v1/models",
+            apiKey,
+        )
+        ProviderKind.CUSTOM_OPENAI -> modelsOpenAi(modelsUrl(provider.baseUrl), apiKey)
+        ProviderKind.CLAUDE -> modelsClaude(apiKey)
+        ProviderKind.GEMINI -> modelsGemini(apiKey)
+    }
+
+    private fun saveContextHints(provider: ProviderConfig, entries: List<ModelEntry>) {
+        entries.forEach { entry ->
+            if (entry.contextTokens > 0) {
+                SettingsManager.setContextWindow(provider.id, entry.id, entry.contextTokens)
+            }
+        }
+    }
 
     suspend fun listCustomModels(baseUrl: String, apiKey: String): List<String> =
-        modelsOpenAi(modelsUrl(baseUrl), apiKey)
+        modelsOpenAi(modelsUrl(baseUrl), apiKey).map { it.id }
 
-    private suspend fun modelsOpenAi(url: String, apiKey: String): List<String> {
+    private suspend fun modelsOpenAi(url: String, apiKey: String): List<ModelEntry> {
         val headers = buildMap {
             if (apiKey.isNotBlank()) put("Authorization", "Bearer ${apiKey.trim()}")
         }
         val data = getJson(url, headers).optJSONArray("data") ?: return emptyList()
-        val out = ArrayList<String>()
+        val out = ArrayList<ModelEntry>()
         for (i in 0 until data.length()) {
-            val id = data.optJSONObject(i)?.optString("id").orEmpty().trim()
-            if (id.isNotEmpty()) out += id
+            val item = data.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim()
+            if (id.isEmpty()) continue
+            out += ModelEntry(id, ContextWindow.parseHint(item) ?: 0)
         }
         return out
     }
 
-    private suspend fun modelsClaude(apiKey: String): List<String> {
+    private suspend fun modelsClaude(apiKey: String): List<ModelEntry> {
         val json = getJson(
             "https://api.anthropic.com/v1/models?limit=100",
             mapOf(
@@ -234,26 +289,30 @@ object LlmApi {
             ),
         )
         val data = json.optJSONArray("data") ?: return emptyList()
-        val out = ArrayList<String>()
+        val out = ArrayList<ModelEntry>()
         for (i in 0 until data.length()) {
-            val id = data.optJSONObject(i)?.optString("id").orEmpty().trim()
-            if (id.isNotEmpty()) out += id
+            val item = data.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim()
+            if (id.isEmpty()) continue
+            out += ModelEntry(id, ContextWindow.parseHint(item) ?: 0)
         }
         return out
     }
 
-    private suspend fun modelsGemini(apiKey: String): List<String> {
+    private suspend fun modelsGemini(apiKey: String): List<ModelEntry> {
         val url = "https://generativelanguage.googleapis.com/v1beta/models" +
             "?pageSize=1000&key=" + URLEncoder.encode(apiKey, "UTF-8")
         val models = getJson(url, emptyMap()).optJSONArray("models") ?: return emptyList()
-        val out = ArrayList<String>()
+        val out = ArrayList<ModelEntry>()
         for (i in 0 until models.length()) {
             val item = models.optJSONObject(i) ?: continue
             val name = item.optString("name").removePrefix("models/").trim()
             val methods = item.optJSONArray("supportedGenerationMethods")
             val canGenerate = methods == null ||
                 (0 until methods.length()).any { methods.optString(it) == "generateContent" }
-            if (name.isNotEmpty() && canGenerate) out += name
+            if (name.isNotEmpty() && canGenerate) {
+                out += ModelEntry(name, ContextWindow.parseHint(item) ?: 0)
+            }
             if (out.size >= 200) break
         }
         return out
@@ -435,6 +494,7 @@ object LlmApi {
                         ?: throw Exception(AppText.t("пустой ответ"))
                     val content = StringBuilder()
                     val reasoning = StringBuilder()
+                    var promptTokens = 0
                     while (true) {
                         if (!currentCoroutineContext().isActive) {
                             call.cancel()
@@ -449,6 +509,12 @@ object LlmApi {
                             JSONObject(data)
                         } catch (_: Exception) {
                             continue
+                        }
+                        json.optJSONObject("usage")?.let { usage ->
+                            promptTokens = usage.optInt(
+                                "prompt_tokens",
+                                usage.optInt("input_tokens", promptTokens),
+                            )
                         }
                         val delta = json.optJSONArray("choices")
                             ?.optJSONObject(0)
@@ -472,7 +538,7 @@ object LlmApi {
                     val allReasoning = listOf(reasoning.toString(), tagReasoning)
                         .filter { it.isNotBlank() }
                         .joinToString("\n\n")
-                    StreamOutcome.Done(LlmReplyText(clean, allReasoning))
+                    StreamOutcome.Done(LlmReplyText(clean, allReasoning, promptTokens))
                 }
             } catch (e: IOException) {
                 if (emitted || attempt >= MAX_RETRIES) throw e
@@ -664,6 +730,8 @@ object LlmApi {
             put("messages", messages)
             if (stream) {
                 put("stream", true)
+                // usage в последнем SSE-чанке: калибровка оценки токенов.
+                put("stream_options", JSONObject().put("include_usage", true))
             }
             val useCompletionTokens = providerKind == ProviderKind.OPENAI &&
                 model.lowercase().let {

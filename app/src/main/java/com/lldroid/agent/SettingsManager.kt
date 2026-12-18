@@ -13,6 +13,8 @@ object SettingsManager {
     private const val KEY_MODEL_PREFIX = "model_"
     private const val KEY_MODELS_PREFIX = "models_"
     private const val KEY_MODELS_FETCHED_PREFIX = "models_fetched_"
+    private const val KEY_CONTEXT_PREFIX = "context_window_"
+    private const val KEY_TOKEN_RATIO_PREFIX = "token_ratio_"
     private const val KEY_LEGACY_API_KEY = "api_key"
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_SEARCH_PROVIDER = "search_provider"
@@ -329,6 +331,9 @@ object SettingsManager {
             .remove(KEY_MODEL_PREFIX + id)
             .remove(KEY_MODELS_PREFIX + id)
             .remove(KEY_MODELS_FETCHED_PREFIX + id)
+        prefs.all.keys
+            .filter { it.startsWith(KEY_CONTEXT_PREFIX + id + "|") }
+            .forEach { editor.remove(it) }
         if (providerId == id) {
             editor.putString(KEY_LLM_PROVIDER, LlmProvider.DEEPSEEK.id)
         }
@@ -363,6 +368,44 @@ object SettingsManager {
             .putLong(KEY_MODELS_FETCHED_PREFIX + providerId, System.currentTimeMillis())
             .apply()
         return true
+    }
+
+    /** Размер окна модели, полученный из `/models`; 0 — неизвестен. */
+    fun contextWindow(providerId: String, model: String): Int {
+        if (!isInitialized) return 0
+        val key = contextKey(providerId, model)
+        return prefs.getInt(key, 0)
+    }
+
+    fun setContextWindow(providerId: String, model: String, tokens: Int) {
+        if (!isInitialized) return
+        if (tokens !in ContextWindow.MIN_TOKENS..ContextWindow.MAX_TOKENS) return
+        prefs.edit().putInt(contextKey(providerId, model), tokens).apply()
+    }
+
+    fun clearContextWindow(providerId: String) {
+        if (!isInitialized) return
+        val prefix = KEY_CONTEXT_PREFIX + providerId + "|"
+        val editor = prefs.edit()
+        prefs.all.keys
+            .filter { it.startsWith(prefix) }
+            .forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    private fun contextKey(providerId: String, model: String): String =
+        KEY_CONTEXT_PREFIX + providerId + "|" + model.trim()
+
+    /** Коэффициент «реальные токены / локальная оценка» для провайдера. */
+    fun tokenRatio(providerId: String): Float {
+        if (!isInitialized) return 1f
+        return prefs.getFloat(KEY_TOKEN_RATIO_PREFIX + providerId, 1f)
+    }
+
+    fun setTokenRatio(providerId: String, value: Float) {
+        if (!isInitialized) return
+        val safe = value.coerceIn(0.5f, 3f)
+        prefs.edit().putFloat(KEY_TOKEN_RATIO_PREFIX + providerId, safe).apply()
     }
 
     fun modelsFetchedAt(providerId: String): Long {

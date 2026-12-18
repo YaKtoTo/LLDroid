@@ -184,6 +184,10 @@ object AppText {
         "Контекст: старые шаги сжаты моделью" to "Context: older steps compressed by the model",
         "Контекст: модель сжимает старые шаги…" to
             "Context: the model is compressing older steps…",
+        "Контекст: ~{0}% окна ({1} из {2} токенов) — сжимаю старые шаги…" to
+            "Context: ~{0}% of the window ({1} of {2} tokens) — compressing older steps…",
+        "Контекст: окно модели меньше — сжимаю и повторяю…" to
+            "Context: the model window is smaller — compressing and retrying…",
         "Контекст: модель недоступна — жёсткая обрезка" to
             "Context: model unavailable — hard trim",
         "Вниз" to "Jump to latest",

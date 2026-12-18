@@ -17,14 +17,25 @@ object FileTools {
     private const val MAX_WRITE_CHARS = 1_000_000
     private const val MAX_READ_BYTES = 4_000_000L
 
-    fun list(path: String, recursive: Boolean = false, maxEntries: Int = 500): String {
+    fun list(
+        path: String,
+        recursive: Boolean = false,
+        maxEntries: Int = 500,
+        glob: String? = null,
+    ): String {
         val dir = resolve(path)
         if (dir == null) return "ERROR: Path is not allowed: $path"
         if (!dir.exists()) return "ERROR: Path does not exist: $path"
         if (!dir.isDirectory) return "ERROR: Not a directory: $path"
         val limit = maxEntries.coerceIn(1, 2000)
+        val matcher = glob?.takeIf { it.isNotBlank() }?.let { compileGlob(it) }
         val lines = mutableListOf<String>()
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        fun matches(child: File): Boolean {
+            val m = matcher ?: return true
+            val relative = child.relativeTo(dir).path.replace('\\', '/')
+            return m.matches(child.name) || m.matches(relative)
+        }
         if (recursive) {
             val queue = ArrayDeque<File>()
             queue.add(dir)
@@ -35,17 +46,22 @@ object FileTools {
                 ) ?: continue
                 for (child in children) {
                     if (lines.size >= limit) break
-                    val rel = child.relativeTo(dir).path
-                    val suffix = if (child.isDirectory) "/" else " (${child.length()} bytes)"
-                    lines += "${if (child.isDirectory) "D" else "F"} $rel$suffix"
                     if (child.isDirectory) queue.add(child)
+                    if (!matches(child)) continue
+                    val rel = child.relativeTo(dir).path.replace('\\', '/')
+                    val suffix = if (child.isDirectory) {
+                        "/"
+                    } else {
+                        " (${child.length()} bytes, ${formatter.format(Date(child.lastModified()))})"
+                    }
+                    lines += "${if (child.isDirectory) "D" else "F"} $rel$suffix"
                 }
             }
         } else {
             val children = dir.listFiles()?.sortedWith(
                 compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() },
             ) ?: emptyList()
-            for (child in children.take(limit)) {
+            for (child in children.filter { matches(it) }.take(limit)) {
                 val suffix = if (child.isDirectory) {
                     "/"
                 } else {
@@ -55,11 +71,35 @@ object FileTools {
             }
         }
         val truncated = if (lines.size >= limit) "\n...[truncated at $limit entries]" else ""
-        return "Directory: ${dir.absolutePath}\n" +
+        val filterNote = if (matcher != null) " filter=$glob" else ""
+        return "Directory: ${dir.absolutePath}$filterNote\n" +
             if (lines.isEmpty()) "(empty)" else lines.joinToString("\n") + truncated
     }
 
-    fun read(path: String, maxChars: Int = 8000, offsetChars: Int = 0): String {
+    private fun compileGlob(glob: String): Regex {
+        val pattern = buildString {
+            append('^')
+            for (c in glob) {
+                when (c) {
+                    '*' -> append(".*")
+                    '?' -> append('.')
+                    '.', '(', ')', '[', ']', '{', '}', '+', '^', '$', '|', '\\' ->
+                        append('\\').append(c)
+                    else -> append(c)
+                }
+            }
+            append('$')
+        }
+        return Regex(pattern)
+    }
+
+    fun read(
+        path: String,
+        maxChars: Int = 8000,
+        offsetChars: Int = 0,
+        startLine: Int? = null,
+        maxLines: Int? = null,
+    ): String {
         val file = resolve(path) ?: return "ERROR: Path is not allowed: $path"
         if (!file.exists()) return "ERROR: File does not exist: $path"
         if (!file.isFile) return "ERROR: Not a file: $path"
@@ -68,6 +108,9 @@ object FileTools {
                 "Use file_grep or file_tail."
         }
         return try {
+            if (startLine != null || maxLines != null) {
+                return readLines(file, startLine ?: 1, maxLines ?: 200)
+            }
             val bytes = file.readBytes()
             if (bytes.any { it == 0.toByte() }) {
                 return "ERROR: Binary file, not shown: $path (${bytes.size} bytes)"
@@ -86,6 +129,18 @@ object FileTools {
         } catch (e: Exception) {
             "ERROR: Read failed: ${e.message}"
         }
+    }
+
+    /** Построчное чтение: не рвёт UTF-8 и не режет строки пополам. */
+    private fun readLines(file: File, startLine: Int, maxLines: Int): String {
+        val all = file.readLines()
+        val from = (startLine - 1).coerceIn(0, all.size)
+        val count = maxLines.coerceIn(1, 2000)
+        val to = minOf(all.size, from + count)
+        val slice = all.subList(from, to)
+        val header = "[lines ${from + 1}..$to of ${all.size}]"
+        val tail = if (to < all.size) "\n...[next start_line=${to + 1}]" else ""
+        return "$header\n${slice.joinToString("\n")}$tail"
     }
 
     fun grep(

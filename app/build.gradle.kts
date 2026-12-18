@@ -12,8 +12,8 @@ android {
         applicationId = "com.lldroid.agent"
         minSdk = 29
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.8.3"
+        versionCode = 15
+        versionName = "0.8.4"
     }
 
     buildTypes {

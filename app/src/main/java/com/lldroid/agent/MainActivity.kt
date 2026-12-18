@@ -265,7 +265,6 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                     .graphicsLayer {
                         val p = progress.value
                         translationX = if (stack.isNotEmpty()) -size.width * 0.22f * (1f - p) else 0f
-                        alpha = if (stack.isNotEmpty()) 1f - 0.35f * (1f - p) else 1f
                     },
             ) {
                 MainScreen(
@@ -292,13 +291,13 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
                         .graphicsLayer {
                             translationX = if (isTop) {
                                 size.width * progress.value
                             } else {
                                 -size.width * 0.22f * (1f - progress.value)
                             }
-                            alpha = if (isTop) 1f else 1f - 0.35f * (1f - progress.value)
                         },
                 ) {
                     when (screen) {
@@ -1646,7 +1645,7 @@ private fun MessageFooter(msg: ChatMessage) {
                 },
             )
         }
-        if (msg.plainText().isNotBlank()) {
+        if (msg.plainText().isNotBlank() && msg.id != 0L) {
             MessageActions(msg)
         }
     }
