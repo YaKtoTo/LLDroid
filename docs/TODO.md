@@ -122,6 +122,13 @@
 
 ## После 0.8
 
+### Патч 0.8.5 (ветка `feat/0.8.5`)
+
+- [x] Checkpoint/resume: `run_checkpoint.json` (task, messages, evidence, счётчики) перед каждым шагом; баннер «Задача была прервана» → «Продолжить с места остановки»; live после `kill -9`.
+- [x] `screen_diff`: процент изменённых ячеек и до 8 областей в пикселях по сетке 36×64; baseline первым вызовом; JVM-тесты; live 63% после quick settings.
+- [x] Shell background/TTY: `shell background=true`, лог в `filesDir/shell_jobs`, `shell_logs`, `shell_kill` (дерево процессов через `/proc` + `Os.kill`), `shell_jobs`, `pty=true` на Debian через `script -qec`; live проверены.
+- [ ] Long-lived shell session: `shell_session_open/send/close` с сохранением cwd и окружения.
+
 ### Патч 0.8.4 (ветка `fix/0.8.4`, не выпущен)
 
 - [x] Дубликат ответа с reasoning: `appendThoughtPart`/`setReply`/`finishRun` больше не создают второй Text; live подтверждено.
@@ -135,9 +142,9 @@
 
 - [x] Модельный автокомпакт: старая середина контекста сжимается саммари модели, system+goal и последние 8 сообщений остаются; жёсткая обрезка — только если модель недоступна.
 - [x] Зрение: `see_region` (кроп + upscale), `see_grid` (сетка с реальными координатами), `ocr_region` (upscale + OCR), `hint`/`[pw]`/`[scroll]` в дереве UI.
-- [ ] Checkpoint/resume: сохранять состояние run (task, messages, evidence, счётчики) и предлагать «Продолжить» после смерти процесса.
-- [ ] `screen_diff`: компактный дифф добавленных/удалённых элементов после действия.
-- [ ] Shell background/TTY: `background`, лог в файл, `shell_logs`, `shell_kill`, `script -qec` для pty.
+- [x] Checkpoint/resume: сохранять состояние run (task, messages, evidence, счётчики) и предлагать «Продолжить» после смерти процесса (сделано в 0.8.5).
+- [x] `screen_diff`: компактный дифф добавленных/удалённых элементов после действия (сделано в 0.8.5; плюс пиксельный дифф по скриншоту).
+- [x] Shell background/TTY: `background`, лог в файл, `shell_logs`, `shell_kill`, `script -qec` для pty (сделано в 0.8.5).
 - [ ] Long-lived shell session: `shell_session_open/send/close` с сохранением cwd и окружения.
 - [ ] Structured errors: JSON-код/причина/подсказка вместо текста; опциональный dry-run для опасных последовательностей.
 - [ ] Параллельный shell: независимые команды одним вызовом.

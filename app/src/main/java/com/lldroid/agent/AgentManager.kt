@@ -1,6 +1,7 @@
 package com.lldroid.agent
 
 import android.content.Context
+import android.widget.Toast
 
 class AgentManager(private val context: Context) {
     fun runTask(
@@ -29,6 +30,25 @@ class AgentManager(private val context: Context) {
         } else {
             AgentSession.markStopped(AppText.t("Сервис недоступен"))
         }
+    }
+
+    /** Продолжить run, прерванный гибелью процесса. */
+    fun resumeCheckpoint(checkpoint: RunCheckpoint) {
+        AgentSession.init(context)
+        val srv = LldroidAccessibilityService.instance
+        if (srv != null) {
+            srv.resumeAgent(checkpoint)
+        } else {
+            Toast.makeText(
+                context,
+                AppText.t("Служба доступности недоступна"),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    fun dismissCheckpoint() {
+        RunCheckpointStore.clear()
     }
 
     /** Повторяет ответ агента: удаляет его и запускает предыдущую задачу заново. */

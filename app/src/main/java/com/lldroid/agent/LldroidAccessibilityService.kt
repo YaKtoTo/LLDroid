@@ -491,15 +491,34 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Продолжает прерванный run из чекпоинта в том же чате. */
+    fun resumeAgent(checkpoint: RunCheckpoint) {
+        AgentSession.init(this)
+        mainHandler.post {
+            startAgentRun(checkpoint.task, emptyList(), emptyList(), checkpoint)
+        }
+    }
+
     private fun startAgentRun(
         task: String,
         history: List<AgentCore.ChatTurn>,
         attachments: List<Attachment> = emptyList(),
+        resume: RunCheckpoint? = null,
     ) {
         if (AgentSession.isRunning) return
         val runId = ++runSeq
-        AgentSession.addUserMessage(task, attachments)
+        if (resume == null) {
+            RunCheckpointStore.clear()
+            AgentSession.addUserMessage(task, attachments)
+        } else if (resume.chatId.isNotBlank() && AgentSession.currentId != resume.chatId) {
+            if (!AgentSession.openChat(resume.chatId)) {
+                RunCheckpointStore.clear()
+                return
+            }
+        }
+        val chatId = AgentSession.currentId
         val agentId = AgentSession.startRun(task)
+        Log.d("LLDroid", "CHECKPOINT start chat=$chatId agent=$agentId resume=${resume != null}")
         bubbleDismissedForRun = false
         refreshBubbleForForeground()
         agentJob = serviceScope.launch {
@@ -512,7 +531,14 @@ class LldroidAccessibilityService : AccessibilityService() {
                 Log.w("LLDroid", "startForeground failed: ${e.message}")
             }
             try {
-                val result = AgentCore.execute(task, history, attachments) { event ->
+                val result = AgentCore.execute(
+                    task,
+                    history,
+                    attachments,
+                    chatId = chatId,
+                    agentId = agentId,
+                    resume = resume,
+                ) { event ->
                     launch(Dispatchers.Main) {
                         if (runId == runSeq) applyEvent(agentId, event)
                     }
@@ -574,6 +600,7 @@ class LldroidAccessibilityService : AccessibilityService() {
     }
 
     private fun finishOk(agentId: Long, result: String, success: Boolean = true) {
+        RunCheckpointStore.clear()
         if (!success) {
             AgentSession.finishError(agentId, result)
             lastRunCompleted = false
@@ -599,6 +626,7 @@ class LldroidAccessibilityService : AccessibilityService() {
     }
 
     private fun finishIncomplete(agentId: Long, reason: String) {
+        RunCheckpointStore.clear()
         AgentSession.finishIncomplete(agentId, reason)
         lastRunCompleted = false
         setBubbleRunning(false)
@@ -638,6 +666,7 @@ class LldroidAccessibilityService : AccessibilityService() {
             pendingStart = null
         }
         val wasRunning = AgentSession.isRunning
+        RunCheckpointStore.clear()
         val old = agentJob
         runSeq++
         if (wasRunning) {

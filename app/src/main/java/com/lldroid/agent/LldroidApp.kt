@@ -12,6 +12,8 @@ class LldroidApp : Application() {
         ConnectorSettings.init(this)
         DebianManager.init(this)
         TerminalStore.init(this)
+        ShellJobs.init(this)
+        RunCheckpointStore.init(this)
         AppText.select(SettingsManager.language)
     }
 }

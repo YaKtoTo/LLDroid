@@ -783,6 +783,14 @@ fun MainScreen(
                 }
             }
 
+            val pendingCheckpoint = RunCheckpointStore.pending
+            if (pendingCheckpoint != null &&
+                pendingCheckpoint.chatId == AgentSession.currentId &&
+                !isRunning
+            ) {
+                CheckpointBanner(pendingCheckpoint, agentManager)
+            }
+
             if (queued.isNotEmpty()) {
                 QueuePanel(agentManager)
             }
@@ -895,6 +903,44 @@ fun MainScreen(
     }
 
     AgentSession.pendingAsk?.let { ask -> AskUserDialog(ask) }
+}
+
+@Composable
+private fun CheckpointBanner(checkpoint: RunCheckpoint, agentManager: AgentManager) {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                AppText.t("Задача была прервана"),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Text(
+                text = checkpoint.task.replace('\n', ' ').take(140),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = { agentManager.dismissCheckpoint() }) {
+                    Text(AppText.t("Удалить"))
+                }
+                TextButton(onClick = { agentManager.resumeCheckpoint(checkpoint) }) {
+                    Text(AppText.t("Продолжить с места остановки"))
+                }
+            }
+        }
+    }
 }
 
 @Composable

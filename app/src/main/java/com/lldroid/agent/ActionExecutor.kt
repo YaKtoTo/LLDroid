@@ -462,6 +462,14 @@ object ActionExecutor {
         val terminalId: String? = null,
     )
 
+    data class BackgroundResult(
+        val ok: Boolean,
+        val jobId: String?,
+        val backend: String,
+        val logPath: String?,
+        val error: String = "",
+    )
+
     private val SHELL_DENY_RE = listOf(
         Regex("""\brm\s+(?:-[^\s]*\s+)*/(?:\s|$|;)"""),
         Regex("""\bdd\b""", RegexOption.IGNORE_CASE),
@@ -536,6 +544,7 @@ object ActionExecutor {
         privileged: Boolean = false,
         requestedBackend: String = "auto",
         show: Boolean = false,
+        pty: Boolean = false,
     ): ShellResult {
         if (command.isBlank()) return ShellResult("", "empty command", 1)
         val request = requestedBackend.trim().lowercase()
@@ -555,12 +564,19 @@ object ActionExecutor {
                 126,
             )
         }
+        if (pty && !useDebian) {
+            return ShellResult(
+                "",
+                "pty=true requires backend=debian (Android shell has no script)",
+                126,
+            )
+        }
         if (isBlocked(command, allowSudo = useDebian)) {
             Log.w("LLDroid", "shell blocked by policy: ${command.take(120)}")
             return ShellResult("", "blocked by policy: ${command.take(120)}", 126)
         }
         if (useDebian) {
-            return shellDebian(command, timeoutMs, maxChars, cwd, show)
+            return shellDebian(command, timeoutMs, maxChars, cwd, show, pty)
         }
 
         val srv = a11y ?: return ShellResult("", "service unavailable", 1)
@@ -686,6 +702,7 @@ object ActionExecutor {
         maxChars: Int,
         cwd: String?,
         show: Boolean,
+        pty: Boolean = false,
     ): ShellResult {
         val abi = DebianAbi.forDevice()
             ?: return ShellResult("", "unsupported ABI", 126)
@@ -701,6 +718,11 @@ object ActionExecutor {
         }
         if (show) TerminalStore.requestOpen(session.id)
         PrivilegeBridge.ensureStarted(DebianManager.applicationContext())
+        val runCommand = if (pty) {
+            "script -qec ${shQuote(command)} /dev/null"
+        } else {
+            command
+        }
         return try {
             val result = DebianRuntime.exec(
                 context = DebianManager.applicationContext(),
@@ -708,7 +730,7 @@ object ActionExecutor {
                     abi = abi,
                     rootfs = DebianPaths.rootfs,
                     workspace = DebianPaths.workspace,
-                    command = command,
+                    command = runCommand,
                     cwd = guestCwd,
                     extraEnv = PrivilegeBridge.env(session.id),
                 ),
@@ -728,6 +750,157 @@ object ActionExecutor {
             session.append("\nexec error: ${e.message}\n")
             session.finish(1)
             ShellResult("", "exec error: ${e.message}", 1, "debian", terminalId = session.id)
+        }
+    }
+
+    /**
+     * Запускает команду в фоне (`shell background=true`): сразу возвращает
+     * job id и путь к логу, вывод пишется в файл. Управление — [ShellJobs].
+     */
+    fun shellBackground(
+        command: String,
+        cwd: String? = null,
+        privileged: Boolean = false,
+        requestedBackend: String = "auto",
+        pty: Boolean = false,
+    ): BackgroundResult {
+        if (command.isBlank()) {
+            return BackgroundResult(false, null, "plain", null, "empty command")
+        }
+        val request = requestedBackend.trim().lowercase()
+        val debianReady = DebianManager.isReady()
+        val useDebian = when (request) {
+            "debian" -> true
+            "android" -> false
+            else -> debianReady && SettingsManager.debianShellDefault
+        }
+        if (request == "debian" && !debianReady) {
+            return BackgroundResult(false, null, "debian", null, "Debian is not installed")
+        }
+        if (useDebian && privileged) {
+            return BackgroundResult(
+                false, null, "debian", null,
+                "privileged host commands must use backend=android; inside Debian use sudo/lldroid-priv",
+            )
+        }
+        if (isBlocked(command, allowSudo = useDebian)) {
+            return BackgroundResult(false, null, "plain", null, "blocked by policy")
+        }
+        if (useDebian) {
+            val abi = DebianAbi.forDevice()
+                ?: return BackgroundResult(false, null, "debian", null, "unsupported ABI")
+            val guestCwd = when {
+                cwd.isNullOrBlank() -> "/workspace"
+                cwd.trim().startsWith("/") -> cwd.trim()
+                else -> return BackgroundResult(
+                    false, null, "debian", null,
+                    "Debian cwd must be an absolute guest path",
+                )
+            }
+            val draft = ShellJobs.create(command, "debian")
+                ?: return BackgroundResult(false, null, "debian", null, "app context unavailable")
+            val effective = if (pty) {
+                "script -qec ${shQuote(command)} /dev/null"
+            } else {
+                command
+            }
+            return try {
+                val ctx = DebianManager.applicationContext()
+                PrivilegeBridge.ensureStarted(ctx)
+                val spec = ProotCommand.Spec(
+                    abi = abi,
+                    rootfs = DebianPaths.rootfs,
+                    workspace = DebianPaths.workspace,
+                    command = effective,
+                    cwd = guestCwd,
+                    extraEnv = PrivilegeBridge.env(draft.id),
+                )
+                val pb = ProotCommand.processBuilder(ctx, spec)
+                val started = ShellJobs.launchProcess(draft, pb)
+                BackgroundResult(
+                    started.ok,
+                    draft.id,
+                    "debian",
+                    draft.logPath,
+                    started.error,
+                )
+            } catch (e: Exception) {
+                BackgroundResult(
+                    false, draft.id, "debian", draft.logPath,
+                    "background start failed: ${e.message}",
+                )
+            }
+        }
+        if (pty) {
+            return BackgroundResult(
+                false, null, "plain", null,
+                "pty=true requires backend=debian (Android shell has no script)",
+            )
+        }
+        val srv = a11y
+            ?: return BackgroundResult(false, null, "plain", null, "service unavailable")
+        val backend = if (privileged) {
+            when {
+                SettingsManager.useRoot && rootAvailable() -> "root"
+                SettingsManager.useShizuku && ShizukuBridge.granted() -> "shizuku"
+                else -> return BackgroundResult(
+                    false, null, "plain", null,
+                    "privileged shell is not enabled in Settings (root/Shizuku)",
+                )
+            }
+        } else {
+            pickBackend(command)
+        }
+        val workDir = resolveWorkDir(srv, cwd)
+            ?: return BackgroundResult(
+                false, null, "plain", null,
+                "cwd is not allowed or does not exist: ${cwd ?: "?"}",
+            )
+        val draft = ShellJobs.create(command, backend)
+            ?: return BackgroundResult(false, null, backend, null, "app context unavailable")
+        if (backend == "shizuku") {
+            val shizukuWorkDir = if (cwd.isNullOrBlank()) null else workDir.absolutePath
+            val started = ShellJobs.launchWorker(draft) { out ->
+                val res = ShizukuBridge.exec(command, shizukuWorkDir, 600_000L)
+                if (res == null) {
+                    out.append("shizuku exec unavailable\n")
+                    1
+                } else {
+                    out.append(res.out)
+                    if (res.err.isNotBlank()) out.append("\n").append(res.err)
+                    res.exitCode
+                }
+            }
+            return BackgroundResult(
+                started.ok, draft.id, "shizuku", draft.logPath, started.error,
+            )
+        }
+        val effectiveBackend = if (backend == "shizuku") "plain" else backend
+        return try {
+            val pb = if (effectiveBackend == "root") {
+                ProcessBuilder(
+                    "su", "-c",
+                    "cd ${shQuote(workDir.absolutePath)} && $command",
+                )
+            } else {
+                ProcessBuilder("sh", "-c", command).directory(workDir)
+            }
+            val started = ShellJobs.launchProcess(draft, pb)
+            BackgroundResult(
+                started.ok,
+                draft.id,
+                effectiveBackend,
+                draft.logPath,
+                started.error,
+            )
+        } catch (e: Exception) {
+            BackgroundResult(
+                false,
+                draft.id,
+                effectiveBackend,
+                draft.logPath,
+                "background start failed: ${e.message}",
+            )
         }
     }
 

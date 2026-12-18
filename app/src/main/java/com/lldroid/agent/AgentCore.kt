@@ -121,13 +121,17 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - wait_stable {"stable_ms":int?,"timeout_ms":int?} - wait until the UI stops changing (animations, transitions)
 - wait_for_change {"timeout_ms":int?,"stable_ms":int?} - wait until the screen changes, then return a compact diff (added/removed lines). Use after taps that open a screen or a dialog.
 - ui_diff {} - show only what changed since the snapshot you just saw. Cheap alternative to asking for the full tree again.
+- screen_diff {"threshold":int?} - compare a fresh screenshot with the previous screen_diff frame; returns % changed pixels and bounding boxes of changed regions in screen pixels. First call captures a baseline. Use for canvas/games/animations or when the UI tree is sparse.
 - system {"kind":"notifications|quick_settings|power_dialog|lock_screen|split_screen|settings|open_url|share|volume_up|volume_down|mute|unmute|brightness","panel":str?,"url":str?,"text":str?,"value":int?} — safe system panels/actions; no root.
 - memory_save {"text":str,"tags":[str]?,"pinned":bool?} — remember a durable fact, preference or path. NEVER save passwords, tokens, 2FA codes or card data.
 - memory_search {"query":str,"limit":int?} — find saved facts.
 - memory_list {"limit":int?} — list saved facts.
 - memory_delete {"id":long} — forget a fact.
 - ask_user {"question":str,"options":[str]?,"secret":bool?} — pause and ask the user in the app: logins, 2FA, choices. Set secret=true for passwords/codes; never ask for secrets in plain chat.
-- shell {"cmd":str,"timeout_ms":int?,"cwd":str?,"privileged":bool?,"backend":"auto"|"debian"|"android","show":bool?} — /bin/sh -c; multi-line scripts are allowed. backend=auto uses Debian when installed, otherwise Android. For Android, cwd is the app dir or a path under /sdcard, timeout_ms is 1000–120000, and privileged=true uses root/Shizuku only if enabled. For Debian, cwd is a guest path such as /workspace, /root or /sdcard, timeout_ms is 1000–600000. stdout and stderr are returned separately. show=true opens a live terminal window. Non-interactive: no destructive commands (rm -rf, mkfs, dd, reboot). Do not use privileged=true with backend=debian; use backend=android for Android system commands.
+- shell {"cmd":str,"timeout_ms":int?,"cwd":str?,"privileged":bool?,"backend":"auto"|"debian"|"android","show":bool?,"background":bool?,"pty":bool?} - bash -c/sh -c; multi-line scripts are allowed. backend=auto uses Debian when installed, otherwise Android. For Android, cwd is the app dir or a path under /sdcard, timeout_ms is 1000-120000, and privileged=true uses root/Shizuku only if enabled. For Debian, cwd is a guest path such as /workspace, /root or /sdcard, timeout_ms is 1000-600000. stdout and stderr are returned separately. background=true starts a background job and returns its job id + log path immediately (use shell_logs/shell_kill; do not block). pty=true runs under a pseudo-terminal (Debian `script`; needed for progress bars, git/apt interactive colors, TTY-only tools). show=true opens a live terminal window. Non-interactive: no destructive commands (rm -rf, mkfs, dd, reboot). Do not use privileged=true with backend=debian; use backend=android for Android system commands.
+- shell_logs {"id":str,"max_chars":int?,"tail_lines":int?} - status and output tail of a background shell job from `shell background=true`.
+- shell_kill {"id":str} - stop a running background shell job.
+- shell_jobs {} - list recent background shell jobs (id, command, status).
 - file_list {"path":str,"recursive":bool?,"max_entries":int?,"glob":str?} - list a directory or walk it recursively; glob matches a file name or relative path (*.log, build/*.txt). Shows size and mtime. Prefer this over shell `ls`.
 - file_read {"path":str,"max_chars":int?,"offset":int?,"start_line":int?,"max_lines":int?} - read a UTF-8 text file. Use offset/max_chars for big logs, or start_line/max_lines for safe line paging (does not cut UTF-8 or lines). Up to 50k chars per call.
 - file_grep {"path":str,"pattern":str,"ignore_case":bool?,"max_matches":int?} — regex search inside a file with line numbers.
@@ -177,7 +181,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|ui_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|ui_diff|screen_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -186,24 +190,29 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         task: String,
         history: List<ChatTurn> = emptyList(),
         attachments: List<Attachment> = emptyList(),
+        chatId: String = "",
+        agentId: Long = 0L,
+        resume: RunCheckpoint? = null,
         onEvent: (AgentEvent) -> Unit,
     ): String {
-        Log.d("LLDroid", "TASK: $task")
+        Log.d("LLDroid", "TASK: $task${if (resume != null) " (resume)" else ""}")
         eventSink = onEvent
         val attachmentLines = attachments.joinToString("\n") {
             "- ${it.name} (${it.mime}, ${it.size} bytes): ${it.path}"
         }
-        val goal = if (attachments.isEmpty()) {
+        val freshGoal = if (attachments.isEmpty()) {
             task
         } else {
             "$task\n\nAttachments:\n$attachmentLines"
         }
+        val goal = resume?.goal?.takeIf { it.isNotBlank() } ?: freshGoal
         return try {
             withContext(Dispatchers.IO) {
             lastTreeHash = null
             lastTreePkg = null
             lastUiSnapshot = emptyList()
             lastUiSnapshotPkg = ""
+            ScreenDiffTracker.reset()
             pendingImage = null
             pendingImageNote = ""
             val runProvider = SettingsManager.activeProvider()
@@ -238,23 +247,36 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 pendingAskId = 0
             }
             var messages = JSONArray()
-            messages.put(msg("system", systemPrompt()))
-            val memoryBlock = MemoryStore.promptBlock(task)
-            if (memoryBlock.isNotBlank()) {
-                messages.put(msg("system", memoryBlock))
+            if (resume != null) {
+                runCatching { JSONArray(resume.messagesJson) }.getOrNull()?.let { loaded ->
+                    for (i in 0 until loaded.length()) {
+                        loaded.optJSONObject(i)?.let { messages.put(it) }
+                    }
+                }
             }
-            for (turn in history.takeLast(10)) {
-                val role = if (turn.role == "user") "user" else "assistant"
-                messages.put(msg(role, turn.text.take(600)))
+            if (messages.length() == 0) {
+                messages.put(msg("system", systemPrompt()))
+                val memoryBlock = MemoryStore.promptBlock(task)
+                if (memoryBlock.isNotBlank()) {
+                    messages.put(msg("system", memoryBlock))
+                }
+                for (turn in history.takeLast(10)) {
+                    val role = if (turn.role == "user") "user" else "assistant"
+                    messages.put(msg(role, turn.text.take(600)))
+                }
+                messages.put(msg("user", "Goal: $goal"))
+            } else {
+                eventSink?.invoke(
+                    AgentEvent.Note(AppText.t("Продолжаю с места остановки…")),
+                )
             }
-            messages.put(msg("user", "Goal: $goal"))
 
             var lastAction = ""
             var lastParams = ""
             var lastAutoOcrHash = 0
             var visionFailures = 0
             var repeatCount = 0
-            var actionsDone = 0
+            var actionsDone = resume?.actionsDone ?: 0
             var webCalls = 0
             var overflowRecoveries = 0
             // Фактический prompt_tokens последнего основного запроса — база для
@@ -262,12 +284,15 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var lastActualPrompt = 0
             var lastRawAtCall = 0
             var lastHadImage = false
-            val evidence = StringBuilder()
+            val evidence = StringBuilder().apply {
+                if (resume != null) append(resume.evidence)
+            }
             val maxIters = SettingsManager.actionLimit
             val unlimited = maxIters == SettingsManager.UNLIMITED_ACTION_LIMIT
+            val startIter = (resume?.iterations ?: 0) + 1
 
             // Безлимит: Int.MAX_VALUE в 1..maxIters не переполняется и не ограничивает цикл.
-            for (iter in 1..maxIters) {
+            for (iter in startIter..maxIters) {
                 var uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
                 val baseUiSummary = uiSummary
                 val currentApp = LldroidAccessibilityService.instance
@@ -333,6 +358,18 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     lastHadImage = false
                     eventSink?.invoke(
                         AgentEvent.Note(AppText.t("Контекст: старые шаги сжаты моделью")),
+                    )
+                }
+                if (chatId.isNotBlank() || agentId != 0L) {
+                    RunCheckpointStore.save(
+                        chatId = chatId,
+                        agentId = agentId,
+                        task = task,
+                        goal = goal,
+                        messages = messages,
+                        evidence = evidence.toString(),
+                        actionsDone = actionsDone,
+                        iterations = iter - 1,
                     )
                 }
 
@@ -471,6 +508,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val text = params.optString("text", "").ifBlank { "…" }
                     Log.d("LLDroid", "REPLY: ${text.take(200)}")
                     onEvent(AgentEvent.Reply(text))
+                    RunCheckpointStore.clear()
                     return@withContext text
                 }
 
@@ -495,6 +533,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         continue
                     }
                     if (verdict.first) {
+                        RunCheckpointStore.clear()
                         return@withContext AppText.f(
                             "Готово: {0}\n{1}\nДействий выполнено: {2}",
                             task,
@@ -594,6 +633,68 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         ),
                     )
                     messages.put(msg("user", "UI diff since the snapshot you saw:\n$diff"))
+                    continue
+                }
+
+                if (actionName == "screen_diff") {
+                    val threshold = params.optInt("threshold", 28).coerceIn(1, 255)
+                    val bitmap = ActionExecutor.captureScreenshotBitmap()
+                    if (bitmap == null) {
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "screen_diff",
+                                AppText.t("не удалось получить скриншот"),
+                                false,
+                            ),
+                        )
+                        messages.put(
+                            msg("user", "screen_diff failed: could not capture the screen."),
+                        )
+                        continue
+                    }
+                    val result = try {
+                        ScreenDiffTracker.compare(bitmap, threshold)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    val text = if (result.baseline) {
+                        "Baseline screenshot captured (${result.totalCells}-cell grid). " +
+                            "Call screen_diff again after the next action to see what changed."
+                    } else {
+                        buildString {
+                            appendLine(
+                                "Changed: ~${result.percent}% (${result.changedCells}/" +
+                                    "${result.totalCells} cells, threshold=$threshold).",
+                            )
+                            if (result.regions.isEmpty()) {
+                                append("No changed regions.")
+                            } else {
+                                appendLine("Changed regions (screen pixels, up to 8):")
+                                result.regions.forEachIndexed { i, r ->
+                                    appendLine(
+                                        "${i + 1}. x=${r.left}..${r.right} " +
+                                            "y=${r.top}..${r.bottom} (${r.width}x${r.height})",
+                                    )
+                                }
+                            }
+                        }.trim()
+                    }
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "screen_diff",
+                            if (result.baseline) {
+                                AppText.t("базовый кадр")
+                            } else {
+                                AppText.f("изменено ~{0}%", result.percent)
+                            },
+                            true,
+                        ),
+                    )
+                    messages.put(msg("user", "Tool result screen_diff:\n$text"))
+                    evidence.appendLine(
+                        "screen_diff: " +
+                            if (result.baseline) "baseline" else "${result.percent}% changed",
+                    )
                     continue
                 }
 
@@ -1407,6 +1508,62 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName == "shell_logs") {
+                    val jobId = params.optString("id").trim()
+                    val maxChars = params.optInt("max_chars", 8000).coerceIn(500, 20_000)
+                    val tailLines = if (params.has("tail_lines")) {
+                        params.optInt("tail_lines", 200)
+                    } else {
+                        null
+                    }
+                    val text = ShellJobs.logs(jobId, maxChars, tailLines)
+                    val ok = !text.startsWith("ERROR")
+                    val head = text.lineSequence().firstOrNull().orEmpty().take(140)
+                    onEvent(AgentEvent.ToolCall("shell_logs($jobId)", head, ok))
+                    messages.put(msg("user", "Tool result shell_logs:\n${text.take(9000)}"))
+                    evidence.appendLine("shell_logs($jobId): $head")
+                    continue
+                }
+
+                if (actionName == "shell_kill") {
+                    val jobId = params.optString("id").trim()
+                    val text = ShellJobs.kill(jobId)
+                    val ok = !text.startsWith("ERROR")
+                    onEvent(
+                        AgentEvent.ToolCall("shell_kill($jobId)", text.take(140), ok),
+                    )
+                    messages.put(msg("user", "Tool result shell_kill:\n${text.take(2000)}"))
+                    evidence.appendLine("shell_kill($jobId): ${text.take(200)}")
+                    continue
+                }
+
+                if (actionName == "shell_jobs") {
+                    val list = ShellJobs.list()
+                    val text = if (list.isEmpty()) {
+                        "No background shell jobs."
+                    } else {
+                        list.joinToString("\n") { job ->
+                            val state = when {
+                                job.running -> "running"
+                                job.exitCode != null -> "exit=${job.exitCode}"
+                                !job.tracked -> "untracked"
+                                else -> "finished"
+                            }
+                            "${job.id} [$state] backend=${job.backend} " +
+                                "log=${job.logPath} cmd=${job.command.replace('\n', ' ').take(80)}"
+                        }
+                    }
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "shell_jobs",
+                            AppText.f("задач: {0}", list.size),
+                            true,
+                        ),
+                    )
+                    messages.put(msg("user", "Tool result shell_jobs:\n${text.take(4000)}"))
+                    continue
+                }
+
                 if (actionName == "shell") {
                     val cmd = params.optString("cmd")
                     val timeout = params.optLong("timeout_ms", 15000L).coerceIn(1000L, 600_000L)
@@ -1414,6 +1571,47 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val privileged = params.optBoolean("privileged", false)
                     val backend = params.optString("backend", "auto")
                     val show = params.optBoolean("show", false)
+                    val pty = params.optBoolean("pty", false)
+                    if (params.optBoolean("background", false)) {
+                        val started = ActionExecutor.shellBackground(
+                            cmd,
+                            cwd = cwd,
+                            privileged = privileged,
+                            requestedBackend = backend,
+                            pty = pty,
+                        )
+                        val jobId = started.jobId ?: "?"
+                        val body = if (started.ok) {
+                            "Started background job $jobId\nbackend: ${started.backend}\n" +
+                                "log: ${started.logPath}\n" +
+                                "Use shell_logs {\"id\":\"$jobId\"} to read output and " +
+                                "shell_kill {\"id\":\"$jobId\"} to stop it."
+                        } else {
+                            "Background job failed: ${started.error}\n" +
+                                "backend: ${started.backend}\nlog: ${started.logPath ?: "-"}"
+                        }
+                        Log.d(
+                            "LLDroid",
+                            "SHELL BG: $cmd -> job=$jobId ok=${started.ok}",
+                        )
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "shell_bg(\"${short(cmd)}\")",
+                                if (started.ok) {
+                                    "job $jobId · log ${started.logPath}"
+                                } else {
+                                    started.error.take(160)
+                                },
+                                started.ok,
+                            ),
+                        )
+                        messages.put(msg("user", "Tool result shell background:\n$body"))
+                        evidence.appendLine(
+                            "shell_bg($jobId): " +
+                                if (started.ok) "started (${started.backend})" else "failed",
+                        )
+                        continue
+                    }
                     val res = ActionExecutor.shell(
                         cmd,
                         timeoutMs = timeout,
@@ -1422,6 +1620,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         privileged = privileged,
                         requestedBackend = backend,
                         show = show,
+                        pty = pty,
                     )
                     val ok = res.exitCode == 0
                     fun cap(s: String, n: Int): String =
@@ -1931,6 +2130,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "wait_stable" -> "wait_stable(${params.optLong("stable_ms", 500)}ms)"
         "wait_for_change" -> "wait_for_change(${params.optLong("timeout_ms", 5000)}ms)"
         "ui_diff" -> "ui_diff"
+        "screen_diff" -> "screen_diff"
         "scroll" -> {
             val dir = if (params.optString("direction").equals("up", true)) "up" else "down"
             val target = when {
@@ -1944,6 +2144,9 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         }
         "wait" -> "wait(${params.optLong("ms")}ms)"
         "shell" -> "shell(\"${short(params.optString("cmd"))}\")"
+        "shell_logs" -> "shell_logs(${params.optString("id")})"
+        "shell_kill" -> "shell_kill(${params.optString("id")})"
+        "shell_jobs" -> "shell_jobs"
         "screenshot" -> "screenshot"
         "ocr" -> "ocr"
         "ui_tree" -> "ui_tree"

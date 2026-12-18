@@ -188,6 +188,14 @@ object AppText {
             "Context: ~{0}% of the window ({1} of {2} tokens) — compressing older steps…",
         "Контекст: окно модели меньше — сжимаю и повторяю…" to
             "Context: the model window is smaller — compressing and retrying…",
+        "базовый кадр" to "baseline frame",
+        "изменено ~{0}%" to "~{0}% changed",
+        "задач: {0}" to "{0} jobs",
+        "Задача была прервана" to "The task was interrupted",
+        "Продолжить с места остановки" to "Resume from checkpoint",
+        "Продолжаю с места остановки…" to "Resuming from checkpoint…",
+        "Чекпоинт удалён" to "Checkpoint removed",
+        "Снимок экрана: изменено ~{0}%" to "Screen diff: ~{0}% changed",
         "Контекст: модель недоступна — жёсткая обрезка" to
             "Context: model unavailable — hard trim",
         "Вниз" to "Jump to latest",
