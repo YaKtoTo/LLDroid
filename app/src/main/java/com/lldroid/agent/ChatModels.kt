@@ -63,6 +63,8 @@ data class ChatMessage(
     val streaming: Boolean = false,
     val createdAt: Long = 0L,
     val status: MessageStatus = MessageStatus.DONE,
+    /** ID модели, которой отвечал агент (пусто у пользовательских/старых сообщений). */
+    val model: String = "",
 ) {
     fun plainText(): String = parts
         .filterIsInstance<ChatPart.Text>()

@@ -110,6 +110,7 @@ object ConversationStore {
                         streaming = false,
                         createdAt = m.optLong("ts", 0L),
                         status = if (interrupted) MessageStatus.STOPPED else rawStatus,
+                        model = m.optString("model", ""),
                     ),
                 )
             }
@@ -191,6 +192,7 @@ object ConversationStore {
                         .put("role", m.role.name)
                         .put("ts", m.createdAt)
                         .put("status", m.status.name)
+                        .put("model", m.model)
                         .put("parts", partsArr),
                 )
             }

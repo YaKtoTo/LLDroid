@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -49,11 +50,15 @@ fun MemoryScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val hapticView = LocalView.current
     var entries by remember { mutableStateOf<List<MemoryStore.Entry>>(emptyList()) }
+    var totalEntries by remember { mutableIntStateOf(0) }
     var addOpen by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(SettingsManager.memoryEnabled) }
 
     fun refresh() {
-        entries = MemoryStore.all()
+        val all = MemoryStore.all()
+        totalEntries = all.size
+        entries = all.take(200)
     }
 
     LaunchedEffect(Unit) {
@@ -77,117 +82,165 @@ fun MemoryScreen(onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(padding),
             verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(16.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                AppText.t("Использовать память"),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                AppText.t("Агент подмешивает факты в начало каждой задачи."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = {
+                                enabled = it
+                                SettingsManager.memoryEnabled = it
+                                Haptics.tick(hapticView)
+                            },
+                        )
+                    }
+
                     Text(
-                        AppText.t("Использовать память"),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        AppText.t("Агент подмешивает факты в начало каждой задачи."),
+                        AppText.t(
+                            "Факты, предпочтения и пути. Не храните пароли, токены и коды 2FA.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = {
-                        enabled = it
-                        SettingsManager.memoryEnabled = it
-                        Haptics.tick(hapticView)
-                    },
-                )
-            }
 
-            Text(
-                AppText.t(
-                    "Факты, предпочтения и пути. Не храните пароли, токены и коды 2FA.",
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Button(
-                onClick = { addOpen = true },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(AppText.t("Добавить факт"))
-            }
-
-            if (entries.isEmpty()) {
-                Text(
-                    AppText.t("Память пуста."),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                entries.forEach { entry ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        shape = MaterialTheme.shapes.medium,
+                    Button(
+                        onClick = { addOpen = true },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(AppText.t("Добавить факт"))
+                    }
+
+                    if (entries.isEmpty()) {
+                        Text(
+                            AppText.t("Память пуста."),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            items(entries, key = { it.id }) { entry ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                entry.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (entry.tags.isNotEmpty()) {
                                 Text(
-                                    entry.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                if (entry.tags.isNotEmpty()) {
-                                    Text(
-                                        entry.tags.joinToString(", "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    MemoryStore.delete(entry.id)
-                                    refresh()
-                                    Haptics.tick(hapticView)
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = AppText.t("Удалить"),
-                                    tint = MaterialTheme.colorScheme.error,
+                                    entry.tags.joinToString(", "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
+                        IconButton(
+                            onClick = {
+                                MemoryStore.delete(entry.id)
+                                refresh()
+                                Haptics.tick(hapticView)
+                            },
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = AppText.t("Удалить"),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
+            }
+            if (entries.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider()
+                        OutlinedButton(
+                            onClick = { confirmClear = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(AppText.t("Очистить всё"))
+                        }
+                        if (totalEntries > entries.size) {
+                            Text(
+                                AppText.f(
+                                    "Показаны первые {0} из {1}",
+                                    entries.size,
+                                    totalEntries,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            item { Spacer(modifier = Modifier.height(12.dp)) }
+        }
+    }
 
-                HorizontalDivider()
-                OutlinedButton(
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(AppText.t("Очистить всю память?")) },
+            text = {
+                Text(
+                    AppText.t(
+                        "Все сохранённые факты будут удалены без возможности восстановления.",
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
                     onClick = {
+                        confirmClear = false
                         MemoryStore.clear()
                         refresh()
                         Haptics.tick(hapticView)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(AppText.t("Очистить всё"))
+                    Text(
+                        AppText.t("Очистить всё"),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-        }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text(AppText.t("Отмена"))
+                }
+            },
+        )
     }
 
     if (addOpen) {

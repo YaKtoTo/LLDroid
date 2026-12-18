@@ -263,6 +263,9 @@ object AgentSession {
 
     fun startRun(task: String): Long {
         val id = nextId++
+        val activeModel = runCatching {
+            SettingsManager.model(SettingsManager.activeProvider())
+        }.getOrDefault("")
         messages.add(
             ChatMessage(
                 id = id,
@@ -271,6 +274,7 @@ object AgentSession {
                 streaming = true,
                 createdAt = System.currentTimeMillis(),
                 status = MessageStatus.RUNNING,
+                model = activeModel,
             ),
         )
         isRunning = true
@@ -511,6 +515,26 @@ object AgentSession {
             messages.removeAt(messages.lastIndex)
         }
         saveNow()
+    }
+
+    /** Удалить одно сообщение (кроме приветствия и во время run). */
+    fun deleteMessage(id: Long): Boolean {
+        if (isRunning || id == 0L) return false
+        val index = messages.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        messages.removeAt(index)
+        saveNow()
+        return true
+    }
+
+    /** Удалить несколько сообщений (мультивыбор). */
+    fun deleteMessages(ids: Set<Long>): Int {
+        if (isRunning) return 0
+        val targets = ids - 0L
+        if (targets.isEmpty()) return 0
+        val removed = messages.removeAll { it.id in targets }
+        if (removed) saveNow()
+        return if (removed) targets.size else 0
     }
 
     fun updateDraft(text: String) {

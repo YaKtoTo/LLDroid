@@ -16,7 +16,8 @@
 - **Долгоживущие shell-сессии**: `shell_session_open` (Debian `bash --noprofile --norc` под PRoot / Android `sh` / root `sh`, без Shizuku), `shell_session_send` (stdout+stderr merged, маркер с `$?`, timeout закрывает сессию), `shell_session_close` (kill дерева). `cd`/`export` сохраняются между вызовами. Live: 4 команды (`cd ..`, `pwd`, `export MYVAR=hello`, `echo $MYVAR`) → `exit=0`, вывод `hello`, закрытие → `exit=137`.
 - **Параллельный shell**: `shell_parallel` 1–5 независимых команд (строки или объекты с cwd/backend/privileged/timeout), одновременный запуск через `async`, общий вывод с exit-кодами. Live: 2 команды → `2 ok` за 211 мс.
 - **DSML-парсер**: терпим к потерянному `>`/`<` на границе параметров (раньше id втягивал следующий параметр) и парсит JSON-массивы/объекты в `string="false"` (`shell_parallel.commands`); JVM-тесты `ToolCallParserTest`.
-- **Проверено**: 158 JVM-тестов, `assembleDebug`, `legal assets OK`, live на Poco (`versionName=0.8.5`).
+- **UI чатов**: время и модель под сообщением (`ChatMessage.model`, сохраняется в JSON; старые сообщения без модели); меню чата: «Поделиться Markdown/JSON» через Android share sheet, «Поиск по чату» (счётчик совпадений, ↑/↓, подсветка сообщения), «Выбрать сообщения» (мультивыбор: копировать/удалить выбранные с подтверждением); действия сообщения: «Поделиться», «Изменить и отправить» (обрезка истории и новый запуск), «Удалить» с подтверждением; в памяти — подтверждение «Очистить всё» и ленивый список первых 200 записей с подписью «Показаны первые N из M». JVM-тесты `ChatExportTest`.
+- **Проверено**: 161 JVM-тест, `assembleDebug`, `legal assets OK`, live на Poco (`versionName=0.8.5`).
 
 ## 0.8.4 (ветка `fix/0.8.4`, не выпущена)
 

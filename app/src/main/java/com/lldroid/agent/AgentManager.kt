@@ -51,6 +51,32 @@ class AgentManager(private val context: Context) {
         RunCheckpointStore.clear()
     }
 
+    /** Изменить сообщение пользователя, обрезать историю после него и запустить заново. */
+    fun editAndResend(messageId: Long, newText: String) {
+        if (AgentSession.isRunning) return
+        val clean = newText.trim()
+        if (clean.isBlank()) return
+        val index = AgentSession.messages.indexOfFirst { it.id == messageId }
+        if (index < 0) return
+        RunCheckpointStore.clear()
+        AgentSession.truncateFrom(index)
+        runTask(clean, AgentSession.historyForLlm())
+    }
+
+    /** Удалить одно сообщение из текущего чата. */
+    fun deleteMessage(messageId: Long) {
+        if (AgentSession.isRunning) return
+        RunCheckpointStore.clear()
+        AgentSession.deleteMessage(messageId)
+    }
+
+    /** Удалить выбранные сообщения (мультивыбор). */
+    fun deleteMessages(ids: Set<Long>) {
+        if (AgentSession.isRunning) return
+        RunCheckpointStore.clear()
+        AgentSession.deleteMessages(ids)
+    }
+
     /** Повторяет ответ агента: удаляет его и запускает предыдущую задачу заново. */
     fun retry(agentId: Long) {
         if (AgentSession.isRunning) return

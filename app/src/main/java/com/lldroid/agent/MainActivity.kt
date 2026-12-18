@@ -375,6 +375,13 @@ fun MainScreen(
     var modelList by remember { mutableStateOf(SettingsManager.models(provider.id)) }
     var modelError by remember { mutableStateOf("") }
     var loadingModels by remember { mutableStateOf(false) }
+    var chatMenuOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember(AgentSession.currentId) { mutableStateOf(false) }
+    var searchQuery by remember(AgentSession.currentId) { mutableStateOf("") }
+    var searchIdx by remember(AgentSession.currentId) { mutableIntStateOf(0) }
+    var selectionMode by remember(AgentSession.currentId) { mutableStateOf(false) }
+    val selectedIds = remember(AgentSession.currentId) { mutableStateListOf<Long>() }
+    var confirmDeleteSelection by remember { mutableStateOf(false) }
     var pendingAttachments by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     val attachPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -403,6 +410,46 @@ fun MainScreen(
     var stickToBottom by remember { mutableStateOf(true) }
     var unread by remember { mutableIntStateOf(0) }
     var lastSeen by remember { mutableIntStateOf(messages.size) }
+
+    val searchTerm = searchQuery.trim()
+    val searchHits = if (searchOpen && searchTerm.isNotEmpty()) {
+        messages.mapIndexedNotNull { index, m ->
+            if (m.id != 0L && m.plainText().contains(searchTerm, ignoreCase = true)) {
+                index
+            } else {
+                null
+            }
+        }
+    } else {
+        emptyList()
+    }
+    LaunchedEffect(searchTerm) { searchIdx = 0 }
+    LaunchedEffect(AgentSession.currentId) {
+        searchOpen = false
+        searchQuery = ""
+        searchIdx = 0
+        selectionMode = false
+        selectedIds.clear()
+        confirmDeleteSelection = false
+    }
+    val hitPosition = if (searchHits.isEmpty()) -1 else searchIdx.coerceIn(0, searchHits.size - 1)
+    val highlightedId = if (hitPosition >= 0) {
+        messages.getOrNull(searchHits[hitPosition])?.id
+    } else {
+        null
+    }
+    fun stepSearch(delta: Int) {
+        if (searchHits.isEmpty()) return
+        searchIdx = (searchIdx + delta + searchHits.size) % searchHits.size
+        val itemIndex = searchHits[searchIdx]
+        stickToBottom = false
+        scope.launch { listState.animateScrollToItem(itemIndex) }
+    }
+    fun currentChatTitle(): String =
+        AgentSession.chats.firstOrNull { it.id == AgentSession.currentId }
+            ?.title
+            ?.takeIf { it.isNotBlank() }
+            ?: AppText.t("Чат LLDroid")
 
     suspend fun scrollToBottom(animate: Boolean) {
         if (messages.isEmpty()) return
@@ -688,14 +735,74 @@ fun MainScreen(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(
+                            onClick = { chatMenuOpen = true },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = AppText.t("Действия с чатом"),
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = chatMenuOpen,
+                            onDismissRequest = { chatMenuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(AppText.t("Поделиться Markdown")) },
+                                onClick = {
+                                    chatMenuOpen = false
+                                    sharePlainText(
+                                        ctx,
+                                        currentChatTitle(),
+                                        ChatExport.toMarkdown(
+                                            currentChatTitle(),
+                                            messages.toList(),
+                                        ),
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(AppText.t("Поделиться JSON")) },
+                                onClick = {
+                                    chatMenuOpen = false
+                                    sharePlainText(
+                                        ctx,
+                                        currentChatTitle(),
+                                        ChatExport.toJson(
+                                            currentChatTitle(),
+                                            messages.toList(),
+                                        ),
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(AppText.t("Поиск по чату")) },
+                                onClick = {
+                                    chatMenuOpen = false
+                                    searchOpen = !searchOpen
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(AppText.t("Выбрать сообщения")) },
+                                onClick = {
+                                    chatMenuOpen = false
+                                    selectedIds.clear()
+                                    selectionMode = true
+                                },
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onChats,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             Icons.Default.Menu,
                             contentDescription = AppText.t("Чаты"),
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                     IconButton(
@@ -709,15 +816,185 @@ fun MainScreen(
                             }
                         },
                         enabled = !isRunning,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             Icons.Default.Add,
                             contentDescription = AppText.t("Новый чат"),
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                 }
+            }
+
+            if (searchOpen) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            AppText.t("Поиск…"),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                        if (searchTerm.isNotEmpty()) {
+                            Text(
+                                if (searchHits.isEmpty()) {
+                                    AppText.t("Нет совпадений")
+                                } else {
+                                    "${hitPosition + 1}/${searchHits.size}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val navMod = Modifier.semantics {
+                            contentDescription = AppText.t("Навигация по совпадениям")
+                        }
+                        IconButton(
+                            onClick = { stepSearch(-1) },
+                            enabled = searchHits.isNotEmpty(),
+                            modifier = Modifier.size(36.dp).then(navMod),
+                        ) {
+                            Text("↑", style = MaterialTheme.typography.titleMedium)
+                        }
+                        IconButton(
+                            onClick = { stepSearch(1) },
+                            enabled = searchHits.isNotEmpty(),
+                            modifier = Modifier.size(36.dp).then(navMod),
+                        ) {
+                            Text("↓", style = MaterialTheme.typography.titleMedium)
+                        }
+                        IconButton(
+                            onClick = {
+                                searchOpen = false
+                                searchQuery = ""
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Clear,
+                                contentDescription = AppText.t("Закрыть"),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectionMode) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            AppText.f("Выбрано: {0}", selectedIds.size),
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 4.dp),
+                        )
+                        TextButton(
+                            onClick = {
+                                val text = messages
+                                    .filter { it.id in selectedIds }
+                                    .map { it.plainText() }
+                                    .filter { it.isNotBlank() }
+                                    .joinToString("\n\n---\n\n")
+                                if (text.isNotBlank()) {
+                                    val clipboard = ctx.getSystemService(
+                                        Context.CLIPBOARD_SERVICE,
+                                    ) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("LLDroid", text),
+                                    )
+                                    android.widget.Toast.makeText(
+                                        ctx,
+                                        AppText.t("Скопировано"),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            enabled = selectedIds.isNotEmpty(),
+                        ) {
+                            Text(AppText.t("Копировать"))
+                        }
+                        TextButton(
+                            onClick = { confirmDeleteSelection = true },
+                            enabled = selectedIds.isNotEmpty() && !isRunning,
+                        ) {
+                            Text(
+                                AppText.t("Удалить"),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                selectionMode = false
+                                selectedIds.clear()
+                            },
+                        ) {
+                            Text(AppText.t("Отмена"))
+                        }
+                    }
+                }
+            }
+            if (confirmDeleteSelection) {
+                AlertDialog(
+                    onDismissRequest = { confirmDeleteSelection = false },
+                    title = {
+                        Text(AppText.f("Удалить сообщений: {0}?", selectedIds.size))
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmDeleteSelection = false
+                                agentManager.deleteMessages(selectedIds.toSet())
+                                selectedIds.clear()
+                                selectionMode = false
+                            },
+                        ) {
+                            Text(
+                                AppText.t("Удалить"),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDeleteSelection = false }) {
+                            Text(AppText.t("Отмена"))
+                        }
+                    },
+                )
             }
 
             val serviceReady = LldroidAccessibilityService.instance != null
@@ -753,8 +1030,54 @@ fun MainScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
-                    items(messages, key = { "${AgentSession.currentId}_${it.id}" }) { msg ->
-                        ChatBubble(msg)
+                    itemsIndexed(
+                        messages,
+                        key = { _, msg -> "${AgentSession.currentId}_${msg.id}" },
+                    ) { _, msg ->
+                        val isHit = highlightedId != null && msg.id == highlightedId
+                        val bubble: @Composable () -> Unit = {
+                            Box(
+                                modifier = if (isHit) {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            MaterialTheme.colorScheme.tertiaryContainer
+                                                .copy(alpha = 0.35f),
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                        .padding(4.dp)
+                                } else {
+                                    Modifier.fillMaxWidth()
+                                },
+                            ) {
+                                ChatBubble(msg)
+                            }
+                        }
+                        if (selectionMode && msg.id != 0L) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Checkbox(
+                                    checked = selectedIds.contains(msg.id),
+                                    onCheckedChange = { checked ->
+                                        if (checked) {
+                                            if (!selectedIds.contains(msg.id)) {
+                                                selectedIds.add(msg.id)
+                                            }
+                                        } else {
+                                            selectedIds.remove(msg.id)
+                                        }
+                                    },
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    bubble()
+                                }
+                            }
+                        } else {
+                            bubble()
+                        }
                     }
                 }
                 if (!stickToBottom) {
@@ -1677,9 +2000,32 @@ private fun MessageFooter(msg: ChatMessage) {
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val time = if (msg.createdAt > 0L) {
+            java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(msg.createdAt))
+        } else {
+            ""
+        }
+        val meta = buildList {
+            if (time.isNotBlank()) add(time)
+            if (msg.role == ChatRole.AGENT && msg.model.isNotBlank()) add(msg.model)
+        }.joinToString(" · ")
+        if (meta.isNotBlank()) {
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 2.dp),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
         if (status != null) {
             Text(
                 text = status,
@@ -1700,9 +2046,14 @@ private fun MessageFooter(msg: ChatMessage) {
 @Composable
 private fun MessageActions(msg: ChatMessage) {
     var expanded by remember { mutableStateOf(false) }
+    var editOpen by remember { mutableStateOf(false) }
+    var editText by remember(msg.id) { mutableStateOf(msg.plainText()) }
+    var deleteOpen by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val view = LocalView.current
     val agentManager = remember(ctx) { AgentManager(ctx) }
+    val isRunning = AgentSession.isRunning
+    val isUser = msg.role == ChatRole.USER && msg.id != 0L
     val isLastAgent = msg.role == ChatRole.AGENT && msg.id != 0L &&
         AgentSession.messages.lastOrNull { it.role == ChatRole.AGENT }?.id == msg.id
     Box {
@@ -1729,6 +2080,17 @@ private fun MessageActions(msg: ChatMessage) {
                     Haptics.tick(view)
                 },
             )
+            DropdownMenuItem(
+                text = { Text(AppText.t("Поделиться")) },
+                onClick = {
+                    expanded = false
+                    sharePlainText(
+                        ctx,
+                        AppText.t("Сообщение"),
+                        ChatExport.singleMessageText(msg),
+                    )
+                },
+            )
             if (isLastAgent) {
                 DropdownMenuItem(
                     text = { Text(AppText.t("Повторить")) },
@@ -1739,8 +2101,100 @@ private fun MessageActions(msg: ChatMessage) {
                     },
                 )
             }
+            if (isUser && !isRunning) {
+                DropdownMenuItem(
+                    text = { Text(AppText.t("Изменить и отправить")) },
+                    onClick = {
+                        expanded = false
+                        editText = msg.plainText()
+                        editOpen = true
+                    },
+                )
+            }
+            if (!isRunning) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            AppText.t("Удалить"),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        deleteOpen = true
+                    },
+                )
+            }
         }
     }
+    if (editOpen) {
+        AlertDialog(
+            onDismissRequest = { editOpen = false },
+            title = { Text(AppText.t("Изменить и отправить")) },
+            text = {
+                OutlinedTextField(
+                    value = editText,
+                    onValueChange = { editText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 8,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val text = editText.trim()
+                        if (text.isNotEmpty()) {
+                            editOpen = false
+                            agentManager.editAndResend(msg.id, text)
+                        }
+                    },
+                    enabled = editText.isNotBlank(),
+                ) {
+                    Text(AppText.t("Отправить"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editOpen = false }) {
+                    Text(AppText.t("Отмена"))
+                }
+            },
+        )
+    }
+    if (deleteOpen) {
+        AlertDialog(
+            onDismissRequest = { deleteOpen = false },
+            title = { Text(AppText.t("Удалить сообщение?")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteOpen = false
+                        agentManager.deleteMessage(msg.id)
+                    },
+                ) {
+                    Text(
+                        AppText.t("Удалить"),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteOpen = false }) {
+                    Text(AppText.t("Отмена"))
+                }
+            },
+        )
+    }
+}
+
+private fun sharePlainText(context: Context, subject: String, text: String) {
+    if (text.isBlank()) return
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(send, AppText.t("Поделиться")))
 }
 
 private fun copyMessage(context: Context, msg: ChatMessage) {
