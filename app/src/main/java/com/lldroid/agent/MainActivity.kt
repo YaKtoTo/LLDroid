@@ -258,14 +258,8 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
         color = MaterialTheme.colorScheme.background,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Смещения читаются в draw-фазе (graphicsLayer) — без recomposition на каждый кадр.
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val p = progress.value
-                        translationX = if (stack.isNotEmpty()) -size.width * 0.22f * (1f - p) else 0f
-                    },
+                modifier = Modifier.fillMaxSize(),
             ) {
                 MainScreen(
                     onChats = { push(OverlayScreen.CHATS) },
@@ -285,20 +279,19 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                 }
             }
 
-            // Рендерим весь стек: нижний экран виден при драге верхнего.
+            // Стопка карт: нижний экран неподвижен и непрозрачен, верхний едет
+            // за пальцем/анимацией. Фон рисуется внутри graphicsLayer, чтобы
+            // непрозрачная подложка двигалась вместе с экраном, а не закрывала
+            // предыдущий экран серым прямоугольником.
             stack.forEachIndexed { index, screen ->
                 val isTop = index == stack.lastIndex
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
                         .graphicsLayer {
-                            translationX = if (isTop) {
-                                size.width * progress.value
-                            } else {
-                                -size.width * 0.22f * (1f - progress.value)
-                            }
-                        },
+                            translationX = if (isTop) size.width * progress.value else 0f
+                        }
+                        .background(MaterialTheme.colorScheme.background),
                 ) {
                     when (screen) {
                         OverlayScreen.SETTINGS -> SettingsScreen(

@@ -2,6 +2,7 @@ package com.lldroid.agent
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 
 object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
@@ -44,6 +45,7 @@ object SettingsManager {
         if (!::prefs.isInitialized) {
             prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             migrateLegacyApiKey()
+            migrateKeysToEncrypted()
             migrateDeepSeekModel()
             migrateBubbleClose()
         }
@@ -255,14 +257,22 @@ object SettingsManager {
         get() {
             try {
                 if (!isInitialized) return ""
-                return prefs.getString(KEY_SEARCH_API_KEY, "") ?: ""
+                return SecretCipher.readSecret(
+                    prefs.getString(KEY_SEARCH_API_KEY, "") ?: "",
+                )
             } catch (_: Exception) {
                 return ""
             }
         }
         set(value) {
             if (!isInitialized) return
-            prefs.edit().putString(KEY_SEARCH_API_KEY, value.trim()).apply()
+            val trimmed = value.trim()
+            prefs.edit()
+                .putString(
+                    KEY_SEARCH_API_KEY,
+                    if (trimmed.isEmpty()) "" else SecretCipher.storeSecret(trimmed),
+                )
+                .apply()
         }
 
     fun isSearchConfigured(provider: SearchProvider = searchProvider): Boolean = when {
@@ -435,7 +445,9 @@ object SettingsManager {
     fun apiKey(id: String): String {
         try {
             if (!isInitialized) return ""
-            return prefs.getString(KEY_API_KEY_PREFIX + id, "") ?: ""
+            return SecretCipher.readSecret(
+                prefs.getString(KEY_API_KEY_PREFIX + id, "") ?: "",
+            )
         } catch (_: Exception) {
             return ""
         }
@@ -449,7 +461,8 @@ object SettingsManager {
         if (!isInitialized) return
         val trimmed = value.trim()
         val old = apiKey(id)
-        val editor = prefs.edit().putString(KEY_API_KEY_PREFIX + id, trimmed)
+        val stored = if (trimmed.isEmpty()) "" else SecretCipher.storeSecret(trimmed)
+        val editor = prefs.edit().putString(KEY_API_KEY_PREFIX + id, stored)
         if (old != trimmed) {
             editor.remove(KEY_MODELS_FETCHED_PREFIX + id)
         }
@@ -491,6 +504,30 @@ object SettingsManager {
     fun hasApiKey(provider: LlmProvider): Boolean = apiKey(provider).isNotBlank()
 
     fun hasApiKey(id: String): Boolean = apiKey(id).isNotBlank()
+
+    /** Переводит старые открытые API-ключи из prefs в шифрованные (Keystore AES-GCM). */
+    private fun migrateKeysToEncrypted() {
+        try {
+            val editor = prefs.edit()
+            var changed = false
+            for ((key, value) in prefs.all) {
+                if (value !is String || value.isEmpty()) continue
+                val secretSlot = key.startsWith(KEY_API_KEY_PREFIX) ||
+                    key == KEY_SEARCH_API_KEY
+                if (!secretSlot) continue
+                if (SecretCipher.isEncrypted(value)) continue
+                try {
+                    editor.putString(key, SecretCipher.encrypt(value))
+                    changed = true
+                } catch (e: Exception) {
+                    Log.w("LLDroid", "key encryption migration failed: $key ${e.message}")
+                }
+            }
+            if (changed) editor.apply()
+        } catch (e: Exception) {
+            Log.w("LLDroid", "key encryption migration error: ${e.message}")
+        }
+    }
 
     /** Переносит ключ из старой версии настроек в слот DeepSeek. */
     private fun migrateLegacyApiKey() {
