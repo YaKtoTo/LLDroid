@@ -219,6 +219,9 @@ object AppText {
         "Выбрать сообщения" to "Select messages",
         "Выбрано: {0}" to "Selected: {0}",
         "Удалить сообщений: {0}?" to "Delete {0} messages?",
+        "таймаут {0} мс" to "timeout {0} ms",
+        "событий: {0}" to "{0} events",
+        "служба недоступна" to "service unavailable",
         "Контекст: модель недоступна — жёсткая обрезка" to
             "Context: model unavailable — hard trim",
         "Вниз" to "Jump to latest",

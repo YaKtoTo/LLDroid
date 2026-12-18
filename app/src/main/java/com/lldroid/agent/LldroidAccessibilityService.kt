@@ -442,6 +442,16 @@ class LldroidAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var agentJob: Job? = null
     private var runSeq = 0L
+    private val uiEventLock = Any()
+    private val recentUiEvents = ArrayDeque<UiEvent>()
+    private val uiEventWaiters = ArrayList<UiEventWaiter>()
+
+    private class UiEventWaiter(
+        val packageName: String?,
+        val kinds: Set<String>,
+        val contains: String?,
+        val deferred: CompletableDeferred<UiEvent>,
+    )
     private var pendingStart: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -1032,11 +1042,83 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Последние события окон/уведомлений (новые первыми). */
+    fun recentUiEvents(
+        limit: Int,
+        packageName: String?,
+        kind: String?,
+        contains: String?,
+    ): List<UiEvent> {
+        val kinds = UiEventFilter.parseKinds(kind, null)
+        val snapshot = synchronized(uiEventLock) { recentUiEvents.toList() }
+        return snapshot.asReversed()
+            .filter { UiEventFilter.matches(it, packageName, kinds, contains) }
+            .take(limit.coerceIn(1, 30))
+    }
+
+    /** Ждёт событие доступности без опроса (окно/уведомление). */
+    suspend fun awaitUiEvent(
+        timeoutMs: Long,
+        packageName: String?,
+        kind: String?,
+        kinds: List<String>?,
+        contains: String?,
+    ): UiEvent? {
+        val kindSet = UiEventFilter.parseKinds(kind, kinds)
+        val deferred = CompletableDeferred<UiEvent>()
+        val waiter = UiEventWaiter(
+            packageName = packageName?.trim()?.takeIf { it.isNotEmpty() },
+            kinds = kindSet,
+            contains = contains?.trim()?.takeIf { it.isNotEmpty() },
+            deferred = deferred,
+        )
+        synchronized(uiEventLock) { uiEventWaiters.add(waiter) }
+        return try {
+            withTimeoutOrNull(timeoutMs.coerceIn(250L, 60_000L)) { deferred.await() }
+        } finally {
+            synchronized(uiEventLock) { uiEventWaiters.remove(waiter) }
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        when (event?.eventType) {
+        val ev = event ?: return
+        when (ev.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             -> refreshBubbleForForeground()
+        }
+        val kind = UiEventFilter.kindOf(ev.eventType) ?: return
+        val text = ev.text?.joinToString(" ")
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            .orEmpty()
+            .take(500)
+        val info = UiEvent(
+            at = System.currentTimeMillis(),
+            kind = kind,
+            packageName = ev.packageName?.toString().orEmpty(),
+            className = ev.className?.toString().orEmpty(),
+            text = text,
+        )
+        synchronized(uiEventLock) {
+            recentUiEvents.addLast(info)
+            while (recentUiEvents.size > 30) recentUiEvents.removeFirst()
+            if (uiEventWaiters.isNotEmpty()) {
+                val it = uiEventWaiters.iterator()
+                while (it.hasNext()) {
+                    val waiter = it.next()
+                    if (UiEventFilter.matches(
+                            info,
+                            waiter.packageName,
+                            waiter.kinds,
+                            waiter.contains,
+                        )
+                    ) {
+                        waiter.deferred.complete(info)
+                        it.remove()
+                    }
+                }
+            }
         }
     }
 

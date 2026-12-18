@@ -110,7 +110,7 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - swipe {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — swipe gesture
 - drag {"x1":int,"y1":int,"x2":int,"y2":int,"duration_ms":int?} — slow drag for word tiles, sliders and carousels (default 800 ms)
 - long_press {"x":int,"y":int,"duration_ms":int?} — long press for context menus and drag handles
-- input_text {"text":str,"node":int?,"label":str?,"rid":str?,"clear":bool?,"ime_action":"search"|"send"|"go"|"done"?} - type into a specific field; without a locator it uses the focused field. clear=true clears the focused field first. ime_action presses the field's Enter/Search/Send action after typing (same as press_key ENTER).
+- input_text {"text":str,"node":int?,"label":str?,"rid":str?,"clear":bool?,"ime_action":"search"|"send"|"go"|"done"?} - type into a specific field; without a locator it uses the focused field. clear=true clears the focused field first. If the field ignores ACTION_SET_TEXT (WebView), it automatically falls back to clipboard paste (Unicode/special chars safe). ime_action presses the field's Enter/Search/Send action after typing (same as press_key ENTER).
 - paste_text {"text":str} — put text on the clipboard and ACTION_PASTE into the focused field; use in WebView when input_text is ignored. In terminal apps the main terminal area is usually not editable: type into the app's own toolbar input, then press_key ENTER. Some terminals only insert the text into the command line without running it; then tap the terminal area (so the soft keyboard switches to a real Enter key) and press_key ENTER again.
 - scroll {"direction":"down"|"up","node":int?,"label":str?,"rid":str?} — scroll the screen or a scrollable element.
 - scroll_to {"text":str?,"rid":str?,"direction":"down"|"up","max_swipes":int?} — swipe until the element appears.
@@ -128,6 +128,8 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - wait_gone {"text":str?,"rid":str?,"timeout_ms":int?} — wait until it disappears
 - wait_stable {"stable_ms":int?,"timeout_ms":int?} - wait until the UI stops changing (animations, transitions)
 - wait_for_change {"timeout_ms":int?,"stable_ms":int?} - wait until the screen changes, then return a compact diff (added/removed lines). Use after taps that open a screen or a dialog.
+- wait_event {"timeout_ms":int?,"package":str?,"kind":"window"|"windows"|"notification"|"any"?,"kinds":[str]?,"text":str?} - wait without polling until a matching accessibility event arrives (window/package change or notification); returns kind, package, class and text. Use after launch_app, or to catch a notification by text.
+- events_recent {"limit":int?,"package":str?,"kind":str?,"text":str?} - list recent window/notification events captured in background (newest first).
 - ui_diff {} - show only what changed since the snapshot you just saw. Cheap alternative to asking for the full tree again.
 - screen_diff {"threshold":int?} - compare a fresh screenshot with the previous screen_diff frame; returns % changed pixels and bounding boxes of changed regions in screen pixels. First call captures a baseline. Use for canvas/games/animations or when the UI tree is sparse.
 - system {"kind":"notifications|quick_settings|power_dialog|lock_screen|split_screen|settings|open_url|share|volume_up|volume_down|mute|unmute|brightness","panel":str?,"url":str?,"text":str?,"value":int?} — safe system panels/actions; no root.
@@ -193,7 +195,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|ui_diff|screen_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|wait_event|events_recent|ui_diff|screen_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -713,6 +715,97 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "screen_diff: " +
                             if (result.baseline) "baseline" else "${result.percent}% changed",
                     )
+                    continue
+                }
+
+                if (actionName == "wait_event") {
+                    val srv = LldroidAccessibilityService.instance
+                    if (srv == null) {
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "wait_event",
+                                AppText.t("служба недоступна"),
+                                false,
+                            ),
+                        )
+                        messages.put(msg("user", "wait_event: accessibility service unavailable."))
+                        continue
+                    }
+                    val timeout = params.optLong("timeout_ms", 5000L)
+                        .coerceIn(250L, 60_000L)
+                    val kinds = params.optJSONArray("kinds")?.let { arr ->
+                        (0 until arr.length()).map { arr.optString(it) }
+                    }
+                    val started = System.currentTimeMillis()
+                    val event = srv.awaitUiEvent(
+                        timeoutMs = timeout,
+                        packageName = params.optString("package").trim().ifBlank { null },
+                        kind = params.optString("kind").trim().ifBlank { null },
+                        kinds = kinds,
+                        contains = params.optString("text").trim().ifBlank { null },
+                    )
+                    val elapsed = System.currentTimeMillis() - started
+                    if (event != null) {
+                        val detail = "${event.kind} · ${event.packageName.ifBlank { "?" }}"
+                        Log.d(
+                            "LLDroid",
+                            "EVENT: $detail $elapsed ms text=${event.text.take(120)}",
+                        )
+                        onEvent(AgentEvent.ToolCall("wait_event", detail.take(140), true))
+                        val body = "Got event after ${elapsed}ms\n" +
+                            "kind: ${event.kind}\n" +
+                            "package: ${event.packageName}\n" +
+                            "class: ${event.className}\n" +
+                            "text: ${event.text.ifBlank { "(empty)" }}"
+                        messages.put(msg("user", "Tool result wait_event:\n$body"))
+                        evidence.appendLine(
+                            "wait_event: $detail ${event.text.take(120)}",
+                        )
+                    } else {
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "wait_event",
+                                AppText.f("таймаут {0} мс", elapsed),
+                                false,
+                            ),
+                        )
+                        messages.put(
+                            msg(
+                                "user",
+                                "wait_event: TIMEOUT after ${elapsed}ms " +
+                                    "(no matching window/notification event).",
+                            ),
+                        )
+                        evidence.appendLine("wait_event: timeout ${elapsed}ms")
+                    }
+                    continue
+                }
+
+                if (actionName == "events_recent") {
+                    val srv = LldroidAccessibilityService.instance
+                    val events = srv?.recentUiEvents(
+                        limit = params.optInt("limit", 10),
+                        packageName = params.optString("package").trim().ifBlank { null },
+                        kind = params.optString("kind").trim().ifBlank { null },
+                        contains = params.optString("text").trim().ifBlank { null },
+                    ) ?: emptyList()
+                    val body = if (events.isEmpty()) {
+                        "No recent events."
+                    } else {
+                        events.joinToString("\n") { e ->
+                            "${e.kind} ${e.packageName} ${e.className.ifBlank { "-" }}: " +
+                                e.text.take(300)
+                        }
+                    }
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "events_recent",
+                            AppText.f("событий: {0}", events.size),
+                            true,
+                        ),
+                    )
+                    messages.put(msg("user", "Tool result events_recent:\n${body.take(6000)}"))
+                    evidence.appendLine("events_recent: ${events.size} events")
                     continue
                 }
 
@@ -2329,6 +2422,8 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "system" -> "system(${params.optString("kind")})"
         "wait_stable" -> "wait_stable(${params.optLong("stable_ms", 500)}ms)"
         "wait_for_change" -> "wait_for_change(${params.optLong("timeout_ms", 5000)}ms)"
+        "wait_event" -> "wait_event(${params.optString("kind", "any")})"
+        "events_recent" -> "events_recent"
         "ui_diff" -> "ui_diff"
         "screen_diff" -> "screen_diff"
         "scroll" -> {
@@ -2518,7 +2613,18 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     if (params.optBoolean("clear", false)) {
                         ready = exec { ActionExecutor.clearFocusedText(it) }
                     }
-                    ready && exec { ActionExecutor.inputText(value, it) }
+                    if (!ready) {
+                        false
+                    } else {
+                        val typed = exec { ActionExecutor.inputText(value, it) }
+                        if (!typed && value.isNotEmpty()) {
+                            // WebView/кастомные поля игнорируют ACTION_SET_TEXT —
+                            // вставляем через буфер обмена (Unicode-safe).
+                            exec { ActionExecutor.pasteText(value, it) }
+                        } else {
+                            typed
+                        }
+                    }
                 }
                 // "search"/"send"/"go"/"done" — это IME-действие поля:
                 // accessibility умеет только ACTION_IME_ENTER.
