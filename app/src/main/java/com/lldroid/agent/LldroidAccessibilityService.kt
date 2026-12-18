@@ -669,6 +669,12 @@ class LldroidAccessibilityService : AccessibilityService() {
         RunCheckpointStore.clear()
         val old = agentJob
         runSeq++
+        // КРИТИЧНО: отменяем корутину run. Без этого UI/сессия уже
+        // показывают «Остановлено», но фоновый цикл AgentCore продолжает
+        // выполнять действия (открывает приложения/настройки) невидимо.
+        if (old != null && old.isActive) {
+            old.cancel()
+        }
         if (wasRunning) {
             AgentSession.markStopped(AppText.t("Остановлено пользователем"))
             Toast.makeText(this, AppText.t("Агент остановлен"), Toast.LENGTH_SHORT).show()

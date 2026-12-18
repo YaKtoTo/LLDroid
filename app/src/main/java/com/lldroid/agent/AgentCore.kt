@@ -305,6 +305,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
 
             // Безлимит: Int.MAX_VALUE в 1..maxIters не переполняется и не ограничивает цикл.
             for (iter in startIter..maxIters) {
+                // Отмена (стоп из UI/уведомления/бабла) должна прерывать цикл
+                // до любого следующего действия.
+                currentCoroutineContext().ensureActive()
                 var uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
                 val baseUiSummary = uiSummary
                 val currentApp = LldroidAccessibilityService.instance
@@ -410,6 +413,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             }
                         },
                     )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     val err = e.message.orEmpty()
                     if (ContextWindow.isOverflowError(err) && overflowRecoveries < 3) {
@@ -467,6 +472,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     throw e
                 }
                 val raw = llm.content
+                currentCoroutineContext().ensureActive()
                 if (llm.promptTokens > 0) {
                     lastActualPrompt = llm.promptTokens
                     lastRawAtCall = rawAtCall
