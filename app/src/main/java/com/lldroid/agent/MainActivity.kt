@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class OverlayScreen { SETTINGS, CHATS, LICENSES, TERMINAL, MEMORY }
+enum class OverlayScreen { SETTINGS, CHATS, LICENSES, TERMINAL, MEMORY, CONTEXT }
 
 @Composable
 fun LldroidApp(onEnableAccessibility: () -> Unit) {
@@ -264,6 +264,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                 MainScreen(
                     onChats = { push(OverlayScreen.CHATS) },
                     onEnableAccessibility = onEnableAccessibility,
+                    onContext = { push(OverlayScreen.CONTEXT) },
                 )
                 // Перехват ввода, пока открыт оверлей: главный экран не кликабелен.
                 if (stack.isNotEmpty()) {
@@ -306,6 +307,7 @@ fun LldroidApp(onEnableAccessibility: () -> Unit) {
                         OverlayScreen.LICENSES -> LicensesScreen(onBack = { pop() })
                         OverlayScreen.TERMINAL -> TerminalScreen(onBack = { pop() })
                         OverlayScreen.MEMORY -> MemoryScreen(onBack = { pop() })
+                        OverlayScreen.CONTEXT -> ContextScreen(onBack = { pop() })
                     }
                 }
                 if (!isTop) {
@@ -353,6 +355,7 @@ fun openAllFilesSettings(ctx: Context) {
 fun MainScreen(
     onChats: () -> Unit,
     onEnableAccessibility: () -> Unit,
+    onContext: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val hapticView = LocalView.current
@@ -490,9 +493,45 @@ fun MainScreen(
         }
     }
 
+    fun compactContextAction() {
+        if (AgentSession.isRunning) {
+            AgentSession.requestCompactDuringRun()
+            android.widget.Toast.makeText(
+                ctx,
+                AppText.t("Сожму контекст на следующем шаге"),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        } else if (!AgentSession.compacting) {
+            scope.launch {
+                val err = AgentSession.compactContextNow()
+                android.widget.Toast.makeText(
+                    ctx,
+                    err ?: AppText.t("Контекст сжат"),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
     fun send() {
         val text = input.trim()
         if (text.isEmpty() && pendingAttachments.isEmpty()) return
+        when (text.lowercase()) {
+            "/compact", "/сжать" -> {
+                input = ""
+                AgentSession.updateDraft("")
+                pendingAttachments = emptyList()
+                compactContextAction()
+                return
+            }
+            "/context", "/контекст" -> {
+                input = ""
+                AgentSession.updateDraft("")
+                pendingAttachments = emptyList()
+                onContext()
+                return
+            }
+        }
         if (AgentSession.isRunning && pendingAttachments.isNotEmpty()) {
             android.widget.Toast.makeText(
                 ctx,
@@ -788,6 +827,13 @@ fun MainScreen(
                                     selectionMode = true
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(AppText.t("Управление контекстом")) },
+                                onClick = {
+                                    chatMenuOpen = false
+                                    onContext()
+                                },
+                            )
                         }
                     }
                     IconButton(
@@ -827,27 +873,8 @@ fun MainScreen(
                 limit = AgentSession.contextLimitTokens,
                 exact = AgentSession.contextExact,
                 compacting = AgentSession.compacting,
-                onCompact = {
-                    if (AgentSession.isRunning) {
-                        AgentSession.requestCompactDuringRun()
-                        android.widget.Toast.makeText(
-                            ctx,
-                            AppText.t("Сожму контекст на следующем шаге"),
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    } else if (!AgentSession.compacting) {
-                        scope.launch {
-                            val err = AgentSession.compactContextNow()
-                            if (err != null) {
-                                android.widget.Toast.makeText(
-                                    ctx,
-                                    err,
-                                    android.widget.Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        }
-                    }
-                },
+                onOpen = onContext,
+                onCompact = { compactContextAction() },
             )
 
             if (searchOpen) {
@@ -1702,6 +1729,7 @@ private fun ContextUsageBar(
     limit: Int,
     exact: Boolean,
     compacting: Boolean,
+    onOpen: () -> Unit,
     onCompact: () -> Unit,
 ) {
     val safeLimit = limit.coerceAtLeast(1)
@@ -1717,39 +1745,49 @@ private fun ContextUsageBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .weight(1f)
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { onOpen() }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val fill = if (used > 0) fraction.coerceAtLeast(0.01f) else 0f
-            if (fill > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fill)
-                        .fillMaxHeight()
-                        .background(color),
-                )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                val fill = if (used > 0) fraction.coerceAtLeast(0.01f) else 0f
+                if (fill > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fill)
+                            .fillMaxHeight()
+                            .background(color),
+                    )
+                }
             }
+            Text(
+                text = AppText.f(
+                    "Контекст: {0}% · {1}{2} / {3}",
+                    percent,
+                    if (exact) "" else "~",
+                    formatTokens(used),
+                    formatTokens(safeLimit),
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (percent >= 85) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
         }
-        Text(
-            text = AppText.f(
-                "Контекст: {0}% · {1}{2} / {3}",
-                percent,
-                if (exact) "" else "~",
-                formatTokens(used),
-                formatTokens(safeLimit),
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (percent >= 85) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-        )
         TextButton(
             onClick = onCompact,
             enabled = !compacting,
@@ -1762,6 +1800,296 @@ private fun ContextUsageBar(
             )
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContextScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isRunning = AgentSession.isRunning
+    val compacting = AgentSession.compacting
+    val checkpoint = AgentSession.checkpoint
+    val live = AgentSession.liveContextOverview
+    val usedState = AgentSession.contextUsedTokens
+    val limitState = AgentSession.contextLimitTokens
+    val exactState = AgentSession.contextExact
+    var autoCompact by remember { mutableStateOf(SettingsManager.autoCompact) }
+    var expandedIndex by remember { mutableStateOf(-1) }
+    val fallback = remember(isRunning, checkpoint, compacting, usedState, limitState, exactState) {
+        AgentSession.buildContextOverview()
+    }
+    val ov = if (isRunning) (live ?: fallback) else fallback
+    val triggerPercent = ((ov.autoTriggerTokens.toLong() * 100L) / ov.limitTokens.coerceAtLeast(1))
+        .toInt()
+        .coerceIn(1, 100)
+    val fraction = (ov.usedTokens.toFloat() / ov.limitTokens.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val color = when {
+        ov.percent >= 85 -> MaterialTheme.colorScheme.error
+        ov.percent >= 60 -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(AppText.t("Управление контекстом")) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = AppText.t("Назад"),
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            AppText.f("Заполнено {0}%", ov.percent),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                        ) {
+                            val fill = if (ov.usedTokens > 0) {
+                                fraction.coerceAtLeast(0.01f)
+                            } else {
+                                0f
+                            }
+                            if (fill > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fill)
+                                        .fillMaxHeight()
+                                        .background(color),
+                                )
+                            }
+                        }
+                        Text(
+                            AppText.f(
+                                "{0} / {1} токенов{2}",
+                                formatTokens(ov.usedTokens),
+                                formatTokens(ov.limitTokens),
+                                if (ov.exact) "" else " " + AppText.t("(оценка)"),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            AppText.f(
+                                "Автосжатие: порог {0} ({1}% окна)",
+                                formatTokens(ov.autoTriggerTokens),
+                                triggerPercent,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                AppText.t("Автосжатие контекста"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = autoCompact,
+                                onCheckedChange = {
+                                    autoCompact = it
+                                    SettingsManager.autoCompact = it
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            if (isRunning) {
+                                AgentSession.requestCompactDuringRun()
+                                android.widget.Toast.makeText(
+                                    ctx,
+                                    AppText.t("Сожму контекст на следующем шаге"),
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            } else if (!AgentSession.compacting) {
+                                scope.launch {
+                                    val err = AgentSession.compactContextNow()
+                                    android.widget.Toast.makeText(
+                                        ctx,
+                                        err ?: AppText.t("Контекст сжат"),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        },
+                        enabled = !compacting,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            if (compacting) {
+                                AppText.t("Сжимаю…")
+                            } else {
+                                AppText.t("Сжать контекст")
+                            },
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            AgentSession.clearCheckpoint()
+                            android.widget.Toast.makeText(
+                                ctx,
+                                AppText.t("Чекпойнт сброшен"),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        enabled = checkpoint != null && !isRunning && !compacting,
+                    ) {
+                        Text(AppText.t("Сбросить"))
+                    }
+                }
+            }
+            if (checkpoint != null) {
+                item(key = "checkpoint") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                AppText.t("Чекпойнт"),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                AppText.f(
+                                    "Хвост сохранён с сообщения #{0}, покрыто до #{1}",
+                                    checkpoint.keepFromId,
+                                    checkpoint.coveredThroughId,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                checkpoint.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        AppText.f("Состав контекста ({0})", ov.entries.size),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        AppText.t(
+                            "Нажмите на запись, чтобы развернуть. /compact — сжать, /context — открыть этот экран.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            itemsIndexed(ov.entries, key = { _, e -> e.index }) { _, entry ->
+                val expanded = expandedIndex == entry.index
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            expandedIndex = if (expanded) -1 else entry.index
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                contextKindLabel(entry.kind),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                AppText.f("{0} ток.", entry.tokens),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            entry.preview,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = if (expanded) Int.MAX_VALUE else 3,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        if (entry.chars > entry.preview.length) {
+                            Text(
+                                if (expanded) {
+                                    AppText.f(
+                                        "Показаны первые {0} из {1} символов",
+                                        entry.preview.length,
+                                        entry.chars,
+                                    )
+                                } else {
+                                    AppText.f(
+                                        "{0} симв. · нажмите, чтобы развернуть",
+                                        entry.chars,
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun contextKindLabel(kind: String): String = when (kind) {
+    "system" -> AppText.t("Системный промпт")
+    "memory" -> AppText.t("Память")
+    "checkpoint" -> AppText.t("Чекпойнт")
+    "goal" -> AppText.t("Цель")
+    "history_user" -> AppText.t("История · пользователь")
+    "history_assistant" -> AppText.t("История · агент")
+    "observation" -> AppText.t("Экран / наблюдение")
+    "assistant" -> AppText.t("Ответ модели")
+    "tool" -> AppText.t("Результат инструмента")
+    else -> AppText.t("Сообщение")
 }
 
 private fun formatTokens(n: Int): String = when {

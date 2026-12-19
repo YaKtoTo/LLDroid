@@ -619,6 +619,8 @@ class LldroidAccessibilityService : AccessibilityService() {
                     event.limitTokens,
                     event.exact,
                 )
+            is AgentCore.AgentEvent.ContextSnapshot ->
+                AgentSession.updateContextOverview(event.overview)
             AgentCore.AgentEvent.Verifying -> { /* тихий шаг, без мусора в ленте */ }
         }
     }

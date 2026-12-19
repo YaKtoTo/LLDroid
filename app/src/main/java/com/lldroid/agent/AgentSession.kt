@@ -39,6 +39,8 @@ object AgentSession {
     var contextUsedTokens by mutableStateOf(0)
     var contextLimitTokens by mutableStateOf(0)
     var contextExact by mutableStateOf(false)
+    /** Живой снимок контекстного окна во время run (для экрана управления контекстом). */
+    var liveContextOverview by mutableStateOf<ContextOverview?>(null)
     /** Идёт ручное сжатие контекста (ожидание модели). */
     var compacting by mutableStateOf(false)
     @Volatile private var manualCompactRequested = false
@@ -107,6 +109,7 @@ object AgentSession {
         contextExact = false
         compacting = false
         manualCompactRequested = false
+        liveContextOverview = null
         refreshContextUsage()
         nextId = 1L
         nextQueueId = 1L
@@ -136,6 +139,7 @@ object AgentSession {
         contextExact = conv.contextExact
         compacting = false
         manualCompactRequested = false
+        liveContextOverview = null
         refreshContextUsage()
         nextId = (messages.maxOfOrNull { it.id } ?: 0L) + 1
         nextQueueId = (queue.maxOfOrNull { it.id } ?: 0L) + 1
@@ -183,6 +187,48 @@ object AgentSession {
         if (limitTokens > 0) contextLimitTokens = limitTokens
         if (usedTokens >= 0) contextUsedTokens = usedTokens
         contextExact = exact
+    }
+
+    /** Живой снимок состава контекста из AgentCore. */
+    fun updateContextOverview(overview: ContextOverview) {
+        liveContextOverview = overview
+    }
+
+    /** Снимок контекста для экрана управления: живой во время run, иначе по истории. */
+    fun buildContextOverview(): ContextOverview {
+        if (isRunning) {
+            liveContextOverview?.let { return it }
+        }
+        val provider = SettingsManager.activeProvider()
+        val model = SettingsManager.model(provider)
+        val limit = ContextWindow.resolve(provider, model)
+        val reserve = when (SettingsManager.reasoningLevel) {
+            ReasoningLevel.OFF, ReasoningLevel.LOW -> 4096
+            ReasoningLevel.MEDIUM -> 8192
+            ReasoningLevel.HIGH -> 12288
+        }
+        val trigger = TokenBudget.compactTrigger(limit, reserve)
+        val history = historyForLlm()
+        val estimated = AgentCore.estimateContextTokens(history)
+        val exact = !isRunning && contextExact && contextUsedTokens > 0
+        val used = if (exact) contextUsedTokens else estimated
+        return ContextInspector.fromHistory(
+            systemPrompt = AgentCore.systemPromptText(),
+            history = history,
+            usedTokens = used,
+            limitTokens = limit,
+            exact = exact,
+            autoTriggerTokens = trigger,
+        )
+    }
+
+    /** Пользовательский сброс сохранённого чекпойнта (снова отправлять полную историю). */
+    fun clearCheckpoint() {
+        if (checkpoint == null) return
+        checkpoint = null
+        liveContextOverview = null
+        refreshContextUsage()
+        saveNow()
     }
 
     /** Пересчитывает заполнение контекста по текущей истории (оценочно). */
@@ -380,6 +426,7 @@ object AgentSession {
                 model = activeModel,
             ),
         )
+        liveContextOverview = null
         isRunning = true
         saveNow()
         return id

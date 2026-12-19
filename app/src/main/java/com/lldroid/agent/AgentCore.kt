@@ -96,6 +96,9 @@ object AgentCore {
             val limitTokens: Int,
             val exact: Boolean,
         ) : AgentEvent
+
+        /** Что сейчас находится в контекстном окне (для экрана управления контекстом). */
+        data class ContextSnapshot(val overview: ContextOverview) : AgentEvent
         data object Verifying : AgentEvent
     }
 
@@ -318,6 +321,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var repeatCount = 0
             var actionsDone = resume?.actionsDone ?: 0
             var webCalls = 0
+            var overflowRecoveries = 0
             var emptyRecoveries = 0
             var persistedCheckpoint: ContextCheckpoint? = existingCheckpoint
             fun persistCompactionCheckpoint(summary: String) {
@@ -411,33 +415,63 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     "CONTEXT: used=$tokensNow/$contextLimitTokens " +
                         "trigger=$compactTriggerTokens actual=$lastActualPrompt raw=$rawNow",
                 )
-                eventSink?.invoke(
-                    AgentEvent.ContextUsage(
-                        usedTokens = tokensNow,
-                        limitTokens = contextLimitTokens,
-                        exact = lastActualPrompt > 0,
-                    ),
-                )
                 val beforeCompact = messages
-                // Автоматического сжатия нет: только по явному запросу пользователя.
-                if (AgentSession.consumeManualCompactRequest()) {
-                    eventSink?.invoke(
-                        AgentEvent.Note(AppText.t("Контекст: сжимаю по запросу…")),
-                    )
-                    val manualCompact = compactContext(messages, tokensNow, force = true)
-                    messages = manualCompact.messages
-                    if (manualCompact.summary.isNotBlank()) {
-                        persistCompactionCheckpoint(manualCompact.summary)
+                val manualRequested = AgentSession.consumeManualCompactRequest()
+                val compactResult = when {
+                    manualRequested -> {
+                        eventSink?.invoke(
+                            AgentEvent.Note(AppText.t("Контекст: сжимаю по запросу…")),
+                        )
+                        compactContext(messages, tokensNow, force = true)
+                    }
+                    SettingsManager.autoCompact && tokensNow >= compactTriggerTokens -> {
+                        compactContext(messages, tokensNow)
+                    }
+                    else -> null
+                }
+                if (compactResult != null) {
+                    messages = compactResult.messages
+                    if (compactResult.summary.isNotBlank()) {
+                        persistCompactionCheckpoint(compactResult.summary)
                     }
                 }
+                var usedNow = tokensNow
                 if (messages !== beforeCompact) {
                     lastActualPrompt = 0
                     lastRawAtCall = 0
                     lastHadImage = false
+                    usedNow = TokenBudget.estimate(messages, ratio)
                     eventSink?.invoke(
-                        AgentEvent.Note(AppText.t("Контекст сжат")),
+                        AgentEvent.Note(
+                            AppText.t(
+                                if (manualRequested) {
+                                    "Контекст сжат"
+                                } else {
+                                    "Контекст: старые шаги сжаты моделью"
+                                },
+                            ),
+                        ),
                     )
                 }
+                val exactNow = lastActualPrompt > 0
+                eventSink?.invoke(
+                    AgentEvent.ContextUsage(
+                        usedTokens = usedNow,
+                        limitTokens = contextLimitTokens,
+                        exact = exactNow,
+                    ),
+                )
+                eventSink?.invoke(
+                    AgentEvent.ContextSnapshot(
+                        ContextInspector.fromRunMessages(
+                            messages = messages,
+                            usedTokens = usedNow,
+                            limitTokens = contextLimitTokens,
+                            exact = exactNow,
+                            autoTriggerTokens = compactTriggerTokens,
+                        ),
+                    ),
+                )
                 if (chatId.isNotBlank() || agentId != 0L) {
                     RunCheckpointStore.save(
                         chatId = chatId,
@@ -481,8 +515,6 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 } catch (e: Exception) {
                     val err = e.message.orEmpty()
                     if (ContextWindow.isOverflowError(err)) {
-                        // Без автоматического сжатия: обновляем окно и просим
-                        // пользователя сжать контекст вручную перед повтором.
                         Log.w("LLDroid", "CONTEXT overflow: $err")
                         val parsed = ContextWindow.parseErrorLimit(err)
                         if (parsed != null) {
@@ -510,6 +542,34 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 "LLDroid",
                                 "CONTEXT overflow: new local limit=$contextLimitTokens",
                             )
+                        }
+                        if (SettingsManager.autoCompact && overflowRecoveries < 3) {
+                            overflowRecoveries++
+                            eventSink?.invoke(
+                                AgentEvent.Note(
+                                    AppText.t(
+                                        "Контекст: окно модели меньше — сжимаю и повторяю…",
+                                    ),
+                                ),
+                            )
+                            val overflowCompact = compactContext(
+                                messages,
+                                tokensNow,
+                                force = true,
+                                keepRecent = 4,
+                            )
+                            messages = overflowCompact.messages
+                            if (overflowCompact.summary.isNotBlank()) {
+                                persistCompactionCheckpoint(overflowCompact.summary)
+                            }
+                            lastActualPrompt = 0
+                            lastRawAtCall = 0
+                            lastHadImage = false
+                            if (image != null) {
+                                pendingImage = image
+                                pendingImageNote = imageNote
+                            }
+                            continue
                         }
                         eventSink?.invoke(
                             AgentEvent.ContextUsage(
@@ -2091,6 +2151,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         }
         return total
     }
+
+    /** Текст system-промпта для обзора контекстного окна. */
+    fun systemPromptText(): String = systemPrompt()
 
     /** Оценка токенов запроса (system + история) для индикатора контекста. */
     fun estimateContextTokens(history: List<ChatTurn>): Int {

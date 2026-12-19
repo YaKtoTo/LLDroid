@@ -1,5 +1,7 @@
 package com.lldroid.agent
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -239,5 +241,62 @@ class AgentSessionHistoryTest {
         assertTrue(text.contains("[Assistant tool call]: tap(\"OK\")"))
         assertTrue(text.contains("[Tool result]: нажато"))
         assertTrue(text.contains("[Assistant]: готово"))
+    }
+
+    @Test
+    fun contextOverviewClassifiesRunMessages() {
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "You are LLDroid"))
+            .put(JSONObject().put("role", "system").put("content", "Memory block"))
+            .put(JSONObject().put("role", "user").put("content", "<conversation-checkpoint>\nsummary"))
+            .put(JSONObject().put("role", "user").put("content", "Goal: open settings"))
+            .put(
+                JSONObject().put("role", "user")
+                    .put("content", "Current app: com.android.settings\nUI:\n[0] Settings"),
+            )
+            .put(JSONObject().put("role", "assistant").put("content", "{\"action\":\"tap\"}"))
+            .put(JSONObject().put("role", "user").put("content", "Tool result: OK"))
+        val overview = ContextInspector.fromRunMessages(
+            messages = messages,
+            usedTokens = 1200,
+            limitTokens = 32_000,
+            exact = false,
+            autoTriggerTokens = 27_000,
+        )
+        assertEquals(
+            listOf("system", "memory", "checkpoint", "goal", "observation", "assistant", "tool"),
+            overview.entries.map { it.kind },
+        )
+        assertTrue(overview.live)
+        assertEquals(1200, overview.usedTokens)
+        assertEquals(27_000, overview.autoTriggerTokens)
+        assertEquals(3, overview.percent)
+        assertTrue(overview.entries.all { it.tokens > 0 })
+    }
+
+    @Test
+    fun contextOverviewFromHistoryIncludesCheckpointAndTriggers() {
+        AgentSession.messages += ChatMessage(1L, ChatRole.USER, listOf(ChatPart.Text("сделай")))
+        AgentSession.messages += agentMessage(
+            2L,
+            MessageStatus.DONE,
+            listOf(ChatPart.Text("готово")),
+        )
+        AgentSession.checkpoint = ContextCheckpoint(
+            summary = "## Objective\n- сделать",
+            keepFromId = 1L,
+            coveredThroughId = 1L,
+        )
+        val overview = AgentSession.buildContextOverview()
+        assertFalse(overview.live)
+        assertEquals(listOf("system", "checkpoint", "history_assistant"), overview.entries.map { it.kind })
+        assertTrue(overview.usedTokens > 0)
+        assertTrue(overview.limitTokens >= 8_192)
+        assertTrue(overview.autoTriggerTokens in 4_096 until overview.limitTokens)
+
+        AgentSession.clearCheckpoint()
+        assertNull(AgentSession.checkpoint)
+        val raw = AgentSession.buildContextOverview()
+        assertEquals(listOf("system", "history_user", "history_assistant"), raw.entries.map { it.kind })
     }
 }

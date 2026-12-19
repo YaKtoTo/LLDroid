@@ -1,0 +1,165 @@
+package com.lldroid.agent
+
+import androidx.compose.runtime.Immutable
+import org.json.JSONArray
+
+/**
+ * Снимок содержимого контекстного окна для экрана «Управление контекстом».
+ * Показывает, что именно уйдёт модели (system, чекпойнт, история, шаги run).
+ */
+@Immutable
+data class ContextEntry(
+    val index: Int,
+    val role: String,
+    /** system | memory | checkpoint | goal | history_user | history_assistant | observation | assistant | tool | message */
+    val kind: String,
+    val preview: String,
+    val chars: Int,
+    val tokens: Int,
+)
+
+@Immutable
+data class ContextOverview(
+    val usedTokens: Int,
+    val limitTokens: Int,
+    val exact: Boolean,
+    val autoTriggerTokens: Int,
+    val entries: List<ContextEntry>,
+    val live: Boolean,
+    val updatedAt: Long = 0L,
+) {
+    val percent: Int
+        get() = if (usedTokens <= 0) {
+            0
+        } else {
+            ((usedTokens.toLong() * 100L) / limitTokens.coerceAtLeast(1))
+                .toInt()
+                .coerceIn(1, 100)
+        }
+}
+
+internal object ContextInspector {
+    private const val PREVIEW_CHARS = 1600
+
+    fun fromRunMessages(
+        messages: JSONArray,
+        usedTokens: Int,
+        limitTokens: Int,
+        exact: Boolean,
+        autoTriggerTokens: Int,
+    ): ContextOverview {
+        val entries = ArrayList<ContextEntry>()
+        var systemSeen = false
+        for (i in 0 until messages.length()) {
+            val m = messages.optJSONObject(i) ?: continue
+            val role = m.optString("role")
+            val content = m.optString("content")
+            val kind = when {
+                role == "system" -> {
+                    if (content.startsWith("<conversation-checkpoint>")) {
+                        "checkpoint"
+                    } else if (!systemSeen) {
+                        systemSeen = true
+                        "system"
+                    } else {
+                        "memory"
+                    }
+                }
+                content.startsWith("<conversation-checkpoint>") -> "checkpoint"
+                content.startsWith("Goal: ") -> "goal"
+                content.startsWith("Current app:") -> "observation"
+                role == "assistant" -> "assistant"
+                role == "user" && isToolResultText(content) -> "tool"
+                role == "user" && isFeedbackText(content) -> "message"
+                else -> role
+            }
+            entries.add(
+                ContextEntry(
+                    index = i,
+                    role = role,
+                    kind = kind,
+                    preview = preview(content),
+                    chars = content.length,
+                    tokens = TokenBudget.estimateText(content) + 2,
+                ),
+            )
+        }
+        return ContextOverview(
+            usedTokens = usedTokens,
+            limitTokens = limitTokens,
+            exact = exact,
+            autoTriggerTokens = autoTriggerTokens,
+            entries = entries,
+            live = true,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    fun fromHistory(
+        systemPrompt: String,
+        history: List<AgentCore.ChatTurn>,
+        usedTokens: Int,
+        limitTokens: Int,
+        exact: Boolean,
+        autoTriggerTokens: Int,
+    ): ContextOverview {
+        val entries = ArrayList<ContextEntry>()
+        var idx = 0
+        entries.add(
+            ContextEntry(
+                index = idx++,
+                role = "system",
+                kind = "system",
+                preview = preview(systemPrompt),
+                chars = systemPrompt.length,
+                tokens = TokenBudget.estimateText(systemPrompt) + 2,
+            ),
+        )
+        for (turn in history) {
+            val kind = when {
+                turn.isCheckpoint -> "checkpoint"
+                turn.role == "user" -> "history_user"
+                else -> "history_assistant"
+            }
+            entries.add(
+                ContextEntry(
+                    index = idx++,
+                    role = turn.role,
+                    kind = kind,
+                    preview = preview(turn.text),
+                    chars = turn.text.length,
+                    tokens = TokenBudget.estimateText(turn.text) + 2,
+                ),
+            )
+        }
+        return ContextOverview(
+            usedTokens = usedTokens,
+            limitTokens = limitTokens,
+            exact = exact,
+            autoTriggerTokens = autoTriggerTokens,
+            entries = entries,
+            live = false,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    private fun isToolResultText(content: String): Boolean =
+        content.startsWith("Tool ") ||
+            content.startsWith("Tool result") ||
+            content.startsWith("UI diff") ||
+            content.startsWith("Got event") ||
+            content.startsWith("Waited ") ||
+            content.startsWith("screen_diff") ||
+            content.contains("\nUI:\n") && content.startsWith("Current app:") == false
+
+    private fun isFeedbackText(content: String): Boolean =
+        content.startsWith("Your ") ||
+            content.startsWith("Verification FAILED") ||
+            content.startsWith("Your reply") ||
+            content.startsWith("Your JSON")
+
+    private fun preview(text: String): String {
+        val t = text.trim()
+        return if (t.length <= PREVIEW_CHARS) t else t.take(PREVIEW_CHARS) + "\n…"
+    }
+}

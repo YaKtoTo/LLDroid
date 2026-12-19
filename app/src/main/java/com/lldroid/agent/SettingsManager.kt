@@ -25,6 +25,7 @@ object SettingsManager {
     private const val KEY_DEBIAN_SHELL_DEFAULT = "debian_shell_default"
     private const val KEY_DEBIAN_USE_PRIVILEGES = "debian_use_privileges"
     private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
+    private const val KEY_AUTO_COMPACT = "auto_compact"
     private const val KEY_BUBBLE_X = "bubble_x"
     private const val KEY_BUBBLE_Y = "bubble_y"
     private const val KEY_BUBBLE_CLOSE_MIGRATED = "bubble_close_migrated"
@@ -75,6 +76,17 @@ object SettingsManager {
         }
         set(value) {
             if (isInitialized) prefs.edit().putBoolean(KEY_BUBBLE_ENABLED, value).apply()
+        }
+
+    /** Автоматическое сжатие контекста при подходе к окну модели. */
+    var autoCompact: Boolean
+        get() = try {
+            if (!isInitialized) true else prefs.getBoolean(KEY_AUTO_COMPACT, true)
+        } catch (_: Exception) {
+            true
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putBoolean(KEY_AUTO_COMPACT, value).apply()
         }
 
     var bubbleX: Int

@@ -429,6 +429,32 @@ object AppText {
         "Контекст переполнен — нажмите «Сжать» и повторите" to
             "Context is full — press Compact and retry",
         "Сожму контекст на следующем шаге" to "Will compact the context on the next step",
+        "Управление контекстом" to "Context management",
+        "Заполнено {0}%" to "{0}% full",
+        "{0} / {1} токенов{2}" to "{0} / {1} tokens{2}",
+        "(оценка)" to "(estimated)",
+        "Автосжатие: порог {0} ({1}% окна)" to
+            "Auto-compaction: threshold {0} ({1}% of window)",
+        "Автосжатие контекста" to "Auto-compact context",
+        "Сжать контекст" to "Compact context",
+        "Сбросить" to "Reset",
+        "Чекпойнт сброшен" to "Checkpoint reset",
+        "Чекпойнт" to "Checkpoint",
+        "Хвост сохранён с сообщения #{0}, покрыто до #{1}" to
+            "Tail kept from message #{0}, covered through #{1}",
+        "Состав контекста ({0})" to "Context contents ({0})",
+        "Нажмите на запись, чтобы развернуть. /compact — сжать, /context — открыть этот экран." to
+            "Tap an entry to expand. /compact compacts, /context opens this screen.",
+        "{0} ток." to "{0} tok.",
+        "Показаны первые {0} из {1} символов" to "Showing the first {0} of {1} chars",
+        "{0} симв. · нажмите, чтобы развернуть" to "{0} chars · tap to expand",
+        "Системный промпт" to "System prompt",
+        "Цель" to "Goal",
+        "История · пользователь" to "History · user",
+        "История · агент" to "History · assistant",
+        "Экран / наблюдение" to "Screen / observation",
+        "Ответ модели" to "Model reply",
+        "Результат инструмента" to "Tool result",
 
         // OCR / Tesseract
         "не инициализирован" to "not initialized",
