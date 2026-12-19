@@ -220,7 +220,6 @@ object LlmApi {
         if (model.isBlank()) return
         if (provider.builtIn && apiKey.isBlank()) return
         if (SettingsManager.contextWindow(provider.id, model) > 0) return
-        if (ModelsDevCatalog.contextFor(provider, model) != null) return
         val key = provider.id + "|" + model
         val now = System.currentTimeMillis()
         val last = contextProbeAt[key]

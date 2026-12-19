@@ -17,13 +17,21 @@ internal object ContextWindow {
     const val MAX_TOKENS = 20_000_000
     const val DEFAULT_TOKENS = 131_072
 
-    fun resolve(provider: ProviderConfig, model: String): Int {
-        val saved = SettingsManager.contextWindow(provider.id, model)
-        if (saved in MIN_TOKENS..MAX_TOKENS) return saved
-        ModelsDevCatalog.contextFor(provider, model)?.let { fromCatalog ->
-            if (fromCatalog in MIN_TOKENS..MAX_TOKENS) return fromCatalog
-        }
-        return heuristic(provider, model)
+    fun resolve(provider: ProviderConfig, model: String): Int = chooseWindow(
+        saved = SettingsManager.contextWindow(provider.id, model),
+        catalog = ModelsDevCatalog.contextFor(provider, model),
+        fallback = heuristic(provider, model),
+    )
+
+    /**
+     * Приоритет: окно, переданное провайдером (или из его overflow-ошибки) →
+     * каталог models.dev → эвристика. Каталог — только фолбэк, когда провайдер
+     * окно не сообщает.
+     */
+    internal fun chooseWindow(saved: Int, catalog: Int?, fallback: Int): Int = when {
+        saved in MIN_TOKENS..MAX_TOKENS -> saved
+        catalog != null && catalog in MIN_TOKENS..MAX_TOKENS -> catalog
+        else -> fallback
     }
 
     fun heuristic(provider: ProviderConfig, model: String): Int {

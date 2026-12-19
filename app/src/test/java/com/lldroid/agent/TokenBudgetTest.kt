@@ -197,6 +197,11 @@ class TokenBudgetTest {
         assertEquals("google", ModelsDevCatalog.catalogProviderId(gemini))
         assertEquals("anthropic", ModelsDevCatalog.catalogProviderId(claude))
 
+        // Каталог — только фолбэк, если провайдер не передал окно (и нет сохранённого).
+        assertEquals(131_072, ContextWindow.chooseWindow(131_072, 1_048_576, 1_000_000))
+        assertEquals(262_144, ContextWindow.chooseWindow(0, 262_144, 131_072))
+        assertEquals(131_072, ContextWindow.chooseWindow(0, null, 131_072))
+
         val parsed = ModelsDevCatalog.parseContextMap("""{"nvidia|m":131072,"bad":10}""")
         assertEquals(mapOf("nvidia|m" to 131_072), parsed)
 
