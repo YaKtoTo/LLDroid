@@ -93,6 +93,7 @@ PCADB mode requires `adb devices` showing a connected phone.
 - `docs/STATUS.md` updated before each push
 - Python: `ruff` → `mypy` → `pytest` before commit
 - Android: compile and run `testDebugUnitTest` before commit (JVM tests for Markdown parser and code highlighter live in `app/src/test`).
+- **Git/release flow:** `master` holds only the latest released version (tagged `vX.Y.Z`, GitHub Release with APK). Never commit work-in-progress directly to `master`; develop in a separate branch (`feat/<version>`), merge it into `master` at release, then branch the next work from the updated `master`.
 
 ## Design conventions (Android app)
 

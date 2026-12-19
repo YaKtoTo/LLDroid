@@ -4,11 +4,11 @@
 
 ---
 
-## Последний коммит
+## Последний релиз
 
-Версия 0.8.5 (ветка `feat/0.8.5`, в работе): фоновый shell и PTY, `shell_parallel`, долгоживущие shell-сессии (`shell_session_open/send/close`), чекпоинт и «Продолжить» после смерти процесса, `screen_diff` по скриншоту, устойчивый DSML-парсер.
+Версия 0.8.5 (релиз 2026-12-19, `master`, тег `v0.8.5`): фоновый shell и PTY, `shell_parallel`, долгоживущие shell-сессии, чекпоинт и «Продолжить» после смерти процесса, `screen_diff`, UI-патч, шифрование ключей, контекст как в OpenCode (сохраняемый чекпойнт, экран «Управление контекстом», автокомпакт, `/compact`), окна моделей из models.dev и повторы пустого ответа.
 
-## 0.8.5 (ветка `feat/0.8.5`)
+## 0.8.5 (релиз, `master`)
 
 - **Shell background/TTY**: `shell` с `background=true` запускает задачу через `ShellJobs`, пишет stdout+stderr в `filesDir/shell_jobs/<id>.log`, возвращает job id и путь; `shell_logs` читает хвост лога и статус, `shell_kill` убивает всё дерево процессов (PRoot + bash + дочерние через `/proc` и `Os.kill`), `shell_jobs` показывает список. `pty=true` на Debian оборачивает команду в `script -qec` (на Android честная ошибка — `script` нет). Live: фоновая `sleep 60` + `shell_kill` → `exit=137` за ~20 мс, дерево процессов пустое; `pty=true` + `tty` → `/dev/pts/0`; фоновая печать `tick1..3` читается через `shell_logs`.
 - **Checkpoint/resume**: `RunCheckpointStore` сохраняет `run_checkpoint.json` (chatId, agentId, task, goal, messages, evidence, actionsDone, iterations) перед каждым запросом к LLM; при штатном завершении/остановке файл удаляется. После смерти процесса в чате появляется баннер «Задача была прервана» с «Продолжить с места остановки»/«Удалить»; resume продолжает цикл в том же чате с восстановленными messages/evidence/счётчиками и новым сообщением агента, не добавляя user-сообщение. Live: `kill -9` во время batch-ожидания → баннер → resume (`resume=true`, iter=1) → `OK`, чекпоинт удалён.
@@ -31,7 +31,7 @@
 - **Окна моделей как в OpenCode (models.dev)**: `ModelsDevCatalog` берёт `limit.context` из каталога models.dev — встроенный компактный снимок `assets/models_dev_contexts.json` (~410 КБ, 10k моделей, работает офлайн) + фоновое обновление `https://models.dev/api.json` раз в сутки в кэш приложения (как у OpenCode). Каталог используется **только как фолбэк, если провайдер окно не передал**: приоритет `ContextWindow.chooseWindow` — сохранённое окно от `/models` или overflow-ошибки провайдера → models.dev → семейная эвристика; `LlmApi.ensureContextWindow` снова сначала запрашивает `/models` у провайдера и сохраняет переданное окно. NVIDIA-эвристики заодно приведены к значениям каталога (ultra 1M, nano omni 256k, bolt 65k, riva 8k, safety-guard 8k, ising 131k, inkling-2-small/mini 1.05M, laguna-xs 262k). Live на Poco (NVIDIA, окно провайдером не передаётся): Inkling 2 Small → `1.05M`, Ising Calibration 1.5 31B → `131k`, Nemotron 3 Nano Omni → `256k`, Nemotron 3.5 Bolt E4B → `65k`; кэш каталога обновился (414 КБ), в THIRD_PARTY_NOTICES добавлена MIT-атрибуция models.dev. JVM-тесты `TokenBudgetTest`.
 - **Проверено**: 177 JVM-тестов, `assembleDebug`, `legal assets OK`.
 
-## 0.8.4 (ветка `fix/0.8.4`, не выпущена)
+## 0.8.4 (вошёл в релиз 0.8.5)
 
 - **Баги**: дубликат ответа вместе с reasoning (JSON-план больше не встаёт после стримового текста, `setReply`/`finishRun` заменяют черновик); у приветствия (`id=0`) нет меню копирования; при predictive back и переходах убраны `alpha`-слои и добавлен непрозрачный фон.
 - **Компакт по окну модели**: размер окна берётся из `/models` (`context_window`/`max_input_tokens`/`inputTokenLimit`) и кэшируется; для NVIDIA (API не отдаёт окно) — семейные значения (Nemotron 3/3.5, Kimi K3, MiniMax M3, GLM-5). Порог — 85% окна с резервом под ответ. Триггер считается от фактического `usage.prompt_tokens` последнего запроса + локальная оценка добавленного; калибровка коэффициента по usage. Live: DeepSeek `1048576`, оценка 3708 → факт 4156; DeepSeek-прогон `used 5017 → 5227` при `actual 4669`.
