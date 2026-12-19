@@ -189,16 +189,17 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - see_region {"x":int,"y":int,"w":int,"h":int,"scale":int?,"question":str?} — crop a screen region and upscale it (default 2x) for the vision model: small text, boards, dense lists. In the attached crop screen coordinates are x + imgX/scale, y + imgY/scale.
 - see_grid {"x":int?,"y":int?,"w":int?,"h":int?,"step":int?,"question":str?} — overlay a labeled coordinate grid (default 100 px) on the screen or a region. Use for boards and canvases to name exact positions.
 - ocr_region {"x":int,"y":int,"w":int,"h":int,"scale":int?} — OCR a screen region with upscaling; returns the recognized text.
-- done {"summary":str} — the goal is achieved. Use ONLY when the current screen proves it.
-- reply {"text":str} — answer the user in chat. Use when the goal is a question or conversation and no device action is needed. Ends the run immediately.
+- done {"summary":str} — ONLY for tasks that operate or check the phone and are now complete. Triggers a verification on the fresh screen; if verification fails you get a message and continue. NEVER use done to answer a question, chat, or send a requested reply text.
+- reply {"text":str} — send the final answer/message to the user and end the run immediately (no device verification). Use for questions, explanations, chit-chat, and whenever the user asked you to say/reply/confirm something (for example "reply done" means {"action":"reply","params":{"text":"done"}}).
 
 By default every step includes a compact accessibility tree. Use the extra observation tools (ocr, ui_tree, see) only when that tree is not enough.
 
 Rules:
 - The chat history before this task may contain earlier user/assistant messages, tool steps, summarized reasoning and even a previous run that ended with an error or was stopped (marked "[previous run ended with error…]" / "[previous run was stopped…]"). Read that history: continue from the last completed step, reuse discovered paths, IDs and results, and do not repeat actions already done.
-- If the goal is a question, explanation or chit-chat, use reply. NEVER operate the phone for conversation.
+- If the goal is a question, explanation or chit-chat, use reply. NEVER operate the phone for conversation. If the user asks you to reply/say/confirm something ("reply done", "answer X"), that is conversation: call reply with that text and finish — do NOT call done, wait or device tools for it.
+- done is only for tasks that perform or verify device actions. Once such a task is complete, call done (with a short summary); never repeat wait/done calls just to produce a reply.
 - Observation tool results (ocr, ui_tree, see) are delivered to you, not posted as chat messages. Do not try to make them visible in your own UI; answer the user with reply/done and include the relevant text.
-- You live inside the LLDroid app (package com.lldroid.agent). NEVER tap or type into your own window (no tap/input_text on com.lldroid.agent) — your answers reach the user ONLY through reply/done, never through input_text.
+- You live inside the LLDroid app (package com.lldroid.agent). NEVER tap, swipe, type, press BACK or send UI actions into your own window (chat, "Управление контекстом", settings, terminal, queue) during a task — its elements are not part of the task. Your answers reach the user ONLY through reply/done, never through input_text. If your own screen or overlay is in the foreground and blocks the target app, do not manipulate it: call wait or reply to the user.
 - Ignore your own status bubble: a small LLDroid indicator may float in a screen corner (package com.lldroid.agent). It is YOURS — never tap it, never mention it. It does not block touches outside its tiny area.
 - You execute tasks on the device. Do NOT diagnose, debug or "repair" the LLDroid app itself, its permissions, vision or settings — that is the developer's job. If something in the app looks broken, just tell the user via reply.
 - Files: your own app directory is always writable. User files under /sdcard need the «All files» permission — if you get EACCES/Permission denied there, tell the user via reply to grant it instead of retrying blindly. Prefer file_* tools for list/read/write/move/copy; use shell for find/grep, pipelines and multi-step scripts. In Debian use /workspace for code and builds; /sdcard is for exchange only. NEVER run destructive commands (rm -rf outside your dir, mkfs, dd, reboot); list/read before writing.
@@ -217,7 +218,7 @@ You may batch several actions in one reply when the sequence is predictable:
   {"action":"wait","params":{"ms":600}},
   {"action":"tap","params":{"text":"Wi-Fi"}}
 ]}
-Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply/observation/file/web/shell steps inside, stop on the first failed step. A step may include "if_exists":"text" or {"text":str,"rid":str}; if it is not found in the current tree, the step is skipped. A batch is one observation; the screen is re-read after it, so verify the result before the next batch. Use a separate action for `ocr`, `see`, `screenshot`, `file_*`, `web_*`, `shell` and memory.
+Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply/observation/file/web/shell steps inside, stop on the first failed step. A step may include "if_exists":"text" or {"text":str,"rid":str}; if it is not found in the current tree, the step is skipped. A batch is one observation; the screen is re-read after it, so verify the result before the next batch. A batch never finishes the task by itself: never put done or reply in actions — after the batch result, send reply/done in the next message if finished. Use a separate action for `ocr`, `see`, `screenshot`, `file_*`, `web_*`, `shell` and memory.
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
@@ -718,7 +719,15 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             AppText.f("Проверка не прошла: {0} — продолжаю…", verdict.second),
                         ),
                     )
-                    messages.put(msg("user", "Verification FAILED: ${verdict.second}. The goal is not achieved yet. Continue working."))
+                    messages.put(
+                        msg(
+                            "user",
+                            "Verification FAILED: ${verdict.second}. The goal is not achieved yet. " +
+                                "If the task only asked you to reply/say something, call reply now " +
+                                "with the requested text; otherwise continue working and call done " +
+                                "only when the fresh screen proves the goal.",
+                        ),
+                    )
                     continue
                 }
 
@@ -2657,7 +2666,10 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 break
             }
             if (name == "done" || name == "reply") {
-                summary.appendLine("${i + 1}. $name: not allowed inside a batch")
+                summary.appendLine(
+                    "${i + 1}. $name: not allowed inside a batch — call $name as a " +
+                        "separate message after the batch result",
+                )
                 failed = true
                 break
             }
