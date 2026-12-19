@@ -2093,7 +2093,16 @@ private fun contextKindLabel(kind: String): String = when (kind) {
 }
 
 private fun formatTokens(n: Int): String = when {
-    n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000f)
+    n >= 1_000_000 -> {
+        if (n % 1_000_000 == 0) {
+            "${n / 1_000_000}M"
+        } else {
+            val m = String.format(java.util.Locale.US, "%.2f", n / 1_000_000.0)
+                .trimEnd('0')
+                .trimEnd('.')
+            "${m}M"
+        }
+    }
     n >= 10_000 -> "${n / 1000}k"
     n >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", n / 1000f)
     else -> n.toString()

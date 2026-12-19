@@ -121,25 +121,89 @@ class TokenBudgetTest {
             builtIn = true,
         )
         assertEquals(
-            1_048_576,
+            1_000_000,
             ContextWindow.resolve(provider, "nvidia/nemotron-3-ultra-550b-a55b"),
         )
         assertEquals(
-            1_048_576,
+            256_000,
             ContextWindow.resolve(provider, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
         )
         assertEquals(
             262_144,
             ContextWindow.resolve(provider, "nvidia/nemotron-3.5-lightning-30b-a3b"),
         )
-        assertEquals(1_048_576, ContextWindow.resolve(provider, "moonshotai/kimi-k3.1-pro"))
+        assertEquals(65_536, ContextWindow.resolve(provider, "nvidia/nemotron-3.5-bolt-e4b"))
+        assertEquals(8_192, ContextWindow.resolve(provider, "nvidia/riva-translate-4b-instruct-v2"))
+        assertEquals(131_072, ContextWindow.resolve(provider, "nvidia/ising-calibration-1.5-31b"))
         assertEquals(
             1_048_576,
+            ContextWindow.resolve(provider, "thinkingmachines/inkling-2-small"),
+        )
+        assertEquals(262_144, ContextWindow.resolve(provider, "poolside/laguna-xs-2.1"))
+        assertEquals(1_048_576, ContextWindow.resolve(provider, "moonshotai/kimi-k3.1-pro"))
+        assertEquals(
+            262_144,
             ContextWindow.resolve(provider, "minimaxai/minimax-m3.1-flash"),
         )
-        assertEquals(1_048_576, ContextWindow.resolve(provider, "z-ai/glm-5.3-flash"))
+        assertEquals(1_000_000, ContextWindow.resolve(provider, "z-ai/glm-5.3-flash"))
         assertEquals(131_072, ContextWindow.resolve(provider, "google/gemma-3-12b-it"))
         assertEquals(131_072, ContextWindow.resolve(provider, "unknown/model"))
+    }
+
+    @Test
+    fun modelsDevCatalogLookupAndParsing() {
+        val nvidia = ProviderConfig(
+            id = "nvidia",
+            label = "NVIDIA",
+            kind = ProviderKind.NVIDIA,
+            builtIn = true,
+        )
+        val map = mapOf(
+            "nvidia|thinkingmachines/inkling-2-small" to 1_048_576,
+            "nvidia|nvidia/ising-calibration-1.5-31b" to 131_072,
+            "nvidia|nvidia/nemotron-3-nano-omni-30b-a3b-reasoning" to 256_000,
+            "nvidia|poolside/laguna-xs-2.1" to 262_144,
+            "nvidia|nvidia/nemotron-3.5-bolt-e4b" to 65_536,
+            "nvidia|nvidia/riva-translate-4b-instruct-v2" to 8_192,
+        )
+        assertEquals(
+            1_048_576,
+            ModelsDevCatalog.lookup(map, nvidia, "thinkingmachines/inkling-2-small"),
+        )
+        assertEquals(
+            131_072,
+            ModelsDevCatalog.lookup(map, nvidia, "nvidia/ising-calibration-1.5-31b"),
+        )
+        assertEquals(
+            256_000,
+            ModelsDevCatalog.lookup(map, nvidia, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
+        )
+        assertEquals(
+            262_144,
+            ModelsDevCatalog.lookup(map, nvidia, "poolside/laguna-xs-2.1"),
+        )
+        assertEquals(
+            65_536,
+            ModelsDevCatalog.lookup(map, nvidia, "nvidia/nemotron-3.5-bolt-e4b"),
+        )
+        assertEquals(
+            8_192,
+            ModelsDevCatalog.lookup(map, nvidia, "nvidia/riva-translate-4b-instruct-v2"),
+        )
+        assertNull(ModelsDevCatalog.lookup(map, nvidia, "nvidia/unknown-model"))
+
+        val gemini = nvidia.copy(id = "gemini", kind = ProviderKind.GEMINI)
+        val claude = nvidia.copy(id = "claude", kind = ProviderKind.CLAUDE)
+        assertEquals("google", ModelsDevCatalog.catalogProviderId(gemini))
+        assertEquals("anthropic", ModelsDevCatalog.catalogProviderId(claude))
+
+        val parsed = ModelsDevCatalog.parseContextMap("""{"nvidia|m":131072,"bad":10}""")
+        assertEquals(mapOf("nvidia|m" to 131_072), parsed)
+
+        val api = ModelsDevCatalog.parseModelsDevApi(
+            """{"nvidia":{"models":{"m1":{"limit":{"context":8192}}},"x":{"limit":{"context":0}}}},"empty":{}}""",
+        )
+        assertEquals(mapOf("nvidia|m1" to 8_192), api)
     }
 
     @Test

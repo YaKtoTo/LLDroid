@@ -20,6 +20,9 @@ internal object ContextWindow {
     fun resolve(provider: ProviderConfig, model: String): Int {
         val saved = SettingsManager.contextWindow(provider.id, model)
         if (saved in MIN_TOKENS..MAX_TOKENS) return saved
+        ModelsDevCatalog.contextFor(provider, model)?.let { fromCatalog ->
+            if (fromCatalog in MIN_TOKENS..MAX_TOKENS) return fromCatalog
+        }
         return heuristic(provider, model)
     }
 
@@ -54,15 +57,23 @@ internal object ContextWindow {
      * GLM-5, Gemma 3). Неизвестные модели получают консервативный fallback.
      */
     private fun knownFamilyWindow(id: String): Int? = when {
-        id.contains("nemotron-3-ultra") -> 1_048_576
+        id.contains("nemotron-3-ultra") -> 1_000_000
+        id.contains("nemotron-3-nano-omni") -> 256_000
         id.contains("nemotron-3.5-lightning") -> 262_144
-        id.contains("nemotron-3.5-bolt") -> 262_144
+        id.contains("nemotron-3.5-bolt") -> 65_536
         id.contains("nemotron-3.5-super") -> 1_048_576
-        id.contains("nemotron-3") -> 1_048_576
+        id.contains("riva-translate-4b") -> 8_192
+        id.contains("nemotron-safety-guard") -> 8_192
+        id.contains("nemotron-3") -> 1_000_000
+        id.contains("ising-calibration") -> 131_072
+        id.contains("inkling-2-small") || id.contains("inkling-2-mini") -> 1_048_576
+        id.contains("laguna-xs-2.1") -> 262_144
         id.contains("kimi-k3") -> 1_048_576
         id.contains("kimi-k2") -> 262_144
-        id.contains("minimax-m3") -> 1_048_576
+        id.contains("minimax-m3.1") -> 262_144
+        id.contains("minimax-m3") -> 1_000_000
         id.contains("minimax-m2") -> 204_800
+        id.contains("glm-5.3") -> 1_000_000
         id.contains("glm-5") -> 1_048_576
         id.contains("glm-4") -> 131_072
         id.contains("mistral-large") -> 262_144

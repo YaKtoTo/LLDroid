@@ -50,6 +50,7 @@ object SettingsManager {
             migrateDeepSeekModel()
             migrateBubbleClose()
         }
+        ModelsDevCatalog.init(context.applicationContext)
     }
 
     val isInitialized: Boolean get() = ::prefs.isInitialized
