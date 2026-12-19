@@ -608,30 +608,58 @@ object AgentSession {
     }
 
     fun historyForLlm(): List<AgentCore.ChatTurn> {
-        return messages
-            .filter {
-                !it.streaming &&
-                    it.id != 0L &&
-                    it.status != MessageStatus.ERROR &&
-                    it.status != MessageStatus.STOPPED &&
-                    it.status != MessageStatus.INCOMPLETE
+        // Модель должна видеть прошлые шаги, рассуждения и результаты даже
+        // после ошибки/остановки предыдущего run, чтобы «Продолжай» имел контекст.
+        val newestFirst = ArrayList<AgentCore.ChatTurn>()
+        var totalChars = 0
+        for (msg in messages.asReversed()) {
+            if (msg.streaming || msg.id == 0L) continue
+            val role = if (msg.role == ChatRole.USER) "user" else "assistant"
+            val chunks = msg.parts.mapNotNull { part ->
+                when (part) {
+                    is ChatPart.Text -> part.text.trim().take(4000).takeIf { it.isNotEmpty() }
+                    is ChatPart.Thinking ->
+                        part.text.trim().take(1000).takeIf { it.isNotEmpty() }?.let { "thinking: $it" }
+                    is ChatPart.Tool ->
+                        "[${part.card.title.take(160)}] ${part.card.detail.take(500)} " +
+                            "(${if (part.card.ok) "OK" else "FAIL"})"
+                    is ChatPart.AttachmentPart ->
+                        "[attachment: ${part.attachment.name}] ${part.attachment.path}"
+                }
             }
-            .takeLast(10)
-            .map { msg ->
-                val rendered = msg.parts.mapNotNull { part ->
-                    when (part) {
-                        is ChatPart.Text -> part.text
-                        is ChatPart.Thinking -> "thinking: " + part.text.take(200)
-                        is ChatPart.Tool ->
-                            "[${part.card.title}] ${part.card.detail} (${if (part.card.ok) "OK" else "FAIL"})"
-                        is ChatPart.AttachmentPart ->
-                            "[attachment: ${part.attachment.name}] ${part.attachment.path}"
-                    }
-                }.joinToString("\n")
-                AgentCore.ChatTurn(
-                    if (msg.role == ChatRole.USER) "user" else "assistant",
-                    rendered.take(800),
-                )
+            var body = chunks.joinToString("\n").trim()
+            if (body.length > MESSAGE_HISTORY_MAX_CHARS) {
+                val keep = MESSAGE_HISTORY_MAX_CHARS - 32
+                body = "…[earlier parts truncated]\n" + body.takeLast(keep.coerceAtLeast(100))
             }
+            if (body.isBlank()) body = "(empty step)"
+            val prefix = if (msg.role == ChatRole.AGENT) {
+                when (msg.status) {
+                    MessageStatus.ERROR ->
+                        "[previous run ended with error — continue from where it stopped]\n"
+                    MessageStatus.STOPPED ->
+                        "[previous run was stopped — continue if the user asks]\n"
+                    MessageStatus.INCOMPLETE ->
+                        "[previous run was not verified — continue if needed]\n"
+                    else -> ""
+                }
+            } else {
+                ""
+            }
+            val turn = AgentCore.ChatTurn(role, prefix + body)
+            if (newestFirst.isNotEmpty() &&
+                totalChars + turn.text.length > HISTORY_TOTAL_CHARS
+            ) {
+                break
+            }
+            newestFirst.add(turn)
+            totalChars += turn.text.length
+            if (newestFirst.size >= HISTORY_MAX_MESSAGES) break
+        }
+        return newestFirst.asReversed()
     }
+
+    private const val MESSAGE_HISTORY_MAX_CHARS = 6000
+    private const val HISTORY_TOTAL_CHARS = 60_000
+    private const val HISTORY_MAX_MESSAGES = 40
 }

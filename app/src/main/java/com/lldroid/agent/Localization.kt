@@ -222,6 +222,8 @@ object AppText {
         "таймаут {0} мс" to "timeout {0} ms",
         "событий: {0}" to "{0} events",
         "служба недоступна" to "service unavailable",
+        "Пустой ответ модели — повторяю запрос ({0}/2)…" to
+            "Empty model response — retrying the request ({0}/2)…",
         "Контекст: модель недоступна — жёсткая обрезка" to
             "Context: model unavailable — hard trim",
         "Вниз" to "Jump to latest",

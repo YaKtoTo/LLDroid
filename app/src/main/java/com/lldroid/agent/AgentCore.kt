@@ -170,6 +170,7 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 By default every step includes a compact accessibility tree. Use the extra observation tools (ocr, ui_tree, see) only when that tree is not enough.
 
 Rules:
+- The chat history before this task may contain earlier user/assistant messages, tool steps, summarized reasoning and even a previous run that ended with an error or was stopped (marked "[previous run ended with error…]" / "[previous run was stopped…]"). Read that history: continue from the last completed step, reuse discovered paths, IDs and results, and do not repeat actions already done.
 - If the goal is a question, explanation or chit-chat, use reply. NEVER operate the phone for conversation.
 - Observation tool results (ocr, ui_tree, see) are delivered to you, not posted as chat messages. Do not try to make them visible in your own UI; answer the user with reply/done and include the relevant text.
 - You live inside the LLDroid app (package com.lldroid.agent). NEVER tap or type into your own window (no tap/input_text on com.lldroid.agent) — your answers reach the user ONLY through reply/done, never through input_text.
@@ -274,9 +275,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 if (memoryBlock.isNotBlank()) {
                     messages.put(msg("system", memoryBlock))
                 }
-                for (turn in history.takeLast(10)) {
+                for (turn in history.takeLast(40)) {
                     val role = if (turn.role == "user") "user" else "assistant"
-                    messages.put(msg(role, turn.text.take(600)))
+                    messages.put(msg(role, turn.text.take(6500)))
                 }
                 messages.put(msg("user", "Goal: $goal"))
             } else {
@@ -293,6 +294,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var actionsDone = resume?.actionsDone ?: 0
             var webCalls = 0
             var overflowRecoveries = 0
+            var emptyRecoveries = 0
             // Фактический prompt_tokens последнего основного запроса — база для
             // расчёта заполнения контекста (точнее любой локальной оценки).
             var lastActualPrompt = 0
@@ -461,6 +463,35 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             tokensNow,
                             force = true,
                             keepRecent = 4,
+                        )
+                        lastActualPrompt = 0
+                        lastRawAtCall = 0
+                        lastHadImage = false
+                        if (image != null) {
+                            pendingImage = image
+                            pendingImageNote = imageNote
+                        }
+                        continue
+                    }
+                    if (e is EmptyResponseException && emptyRecoveries < 2) {
+                        emptyRecoveries++
+                        Log.w("LLDroid", "EMPTY response, recovery $emptyRecoveries/2")
+                        eventSink?.invoke(
+                            AgentEvent.Note(
+                                AppText.f(
+                                    "Пустой ответ модели — повторяю запрос ({0}/2)…",
+                                    emptyRecoveries,
+                                ),
+                            ),
+                        )
+                        messages.put(
+                            msg(
+                                "user",
+                                "Your previous attempt returned an empty response. " +
+                                    "Continue the task from the current screen and the previous " +
+                                    "steps; do not repeat completed actions. Reply with a valid " +
+                                    "JSON tool call (or reply/done).",
+                            ),
                         )
                         lastActualPrompt = 0
                         lastRawAtCall = 0

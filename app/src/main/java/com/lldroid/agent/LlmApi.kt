@@ -24,6 +24,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.random.Random
 
+/** Модель вернула пустой контент даже после повторов (можно попробовать продолжить run). */
+class EmptyResponseException(message: String) : Exception(message)
+
 /**
  * HTTP-клиент для разных LLM-провайдеров.
  *
@@ -134,6 +137,15 @@ object LlmApi {
                 // Кастомные/NVIDIA-шлюзы иногда отвергают reasoning-поля.
                 Log.w("LLDroid", "Reasoning rejected, retrying without it: ${e.message}")
                 call(null)
+            } else if (e is EmptyResponseException &&
+                reasoning != null && reasoning != ReasoningLevel.OFF
+            ) {
+                // Модель потратила весь ответ на рассуждения и вернула пустой
+                // content. Повторяем без reasoning (без стрима, чтобы не дублировать
+                // уже показанные мысли) — так генерация продолжается, а не падает.
+                Log.w("LLDroid", "Empty response with reasoning, retrying with reasoning off")
+                val reply = sendReply(provider, build(ReasoningLevel.OFF, stream = false), onRetry)
+                reply
             } else {
                 throw e
             }
@@ -407,7 +419,9 @@ object LlmApi {
                         attempt++
                         continue
                     }
-                    throw Exception(AppText.f("{0}: пустой ответ модели", provider.label))
+                    throw EmptyResponseException(
+                        AppText.f("{0}: пустой ответ модели", provider.label),
+                    )
                 }
                 return reply
             }
@@ -457,6 +471,10 @@ object LlmApi {
         Log.d("LLDroid", "LLM stream request")
         var attempt = 0
         var emitted = false
+        // После первой попытки (ошибка сети или пустой ответ) не дублируем
+        // уже показанные мысли/черновик в UI: колбэки глушатся, финальный
+        // контент всё равно заменяет черновик через setReply.
+        var muted = false
         while (true) {
             val call = client.newCall(request)
             currentCoroutineContext().job.invokeOnCompletion { cause ->
@@ -476,6 +494,7 @@ object LlmApi {
                             onRetry?.invoke(attempt + 1, wait, "HTTP ${response.code}")
                             delay(wait)
                             attempt++
+                            if (emitted) muted = true
                             return@use StreamOutcome.Retry
                         }
                         throw Exception("HTTP ${response.code} — ${errorText(body)}")
@@ -486,7 +505,7 @@ object LlmApi {
                         val reply = LlmReasoning.openAi(body)
                         if (reply.reasoning.isNotBlank()) {
                             emitted = true
-                            onReasoning.invoke(reply.reasoning)
+                            if (!muted) onReasoning.invoke(reply.reasoning)
                         }
                         return@use StreamOutcome.Done(reply)
                     }
@@ -526,12 +545,12 @@ object LlmApi {
                         if (deltaReasoning.isNotEmpty()) {
                             reasoning.append(deltaReasoning)
                             emitted = true
-                            onReasoning.invoke(deltaReasoning)
+                            if (!muted) onReasoning.invoke(deltaReasoning)
                         }
                         val deltaContent = delta.opt("content") as? String ?: ""
                         if (deltaContent.isNotEmpty()) {
                             content.append(deltaContent)
-                            onContent.invoke(deltaContent)
+                            if (!muted) onContent.invoke(deltaContent)
                         }
                     }
                     val (clean, tagReasoning) = LlmReasoning.splitThinkTags(content.toString())
@@ -541,25 +560,31 @@ object LlmApi {
                     StreamOutcome.Done(LlmReplyText(clean, allReasoning, promptTokens))
                 }
             } catch (e: IOException) {
-                if (emitted || attempt >= MAX_RETRIES) throw e
+                if (attempt >= MAX_RETRIES) throw e
                 val wait = backoffMs(attempt)
                 Log.w("LLDroid", "LLM stream error, retry ${attempt + 1}: ${e.message}")
                 onRetry?.invoke(attempt + 1, wait, e.message ?: "network")
                 delay(wait)
                 attempt++
+                if (emitted) muted = true
                 continue
             }
             when (outcome) {
                 is StreamOutcome.Done -> {
                     if (outcome.reply.content.isBlank()) {
-                        if (attempt < MAX_RETRIES && !emitted) {
+                        if (attempt < MAX_RETRIES) {
                             val wait = backoffMs(attempt)
+                            Log.w(
+                                "LLDroid",
+                                "LLM empty response, retry ${attempt + 1} (emitted=$emitted)",
+                            )
                             onRetry?.invoke(attempt + 1, wait, "empty response")
                             delay(wait)
                             attempt++
+                            muted = true
                             continue
                         }
-                        throw Exception(AppText.t("пустой ответ модели"))
+                        throw EmptyResponseException(AppText.t("пустой ответ модели"))
                     }
                     return@withContext outcome.reply
                 }

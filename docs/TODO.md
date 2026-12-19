@@ -135,6 +135,8 @@
 - [x] Остановка run: `stopAgent` отменяет `agentJob`; `AgentCore` проверяет `ensureActive()` на каждой итерации и после LLM (фантомные действия после «Стоп» устранены).
 - [x] События без опроса: `wait_event` и `events_recent` (окна/уведомления через AccessibilityEvent + Deferred); live `events_recent` после `launch_app`.
 - [x] `input_text` fallback: при отказе `ACTION_SET_TEXT` — автоматическая вставка через буфер обмена (Unicode/спецсимволы).
+- [x] Пустой ответ модели: повторы SSE даже после reasoning (muted callbacks), fallback без reasoning, до 2 продолжений run в AgentCore.
+- [x] История для LLM: включает ERROR/STOPPED/INCOMPLETE-сообщения, полные tool/thinking-шаги и пометку «continue from where it stopped».
 
 ### Патч 0.8.4 (ветка `fix/0.8.4`, не выпущен)
 
