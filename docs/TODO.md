@@ -159,7 +159,7 @@
 - [x] `screen_diff`: компактный дифф добавленных/удалённых элементов после действия (сделано в 0.8.5; плюс пиксельный дифф по скриншоту).
 - [x] Shell background/TTY: `background`, лог в файл, `shell_logs`, `shell_kill`, `script -qec` для pty (сделано в 0.8.5).
 - [x] Long-lived shell session: `shell_session_open/send/close` с сохранением cwd и окружения (сделано в 0.8.5).
-- [ ] Structured errors: JSON-код/причина/подсказка вместо текста; опциональный dry-run для опасных последовательностей.
+- [x] Structured errors и dry-run (0.8.6): JSON `code/reason/hint/retryable` для ошибок инструментов, валидация параметров, JSON-результат batch, `dry_run` с preview и предупреждениями об опасных шагах без выполнения; live на Poco (DeepSeek) подтверждён dry-run `shell`.
 - [x] Параллельный shell: независимые команды одним вызовом (`shell_parallel`, сделано в 0.8.5).
 - [x] `input_text` для юникода/спецсимволов: `ACTION_SET_TEXT` + автоматический clipboard-fallback для WebView/кастомных полей (сделано в 0.8.5, без отдельной IME).
 - [ ] Screen record и сравнение кадров N/N-1.

@@ -199,6 +199,8 @@ Rules:
 - If the goal is a question, explanation or chit-chat, use reply. NEVER operate the phone for conversation. If the user asks you to reply/say/confirm something ("reply done", "answer X"), that is conversation: call reply with that text and finish — do NOT call done, wait or device tools for it.
 - done is only for tasks that perform or verify device actions. Once such a task is complete, call done (with a short summary); never repeat wait/done calls just to produce a reply.
 - Observation tool results (ocr, ui_tree, see) are delivered to you, not posted as chat messages. Do not try to make them visible in your own UI; answer the user with reply/done and include the relevant text.
+- Tool errors are returned as JSON: {"ok":false,"error":{"code":"...","reason":"...","hint":"...","retryable":false}}. Read code/hint and fix the call or choose another action; never repeat the exact same failing call. Successful observations/results keep their normal text format.
+- Dry-run: add "dry_run":true (top-level or inside params) to preview an action or a batch without executing it. The result is JSON with ok/dry_run/preview/warnings, including dangerous-step warnings (e.g. rm -rf, dd, reboot, privileged shell). Use it before risky sequences; remove dry_run to actually execute.
 - You live inside the LLDroid app (package com.lldroid.agent). NEVER tap, swipe, type, press BACK or send UI actions into your own window (chat, "Управление контекстом", settings, terminal, queue) during a task — its elements are not part of the task. Your answers reach the user ONLY through reply/done, never through input_text. If your own screen or overlay is in the foreground and blocks the target app, do not manipulate it: call wait or reply to the user.
 - Ignore your own status bubble: a small LLDroid indicator may float in a screen corner (package com.lldroid.agent). It is YOURS — never tap it, never mention it. It does not block touches outside its tiny area.
 - You execute tasks on the device. Do NOT diagnose, debug or "repair" the LLDroid app itself, its permissions, vision or settings — that is the developer's job. If something in the app looks broken, just tell the user via reply.
@@ -636,7 +638,18 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val action = parseAction(raw)
                 if (action == null) {
                     Log.d("LLDroid", "ERROR: model reply is not valid JSON")
-                    messages.put(msg("user", "Your reply was not valid JSON. Reply ONLY with {\"thinking\",\"action\",\"params\"}."))
+                    messages.put(
+                        msg(
+                            "user",
+                            ToolProtocol.errorMessage(
+                                "INVALID_JSON",
+                                "Model reply is not valid JSON.",
+                                "Reply ONLY with {\"thinking\":\"...\",\"action\":\"...\",\"params\":{...}} " +
+                                    "or {\"thinking\":\"...\",\"actions\":[...]}.",
+                                retryable = true,
+                            ),
+                        ),
+                    )
                     continue
                 }
                 messages.put(msg("assistant", raw))
@@ -645,7 +658,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val topLevelActions = action.optJSONArray("actions")
                 if (actionName.isBlank() && topLevelActions == null) {
                     Log.d("LLDroid", "ERROR: empty action name in model reply")
-                    messages.put(msg("user", "Your JSON had no action name. Reply with one of the listed tools only."))
+                    messages.put(
+                        msg(
+                            "user",
+                            ToolProtocol.errorMessage(
+                                "INVALID_ACTION",
+                                "JSON had no action name.",
+                                "Reply with one of the listed tools or a batch {\"actions\":[...]}.",
+                                retryable = true,
+                            ),
+                        ),
+                    )
                     continue
                 }
                 val params = action.optJSONObject("params") ?: JSONObject()
@@ -660,9 +683,22 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     }
                 }
 
+                val dryRun = ToolProtocol.isDryRun(action, params)
                 val batchActions = topLevelActions
                     ?: if (actionName == "batch") params.optJSONArray("actions") else null
                 if (batchActions != null) {
+                    if (dryRun) {
+                        val preview = ToolProtocol.dryRunBatch(batchActions)
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "dry_run(batch)",
+                                AppText.t("предпросмотр без выполнения"),
+                                true,
+                            ),
+                        )
+                        messages.put(msg("user", preview.toString()))
+                        continue
+                    }
                     actionsDone = executeBatch(
                         batchActions,
                         messages,
@@ -674,6 +710,27 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     lastParams = batchActions.toString()
                     repeatCount = 0
                     continue
+                }
+
+                if (actionName != "reply" && actionName != "done") {
+                    val failure = ToolProtocol.validate(actionName, params)
+                    if (failure != null) {
+                        Log.d("LLDroid", "ERROR: ${failure.code}: ${failure.reason}")
+                        messages.put(msg("user", ToolProtocol.errorMessage(failure)))
+                        continue
+                    }
+                    if (dryRun) {
+                        val preview = ToolProtocol.dryRunPreview(actionName, params)
+                        onEvent(
+                            AgentEvent.ToolCall(
+                                "dry_run($actionName)",
+                                AppText.t("предпросмотр без выполнения"),
+                                true,
+                            ),
+                        )
+                        messages.put(msg("user", preview.toString()))
+                        continue
+                    }
                 }
 
                 if (actionName == "reply") {
@@ -759,7 +816,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val maxSwipes = params.optInt("max_swipes", 8).coerceIn(1, 20)
                     val dm = LldroidAccessibilityService.instance?.resources?.displayMetrics
                     if (dm == null) {
-                        messages.put(msg("user", "scroll_to: service unavailable"))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "SERVICE_UNAVAILABLE",
+                                    "scroll_to: accessibility service is unavailable.",
+                                    "Check accessibility via check_permission; enable it or ask the user.",
+                                ),
+                            ),
+                        )
                         continue
                     }
                     var found = false
@@ -828,7 +894,15 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ),
                         )
                         messages.put(
-                            msg("user", "screen_diff failed: could not capture the screen."),
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "CAPTURE_FAILED",
+                                    "screen_diff: could not capture the screen.",
+                                    "Check screen/accessibility state; retry once or use ui_diff.",
+                                    retryable = true,
+                                ),
+                            ),
                         )
                         continue
                     }
@@ -888,7 +962,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 false,
                             ),
                         )
-                        messages.put(msg("user", "wait_event: accessibility service unavailable."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "SERVICE_UNAVAILABLE",
+                                    "wait_event: accessibility service is unavailable.",
+                                    "Enable accessibility or use wait/wait_for after check_permission.",
+                                ),
+                            ),
+                        )
                         continue
                     }
                     val timeout = params.optLong("timeout_ms", 5000L)
@@ -1234,7 +1317,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         if (png == null) {
                             visionFailures++
                             onEvent(AgentEvent.ToolCall("see", "no screenshot", false))
-                            messages.put(msg("user", "see: could not capture the screen."))
+                            messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "CAPTURE_FAILED",
+                                    "see: could not capture the screen.",
+                                    "Retry once, or use ui_tree/ocr instead.",
+                                    retryable = true,
+                                ),
+                            ),
+                        )
                             actionsDone++
                             continue
                         }
@@ -1342,7 +1435,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     full?.recycle()
                     if (crop == null) {
                         onEvent(AgentEvent.ToolCall("see_region", "no screenshot", false))
-                        messages.put(msg("user", "see_region: could not capture the screen."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "CAPTURE_FAILED",
+                                    "see_region: could not capture the screen.",
+                                    "Retry once, or use ocr_region/ui_tree.",
+                                    retryable = true,
+                                ),
+                            ),
+                        )
                         actionsDone++
                         continue
                     }
@@ -1351,7 +1454,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         crop.recycle()
                         if (png == null) {
                             onEvent(AgentEvent.ToolCall("see_region", "encode failed", false))
-                            messages.put(msg("user", "see_region: could not encode the crop."))
+                            messages.put(
+                                msg(
+                                    "user",
+                                    ToolProtocol.errorMessage(
+                                        "ENCODE_FAILED",
+                                        "see_region: could not encode the crop.",
+                                        "Try a smaller region or use see/ui_tree.",
+                                    ),
+                                ),
+                            )
                             actionsDone++
                             continue
                         }
@@ -1396,7 +1508,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val full = ActionExecutor.captureScreenshotBitmap()
                     if (full == null) {
                         onEvent(AgentEvent.ToolCall("see_grid", "no screenshot", false))
-                        messages.put(msg("user", "see_grid: could not capture the screen."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "CAPTURE_FAILED",
+                                    "see_grid: could not capture the screen.",
+                                    "Retry once, or use see/ui_tree.",
+                                    retryable = true,
+                                ),
+                            ),
+                        )
                         actionsDone++
                         continue
                     }
@@ -1408,7 +1530,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         full
                     }
                     if (base == null) {
-                        messages.put(msg("user", "see_grid: region is empty."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "INVALID_PARAMS",
+                                    "see_grid: region is empty.",
+                                    "Increase w/h or use screen coordinates inside the display.",
+                                ),
+                            ),
+                        )
                         actionsDone++
                         continue
                     }
@@ -1417,7 +1548,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val grid = annotateGrid(base, step, offsetX, offsetY)
                     base.recycle()
                     if (grid == null) {
-                        messages.put(msg("user", "see_grid: could not draw the grid."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "DRAW_FAILED",
+                                    "see_grid: could not draw the grid.",
+                                    "Use see/see_region or ui_tree instead.",
+                                ),
+                            ),
+                        )
                         actionsDone++
                         continue
                     }
@@ -1425,7 +1565,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         val png = VisionTools.encodeBitmap(grid, 1600)
                         grid.recycle()
                         if (png == null) {
-                            messages.put(msg("user", "see_grid: could not encode the image."))
+                            messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "ENCODE_FAILED",
+                                    "see_grid: could not encode the image.",
+                                    "Use see/see_region or ui_tree instead.",
+                                ),
+                            ),
+                        )
                             actionsDone++
                             continue
                         }
@@ -1453,7 +1602,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 if (actionName == "ocr_region") {
                     val srv = LldroidAccessibilityService.instance
                     if (srv == null) {
-                        messages.put(msg("user", "ocr_region: accessibility service is not available."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "SERVICE_UNAVAILABLE",
+                                    "ocr_region: accessibility service is not available.",
+                                    "Enable accessibility or use ocr/ui_tree.",
+                                ),
+                            ),
+                        )
                         actionsDone++
                         continue
                     }
@@ -1482,7 +1640,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val crop = full?.let { cropAndScale(it, x, y, w, h, scale) }
                     full?.recycle()
                     if (crop == null) {
-                        messages.put(msg("user", "ocr_region: could not capture the screen."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "CAPTURE_FAILED",
+                                    "ocr_region: could not capture the screen.",
+                                    "Retry once or use ocr/ui_tree.",
+                                    retryable = true,
+                                ),
+                            ),
+                        )
                         actionsDone++
                         continue
                     }
@@ -1603,7 +1771,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     }
                     val ok = !result.startsWith("ERROR:")
                     onEvent(AgentEvent.ToolCall(actionName, result.take(140), ok))
-                    messages.put(msg("user", "$actionName result:\n${result.take(4000)}"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) {
+                                "$actionName result:\n${result.take(4000)}"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "MEMORY_ERROR",
+                                    result.removePrefix("ERROR:").trim().take(300),
+                                    "Use memory_list to get ids; never save passwords, tokens or card data.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("$actionName: ${result.take(300)}")
                     actionsDone++
                     continue
@@ -1614,7 +1795,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val result = SystemTools.perform(kind, params)
                     val ok = !result.startsWith("ERROR:")
                     onEvent(AgentEvent.ToolCall("system($kind)", result.take(140), ok))
-                    messages.put(msg("user", "system($kind) result:\n$result"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) {
+                                "system($kind) result:\n$result"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "SYSTEM_ERROR",
+                                    result.removePrefix("ERROR:").trim().take(300),
+                                    "Use a supported system kind; for permissions use request_permission.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("system($kind): ${result.take(300)}")
                     actionsDone++
                     continue
@@ -1628,7 +1822,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     }
                     val ok = !result.startsWith("ERROR:")
                     onEvent(AgentEvent.ToolCall(actionName, result.take(140), ok))
-                    messages.put(msg("user", "$actionName result:\n${result.take(8000)}"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) {
+                                "$actionName result:\n${result.take(8000)}"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "CLIPBOARD_ERROR",
+                                    result.removePrefix("ERROR:").trim().take(300),
+                                    "Clipboard may be blocked on Android 10+; use input_text (with clipboard fallback) instead.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("$actionName: ${result.take(300)}")
                     actionsDone++
                     continue
@@ -1639,7 +1846,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val result = DeviceTools.openPermission(kind)
                     val ok = !result.startsWith("ERROR:")
                     onEvent(AgentEvent.ToolCall("request_permission($kind)", result.take(140), ok))
-                    messages.put(msg("user", "request_permission result:\n$result"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) {
+                                "request_permission result:\n$result"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "PERMISSION_ERROR",
+                                    result.removePrefix("ERROR:").trim().take(300),
+                                    "Use kind: files, accessibility, overlay or notifications; ask_user if blocked.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("request_permission: ${result.take(300)}")
                     actionsDone++
                     continue
@@ -1696,7 +1916,21 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     }
                     val ok = !result.startsWith("ERROR:")
                     onEvent(AgentEvent.ToolCall(actionName, result.take(140), ok))
-                    messages.put(msg("user", "$actionName result:\n${result.take(8000)}"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) {
+                                "$actionName result:\n${result.take(8000)}"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "FILE_ERROR",
+                                    result.removePrefix("ERROR:").trim().take(400),
+                                    "Check the path and permissions; list/read before writing. " +
+                                        "On /sdcard EACCES may require All files access—tell the user instead of retrying blindly.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("$actionName: ${result.take(400)}")
                     actionsDone++
                     continue
@@ -1708,8 +1942,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         messages.put(
                             msg(
                                 "user",
-                                "Web tool limit reached for this run (12 calls). " +
+                                ToolProtocol.errorMessage(
+                                    "LIMIT_REACHED",
+                                    "Web tool limit reached for this run (12 calls).",
                                     "Answer with the information you already have.",
+                                ),
                             ),
                         )
                         continue
@@ -1728,7 +1965,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                     false,
                                 ),
                             )
-                            messages.put(msg("user", "Web search failed:\n$error"))
+                            messages.put(
+                                msg(
+                                    "user",
+                                    ToolProtocol.errorMessage(
+                                        "WEB_ERROR",
+                                        "Web search failed: ${e.message.orEmpty().take(300)}",
+                                        "Tell the user which web-search provider needs configuration, or try webfetch on a known URL.",
+                                    ),
+                                ),
+                            )
                             evidence.appendLine("web_search failed: ${error.take(300)}")
                             actionsDone++
                             continue
@@ -1772,7 +2018,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 ok,
                             ),
                         )
-                        messages.put(msg("user", "Web page content:\n${text.take(8000)}"))
+                        if (ok) {
+                            messages.put(msg("user", "Web page content:\n${text.take(8000)}"))
+                        } else {
+                            messages.put(
+                                msg(
+                                    "user",
+                                    ToolProtocol.errorMessage(
+                                        "WEB_ERROR",
+                                        text.removePrefix("ERROR:").trim().take(400),
+                                        "Check the URL and web/private-host settings; do not repeat the same fetch blindly.",
+                                    ),
+                                ),
+                            )
+                        }
                         evidence.appendLine("webfetch: $url -> ${text.take(300)}")
                     }
                     actionsDone++
@@ -1790,7 +2049,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             "Use shell_session_send {\"id\":\"${res.id}\",\"cmd\":\"...\"} and " +
                             "shell_session_close {\"id\":\"${res.id}\"}."
                     } else {
-                        "Session open failed: ${res.error}"
+                        ToolProtocol.errorMessage(
+                            "SESSION_OPEN_FAILED",
+                            res.error.ifBlank { "Could not open shell session." }.take(300),
+                            "Check backend/cwd/privileged settings; for Debian commands install Linux or use backend=android.",
+                        )
                     }
                     Log.d("LLDroid", "SESSION open ok=${res.ok} id=${res.id} backend=${res.backend}")
                     onEvent(
@@ -1800,7 +2063,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             res.ok,
                         ),
                     )
-                    messages.put(msg("user", "Tool result shell_session_open:\n$body"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (res.ok) "Tool result shell_session_open:\n$body" else body,
+                        ),
+                    )
                     evidence.appendLine(
                         "shell_session_open: " +
                             if (res.ok) "${res.id} (${res.backend})" else "failed: ${res.error.take(120)}",
@@ -1833,7 +2101,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ok,
                         ),
                     )
-                    messages.put(msg("user", "Tool result shell_session_send:\n$body"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (res.ok) {
+                                "Tool result shell_session_send:\n$body"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "SESSION_NOT_FOUND",
+                                    res.error.ifBlank { "Session $sessionId is not available." }.take(300),
+                                    "Open a session with shell_session_open and use its id; sessions close on timeout.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine(
                         "shell_session_send($sessionId): exit=${res.exitCode}; " +
                             "out=${res.output.take(300)}",
@@ -1851,7 +2132,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             res.ok,
                         ),
                     )
-                    messages.put(msg("user", "Tool result shell_session_close:\n${res.message}"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (res.ok) {
+                                "Tool result shell_session_close:\n${res.message}"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "SESSION_CLOSE_FAILED",
+                                    res.message.ifBlank { "Could not close shell session $sessionId." }.take(300),
+                                    "Use shell_jobs/shell_session_open ids; the session may already be closed.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("shell_session_close($sessionId): ${res.message.take(200)}")
                     continue
                 }
@@ -1864,7 +2158,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         else -> null
                     }
                     if (arr == null || arr.length() == 0) {
-                        messages.put(msg("user", "shell_parallel needs a non-empty commands array."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "INVALID_PARAMS",
+                                    "shell_parallel needs a non-empty commands array.",
+                                    "Pass commands: [\"cmd1\", \"cmd2\"] (1-5 entries).",
+                                ),
+                            ),
+                        )
                         continue
                     }
                     val defCwd = params.optString("cwd", "").ifBlank { null }
@@ -1901,7 +2204,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         }
                     }
                     if (specs.isEmpty()) {
-                        messages.put(msg("user", "shell_parallel: no valid commands."))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "INVALID_PARAMS",
+                                    "shell_parallel: no valid commands.",
+                                    "Each entry must be a non-empty string or {cmd: ...} object.",
+                                ),
+                            ),
+                        )
                         continue
                     }
                     fun capOut(s: String, n: Int): String =
@@ -1973,7 +2285,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val ok = !text.startsWith("ERROR")
                     val head = text.lineSequence().firstOrNull().orEmpty().take(140)
                     onEvent(AgentEvent.ToolCall("shell_logs($jobId)", head, ok))
-                    messages.put(msg("user", "Tool result shell_logs:\n${text.take(9000)}"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) {
+                                "Tool result shell_logs:\n${text.take(9000)}"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "JOB_NOT_FOUND",
+                                    text.take(300),
+                                    "Use shell_jobs to list recent background jobs and their ids.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("shell_logs($jobId): $head")
                     continue
                 }
@@ -1985,7 +2310,20 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     onEvent(
                         AgentEvent.ToolCall("shell_kill($jobId)", text.take(140), ok),
                     )
-                    messages.put(msg("user", "Tool result shell_kill:\n${text.take(2000)}"))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) {
+                                "Tool result shell_kill:\n${text.take(2000)}"
+                            } else {
+                                ToolProtocol.errorMessage(
+                                    "JOB_NOT_FOUND",
+                                    text.take(300),
+                                    "Use shell_jobs to list recent background jobs and their ids.",
+                                )
+                            },
+                        ),
+                    )
                     evidence.appendLine("shell_kill($jobId): ${text.take(200)}")
                     continue
                 }
@@ -2040,8 +2378,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 "Use shell_logs {\"id\":\"$jobId\"} to read output and " +
                                 "shell_kill {\"id\":\"$jobId\"} to stop it."
                         } else {
-                            "Background job failed: ${started.error}\n" +
-                                "backend: ${started.backend}\nlog: ${started.logPath ?: "-"}"
+                            ToolProtocol.errorMessage(
+                                "SHELL_START_FAILED",
+                                started.error.ifBlank { "Could not start background shell job." }.take(300),
+                                "Check cmd/backend/cwd/privileged; the log path is ${started.logPath ?: "-"}.",
+                            )
                         }
                         Log.d(
                             "LLDroid",
@@ -2104,9 +2445,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                var actionException: String? = null
                 val ok = try {
                     executeAction(actionName, params)
                 } catch (e: Exception) {
+                    actionException = e.message ?: e.javaClass.simpleName
                     Log.w("LLDroid", "action $actionName threw: ${e.message}")
                     false
                 }
@@ -2134,9 +2477,36 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 evidence.appendLine("$label: $noteModel")
 
                 val repeatHint = if (repeatCount >= 2) {
-                    " Hint: you already tried this $repeatCount times with no progress — try a DIFFERENT approach (BACK, HOME, scroll, search)."
-                } else ""
-                messages.put(msg("user", "Tool $label: ${if (ok) "OK" else "FAIL"} ($noteModel).$repeatHint"))
+                    "You already tried this $repeatCount times with no progress — try a DIFFERENT approach (BACK, HOME, scroll, search)."
+                } else {
+                    "Check the fresh snapshot; if the foreground app is com.lldroid.agent do not interact with it — wait or reply."
+                }
+                if (ok) {
+                    messages.put(msg("user", "Tool $label: OK ($noteModel)."))
+                } else if (actionException != null) {
+                    messages.put(
+                        msg(
+                            "user",
+                            ToolProtocol.errorMessage(
+                                "ACTION_EXCEPTION",
+                                "Action $label threw: ${actionException!!.take(200)}",
+                                repeatHint,
+                                retryable = true,
+                            ),
+                        ),
+                    )
+                } else {
+                    messages.put(
+                        msg(
+                            "user",
+                            ToolProtocol.errorMessage(
+                                "ACTION_FAILED",
+                                "Action $label returned false (did not work).",
+                                repeatHint,
+                            ),
+                        ),
+                    )
+                }
             }
             if (unlimited) {
                 return@withContext INCOMPLETE_PREFIX + AppText.t(
@@ -2649,26 +3019,51 @@ Is the goal fully achieved, considering both the current screen and the tool evi
     ): Int {
         val limit = minOf(actions.length(), 10)
         if (limit <= 0) {
-            messages.put(msg("user", "Batch is empty."))
+            messages.put(
+                msg(
+                    "user",
+                    ToolProtocol.errorMessage(
+                        "EMPTY_BATCH",
+                        "Batch has no actions.",
+                        "Pass \"actions\":[...] with 1-10 UI steps.",
+                    ),
+                ),
+            )
             return startCount
         }
-        val summary = StringBuilder()
+        val steps = JSONArray()
         var done = startCount
         var failed = false
         for (i in 0 until limit) {
             currentCoroutineContext().ensureActive()
-            val step = actions.optJSONObject(i) ?: continue
-            val name = step.optString("action")
-            val p = step.optJSONObject("params") ?: JSONObject()
-            if (name.isBlank()) {
-                summary.appendLine("${i + 1}. empty action")
+            val stepNumber = i + 1
+            val step = actions.optJSONObject(i)
+            if (step == null) {
+                val err = ToolProtocol.errorJson(
+                    "INVALID_PARAMS",
+                    "Batch step $stepNumber is not a JSON object.",
+                    "Each step must be {\"action\":\"...\",\"params\":{...}}.",
+                )
+                steps.put(JSONObject().put("step", stepNumber).put("ok", false).put("error", err))
                 failed = true
                 break
             }
-            if (name == "done" || name == "reply") {
-                summary.appendLine(
-                    "${i + 1}. $name: not allowed inside a batch — call $name as a " +
-                        "separate message after the batch result",
+            val name = step.optString("action").trim()
+            val p = step.optJSONObject("params") ?: JSONObject()
+            val validation = if (name.isBlank()) {
+                ToolProtocol.Failure(
+                    "INVALID_ACTION",
+                    "Empty action name in batch step $stepNumber.",
+                    "Use a valid action name or remove this step.",
+                )
+            } else {
+                ToolProtocol.validateBatchStep(name, p)
+            }
+            if (validation != null) {
+                val err = ToolProtocol.errorJson(validation)
+                steps.put(
+                    JSONObject().put("step", stepNumber).put("action", name)
+                        .put("ok", false).put("error", err),
                 )
                 failed = true
                 break
@@ -2678,8 +3073,15 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 "paste_text", "scroll", "press_key", "launch_app", "press_recents", "wait",
             )
             if (name !in allowed) {
-                summary.appendLine(
-                    "${i + 1}. $name: unsupported in a batch; use a separate action",
+                val err = ToolProtocol.errorJson(
+                    "UNSUPPORTED_IN_BATCH",
+                    "$name is not supported inside a batch.",
+                    "Batch supports only UI steps (tap/swipe/drag/long_press/input_text/paste_text/" +
+                        "scroll/press_key/launch_app/press_recents/wait); call other tools separately.",
+                )
+                steps.put(
+                    JSONObject().put("step", stepNumber).put("action", name)
+                        .put("ok", false).put("error", err),
                 )
                 failed = true
                 break
@@ -2699,21 +3101,30 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     else -> true
                 }
                 if (!found) {
-                    summary.appendLine("${i + 1}. $name skipped (if_exists not found)")
+                    steps.put(
+                        JSONObject().put("step", stepNumber).put("action", name)
+                            .put("ok", true).put("skipped", true)
+                            .put("reason", "if_exists condition not found"),
+                    )
                     continue
                 }
             }
             if (name == "wait") {
                 val ms = p.optLong("ms", 1000L).coerceIn(0L, 30_000L)
                 delay(ms)
-                summary.appendLine("${i + 1}. wait ${ms}ms: OK")
+                steps.put(
+                    JSONObject().put("step", stepNumber).put("action", "wait")
+                        .put("ok", true).put("result", "waited ${ms}ms"),
+                )
                 onEvent(AgentEvent.ToolCall("wait(${ms}ms)", AppText.t("в пакете"), true))
                 done++
                 continue
             }
+            var exception: String? = null
             val ok = try {
                 executeAction(name, p)
             } catch (e: Exception) {
+                exception = e.message ?: e.javaClass.simpleName
                 Log.w("LLDroid", "batch $name threw: ${e.message}")
                 false
             }
@@ -2730,25 +3141,54 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             val noteUi = if (ok) AppText.t("OK") else AppText.t("НЕ сработало")
             val noteModel = if (ok) "OK" else "failed"
             onEvent(AgentEvent.ToolCall(label, noteUi, ok))
-            summary.appendLine("${i + 1}. $label: ${if (ok) "OK" else "FAIL"} ($noteModel)")
+            if (ok) {
+                steps.put(
+                    JSONObject().put("step", stepNumber).put("action", name)
+                        .put("ok", true).put("result", label),
+                )
+            } else {
+                val err = if (exception != null) {
+                    ToolProtocol.errorJson(
+                        "ACTION_EXCEPTION",
+                        "$name threw: ${exception.take(200)}",
+                        "Check params and the fresh snapshot before retrying.",
+                        retryable = true,
+                    )
+                } else {
+                    ToolProtocol.errorJson(
+                        "ACTION_FAILED",
+                        "$name returned false (did not work).",
+                        "Check the fresh snapshot and params; if LLDroid UI is foreground, do not interact with it.",
+                    )
+                }
+                steps.put(
+                    JSONObject().put("step", stepNumber).put("action", name)
+                        .put("ok", false).put("result", label).put("error", err),
+                )
+                failed = true
+            }
             evidence.appendLine("$label: $noteModel")
             done++
-            if (!ok) {
-                failed = true
-                break
-            }
+            if (!ok) break
         }
-        messages.put(
-            msg(
-                "user",
-                "Batch result (${done - startCount} steps):\n$summary" +
-                    if (failed) {
-                        "\nThe batch stopped on a failed step; take a fresh snapshot and adjust."
-                    } else {
-                        ""
-                    },
-            ),
-        )
+        val result = JSONObject()
+            .put("ok", !failed)
+            .put("executed", done - startCount)
+            .put("steps", steps)
+        if (actions.length() > limit) {
+            result.put("truncated_steps", actions.length() - limit)
+        }
+        if (failed) {
+            result.put(
+                "error",
+                ToolProtocol.errorJson(
+                    "BATCH_STOPPED",
+                    "The batch stopped on a failed step.",
+                    "Take a fresh snapshot, fix the failed step per its hint, then continue.",
+                ).getJSONObject("error"),
+            )
+        }
+        messages.put(msg("user", result.toString()))
         return done
     }
 

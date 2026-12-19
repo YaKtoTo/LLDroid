@@ -420,6 +420,7 @@ object AppText {
         "Gemini: запрос заблокирован ({0})" to "Gemini: request blocked ({0})",
         "пустой ответ" to "empty response",
         "Контекст сжат" to "Context compacted",
+        "предпросмотр без выполнения" to "dry-run preview (not executed)",
         "Контекст: {0}% · {1}{2} / {3}" to "Context: {0}% · {1}{2} / {3}",
         "Сжать" to "Compact",
         "Сжимаю…" to "Compacting…",
