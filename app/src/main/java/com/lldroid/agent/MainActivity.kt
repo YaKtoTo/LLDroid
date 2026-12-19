@@ -358,6 +358,7 @@ fun MainScreen(
     val hapticView = LocalView.current
     LaunchedEffect(Unit) { AgentSession.init(ctx) }
     val messages = AgentSession.messages
+    val contextCheckpoint = AgentSession.checkpoint
     val isRunning = AgentSession.isRunning
     val queued = AgentSession.queue
     var input by remember(AgentSession.currentId) { mutableStateOf(AgentSession.draft) }
@@ -1026,8 +1027,13 @@ fun MainScreen(
                     itemsIndexed(
                         messages,
                         key = { _, msg -> "${AgentSession.currentId}_${msg.id}" },
-                    ) { _, msg ->
+                    ) { index, msg ->
                         val isHit = highlightedId != null && msg.id == highlightedId
+                        val prevId = messages.getOrNull(index - 1)?.id ?: 0L
+                        val cp = contextCheckpoint
+                        val showCheckpoint = cp != null &&
+                            msg.id > cp.coveredThroughId &&
+                            prevId <= cp.coveredThroughId
                         val bubble: @Composable () -> Unit = {
                             Box(
                                 modifier = if (isHit) {
@@ -1046,30 +1052,36 @@ fun MainScreen(
                                 ChatBubble(msg)
                             }
                         }
-                        if (selectionMode && msg.id != 0L) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Checkbox(
-                                    checked = selectedIds.contains(msg.id),
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            if (!selectedIds.contains(msg.id)) {
-                                                selectedIds.add(msg.id)
-                                            }
-                                        } else {
-                                            selectedIds.remove(msg.id)
-                                        }
-                                    },
-                                    modifier = Modifier.padding(top = 8.dp),
-                                )
-                                Box(modifier = Modifier.weight(1f)) {
-                                    bubble()
-                                }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (showCheckpoint && cp != null) {
+                                ContextCheckpointBanner(cp)
+                                Spacer(modifier = Modifier.height(8.dp))
                             }
-                        } else {
-                            bubble()
+                            if (selectionMode && msg.id != 0L) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Checkbox(
+                                        checked = selectedIds.contains(msg.id),
+                                        onCheckedChange = { checked ->
+                                            if (checked) {
+                                                if (!selectedIds.contains(msg.id)) {
+                                                    selectedIds.add(msg.id)
+                                                }
+                                            } else {
+                                                selectedIds.remove(msg.id)
+                                            }
+                                        },
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        bubble()
+                                    }
+                                }
+                            } else {
+                                bubble()
+                            }
                         }
                     }
                 }
@@ -1653,6 +1665,50 @@ private fun StreamingMarkdown(text: String) {
     }
     val visible = text.take(shown)
     MarkdownMessage(text = "$visible ▌")
+}
+
+@Composable
+private fun ContextCheckpointBanner(cp: ContextCheckpoint) {
+    var expanded by remember(cp) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = AppText.t("Контекст сжат"),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (expanded) "▲" else "▼",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        if (expanded) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(modifier = Modifier.padding(12.dp)) {
+                    MarkdownMessage(text = cp.summary)
+                }
+            }
+        }
+    }
 }
 
 @Composable

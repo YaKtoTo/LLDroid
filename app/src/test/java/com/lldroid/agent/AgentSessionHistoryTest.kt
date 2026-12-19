@@ -2,6 +2,8 @@ package com.lldroid.agent
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -10,6 +12,8 @@ class AgentSessionHistoryTest {
     @Before
     fun reset() {
         AgentSession.messages.clear()
+        AgentSession.checkpoint = null
+        AgentSession.isRunning = false
     }
 
     private fun agentMessage(
@@ -84,5 +88,116 @@ class AgentSessionHistoryTest {
         assertTrue(history[0].text.contains("tap(\"Time\")"))
         assertTrue(history[1].text.contains("previous run was not verified"))
         assertTrue(history[1].text.contains("tap(\"Done\")"))
+    }
+
+    @Test
+    fun checkpointReplacesOlderMessagesWithSummaryAndRecentContext() {
+        AgentSession.messages += ChatMessage(
+            0L,
+            ChatRole.AGENT,
+            listOf(ChatPart.Text("LLDroid готов.")),
+        )
+        AgentSession.messages += ChatMessage(
+            1L,
+            ChatRole.USER,
+            listOf(ChatPart.Text("старая задача")),
+        )
+        AgentSession.messages += agentMessage(
+            2L,
+            MessageStatus.DONE,
+            listOf(ChatPart.Tool(ToolCard("old_tool", "old result", true))),
+        )
+        AgentSession.messages += ChatMessage(
+            3L,
+            ChatRole.USER,
+            listOf(ChatPart.Text("новая задача")),
+        )
+        AgentSession.messages += agentMessage(
+            4L,
+            MessageStatus.DONE,
+            listOf(
+                ChatPart.Thinking("внутренние рассуждения"),
+                ChatPart.Tool(ToolCard("tap(\"OK\")", "нажато", true)),
+                ChatPart.Text("сделано"),
+            ),
+        )
+        AgentSession.messages += ChatMessage(
+            5L,
+            ChatRole.USER,
+            listOf(ChatPart.Text("Продолжай")),
+        )
+        AgentSession.messages += agentMessage(
+            6L,
+            MessageStatus.DONE,
+            listOf(ChatPart.Tool(ToolCard("live_tool", "live step", true))),
+        )
+        AgentSession.checkpoint = ContextCheckpoint(
+            summary = "## Objective\n- модификация игры",
+            keepFromId = 3L,
+            coveredThroughId = 5L,
+        )
+
+        val history = AgentSession.historyForLlm()
+        assertEquals(2, history.size)
+        val cpTurn = history[0]
+        assertTrue(cpTurn.isCheckpoint)
+        assertEquals("user", cpTurn.role)
+        assertTrue(cpTurn.text.contains("<conversation-checkpoint>"))
+        assertTrue(cpTurn.text.contains("модификация игры"))
+        assertTrue(cpTurn.text.contains("<recent-context>"))
+        assertTrue(cpTurn.text.contains("новая задача"))
+        assertTrue(cpTurn.text.contains("tap(\"OK\")"))
+        assertTrue(cpTurn.text.contains("сделано"))
+        assertTrue(cpTurn.text.contains("Продолжай"))
+        assertFalse(cpTurn.text.contains("старая задача"))
+        assertFalse(cpTurn.text.contains("old_tool"))
+        assertFalse(cpTurn.text.contains("внутренние рассуждения"))
+
+        assertEquals(6L, history[1].id)
+        assertFalse(history[1].isCheckpoint)
+        assertTrue(history[1].text.contains("live_tool"))
+    }
+
+    @Test
+    fun selectKeepFromIdKeepsNewestTailWithinBudget() {
+        val history = listOf(
+            AgentCore.ChatTurn("user", "old", id = 1L),
+            AgentCore.ChatTurn("assistant", "assistant step", id = 2L),
+            AgentCore.ChatTurn("user", "latest", id = 3L),
+        )
+        assertEquals(
+            1L,
+            ContextHistory.selectKeepFromId(history, null, coveredThroughId = 4L, keepTokens = 10_000),
+        )
+        assertEquals(
+            4L,
+            ContextHistory.selectKeepFromId(history, null, coveredThroughId = 4L, keepTokens = 1),
+        )
+        val existing = ContextCheckpoint("s", keepFromId = 2L, coveredThroughId = 4L)
+        assertEquals(
+            2L,
+            ContextHistory.selectKeepFromId(history, existing, coveredThroughId = 4L, keepTokens = 1),
+        )
+    }
+
+    @Test
+    fun deletingCoveredMessageInvalidatesCheckpointButNewerDoesNot() {
+        AgentSession.messages += ChatMessage(1L, ChatRole.USER, listOf(ChatPart.Text("задача")))
+        AgentSession.messages += agentMessage(
+            2L,
+            MessageStatus.DONE,
+            listOf(ChatPart.Text("ответ")),
+        )
+        AgentSession.messages += ChatMessage(3L, ChatRole.USER, listOf(ChatPart.Text("дальше")))
+        AgentSession.checkpoint = ContextCheckpoint(
+            summary = "summary",
+            keepFromId = 1L,
+            coveredThroughId = 2L,
+        )
+
+        assertTrue(AgentSession.deleteMessage(3L))
+        assertNotNull(AgentSession.checkpoint)
+        assertTrue(AgentSession.deleteMessage(2L))
+        assertNull(AgentSession.checkpoint)
     }
 }

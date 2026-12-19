@@ -137,6 +137,7 @@
 - [x] `input_text` fallback: при отказе `ACTION_SET_TEXT` — автоматическая вставка через буфер обмена (Unicode/спецсимволы).
 - [x] Пустой ответ модели: повторы SSE даже после reasoning (muted callbacks), fallback без reasoning, до 2 продолжений run в AgentCore.
 - [x] История для LLM: включает ERROR/STOPPED/INCOMPLETE-сообщения, полные tool/thinking-шаги и пометку «continue from where it stopped».
+- [x] Контекст как в OpenCode: сохраняемый `ContextCheckpoint` (саммари + `recent-context` из хвоста до 15k токенов) в `ConversationStore`; история строится от последнего чекпойнта; структурированный шаблон саммари; баннер «Контекст сжат» в чате; сброс чекпойнта при правке покрытых сообщений.
 
 ### Патч 0.8.4 (ветка `fix/0.8.4`, не выпущен)
 

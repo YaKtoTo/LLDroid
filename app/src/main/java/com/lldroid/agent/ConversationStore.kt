@@ -147,6 +147,7 @@ object ConversationStore {
                 queued = queued.takeLast(MAX_QUEUE),
                 draft = o.optString("draft", "").take(MAX_DRAFT),
                 titleGenerated = o.optBoolean("titleGenerated", false),
+                checkpoint = parseCheckpoint(o.optJSONObject("checkpoint")),
             )
         } catch (e: Exception) {
             Log.w(TAG, "conv load failed: $id ${e.message}")
@@ -205,20 +206,19 @@ object ConversationStore {
                         .put("createdAt", q.createdAt),
                 )
             }
+            val payload = JSONObject()
+                .put("id", conv.id)
+                .put("title", conv.title.take(80))
+                .put("createdAt", conv.createdAt)
+                .put("updatedAt", conv.updatedAt)
+                .put("hasUser", hasUser)
+                .put("messages", arr)
+                .put("queued", queuedArr)
+                .put("draft", conv.draft.take(MAX_DRAFT))
+                .put("titleGenerated", conv.titleGenerated)
+            conv.checkpoint?.let { payload.put("checkpoint", checkpointJson(it)) }
             val tmp = File(dir(ctx), "${conv.id}.${System.nanoTime()}.tmp")
-            tmp.writeText(
-                JSONObject()
-                    .put("id", conv.id)
-                    .put("title", conv.title.take(80))
-                    .put("createdAt", conv.createdAt)
-                    .put("updatedAt", conv.updatedAt)
-                    .put("hasUser", hasUser)
-                    .put("messages", arr)
-                    .put("queued", queuedArr)
-                    .put("draft", conv.draft.take(MAX_DRAFT))
-                    .put("titleGenerated", conv.titleGenerated)
-                    .toString(),
-            )
+            tmp.writeText(payload.toString())
             if (!tmp.renameTo(File(dir(ctx), "${conv.id}.json"))) {
                 Log.w(TAG, "conv rename failed: ${conv.id}")
                 tmp.delete()
@@ -289,6 +289,29 @@ object ConversationStore {
     } catch (_: Exception) {
         MessageStatus.DONE
     }
+
+    private fun parseCheckpoint(o: JSONObject?): ContextCheckpoint? {
+        if (o == null) return null
+        val summary = o.optString("summary", "").trim()
+            .take(ContextHistory.MAX_SUMMARY_CHARS)
+        if (summary.isBlank()) return null
+        val covered = o.optLong("coveredThroughId", 0L)
+        val keep = o.optLong("keepFromId", 1L)
+        return ContextCheckpoint(
+            summary = summary,
+            keepFromId = keep.coerceIn(1L, maxOf(1L, covered)),
+            coveredThroughId = covered,
+            createdAt = o.optLong("createdAt", 0L),
+            model = o.optString("model", "").take(120),
+        )
+    }
+
+    private fun checkpointJson(cp: ContextCheckpoint): JSONObject = JSONObject()
+        .put("summary", cp.summary.take(ContextHistory.MAX_SUMMARY_CHARS))
+        .put("keepFromId", cp.keepFromId)
+        .put("coveredThroughId", cp.coveredThroughId)
+        .put("createdAt", cp.createdAt)
+        .put("model", cp.model.take(120))
 
     private fun parseParts(o: JSONObject): List<ChatPart> {
         val partsArr = o.optJSONArray("parts")

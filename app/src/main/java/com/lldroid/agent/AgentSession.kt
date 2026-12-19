@@ -33,6 +33,8 @@ object AgentSession {
     var currentId by mutableStateOf("")
     var chats by mutableStateOf<List<ConvMeta>>(emptyList())
     var draft by mutableStateOf("")
+    /** Сохранённый чекпойнт контекста текущего чата (аналог compaction в OpenCode). */
+    var checkpoint by mutableStateOf<ContextCheckpoint?>(null)
 
     private var nextId = 1L
     private var nextQueueId = 1L
@@ -92,6 +94,7 @@ object AgentSession {
         messages.add(greeting())
         queue.clear()
         draft = ""
+        checkpoint = null
         nextId = 1L
         nextQueueId = 1L
         titleJob?.cancel()
@@ -114,6 +117,7 @@ object AgentSession {
         queue.clear()
         queue.addAll(conv.queued)
         draft = conv.draft
+        checkpoint = conv.checkpoint
         nextId = (messages.maxOfOrNull { it.id } ?: 0L) + 1
         nextQueueId = (queue.maxOfOrNull { it.id } ?: 0L) + 1
         titleJob?.cancel()
@@ -143,7 +147,14 @@ object AgentSession {
         queued = queue.toList(),
         draft = draft,
         titleGenerated = titleGenerated,
+        checkpoint = checkpoint,
     )
+
+    /** Сохраняет чекпойнт контекста после сжатия старой части диалога. */
+    fun applyCheckpoint(cp: ContextCheckpoint) {
+        checkpoint = cp
+        saveNow()
+    }
 
     /** Немедленное сохранение текущего чата: постановка в очередь, без диска на Main. */
     fun saveNow() {
@@ -508,9 +519,16 @@ object AgentSession {
         }
     }
 
+    /** Сброс чекпойнта, если изменение затронуло сообщения, уже покрытые саммари. */
+    private fun dropCheckpointIfCovered(ids: Collection<Long>) {
+        val cp = checkpoint ?: return
+        if (ids.any { it <= cp.coveredThroughId }) checkpoint = null
+    }
+
     /** Удаляет сообщения начиная с index (для retry/regenerate). */
     fun truncateFrom(index: Int) {
         if (index !in messages.indices) return
+        dropCheckpointIfCovered(messages.subList(index, messages.size).map { it.id })
         while (messages.size > index) {
             messages.removeAt(messages.lastIndex)
         }
@@ -522,6 +540,7 @@ object AgentSession {
         if (isRunning || id == 0L) return false
         val index = messages.indexOfFirst { it.id == id }
         if (index < 0) return false
+        dropCheckpointIfCovered(listOf(id))
         messages.removeAt(index)
         saveNow()
         return true
@@ -532,6 +551,7 @@ object AgentSession {
         if (isRunning) return 0
         val targets = ids - 0L
         if (targets.isEmpty()) return 0
+        dropCheckpointIfCovered(targets)
         val removed = messages.removeAll { it.id in targets }
         if (removed) saveNow()
         return if (removed) targets.size else 0
@@ -608,20 +628,28 @@ object AgentSession {
     }
 
     fun historyForLlm(): List<AgentCore.ChatTurn> {
+        val cp = checkpoint?.takeIf { it.summary.isNotBlank() }
+        val out = ArrayList<AgentCore.ChatTurn>()
+        // Как в OpenCode: последний чекпойнт заменяет всё, что было до него,
+        // кроме дословного recent-context из сохранённого хвоста.
+        if (cp != null) {
+            out.add(ContextHistory.checkpointTurn(cp, messages.toList()))
+        }
         // Модель должна видеть прошлые шаги, рассуждения и результаты даже
         // после ошибки/остановки предыдущего run, чтобы «Продолжай» имел контекст.
         val newestFirst = ArrayList<AgentCore.ChatTurn>()
         var totalChars = 0
         for (msg in messages.asReversed()) {
             if (msg.streaming || msg.id == 0L) continue
+            if (cp != null && msg.id <= cp.coveredThroughId) continue
             val role = if (msg.role == ChatRole.USER) "user" else "assistant"
             val chunks = msg.parts.mapNotNull { part ->
                 when (part) {
-                    is ChatPart.Text -> part.text.trim().take(4000).takeIf { it.isNotEmpty() }
+                    is ChatPart.Text -> part.text.trim().take(6000).takeIf { it.isNotEmpty() }
                     is ChatPart.Thinking ->
-                        part.text.trim().take(1000).takeIf { it.isNotEmpty() }?.let { "thinking: $it" }
+                        part.text.trim().take(1500).takeIf { it.isNotEmpty() }?.let { "thinking: $it" }
                     is ChatPart.Tool ->
-                        "[${part.card.title.take(160)}] ${part.card.detail.take(500)} " +
+                        "[${part.card.title.take(160)}] ${part.card.detail.take(1000)} " +
                             "(${if (part.card.ok) "OK" else "FAIL"})"
                     is ChatPart.AttachmentPart ->
                         "[attachment: ${part.attachment.name}] ${part.attachment.path}"
@@ -646,7 +674,7 @@ object AgentSession {
             } else {
                 ""
             }
-            val turn = AgentCore.ChatTurn(role, prefix + body)
+            val turn = AgentCore.ChatTurn(role, prefix + body, id = msg.id)
             if (newestFirst.isNotEmpty() &&
                 totalChars + turn.text.length > HISTORY_TOTAL_CHARS
             ) {
@@ -656,10 +684,11 @@ object AgentSession {
             totalChars += turn.text.length
             if (newestFirst.size >= HISTORY_MAX_MESSAGES) break
         }
-        return newestFirst.asReversed()
+        out.addAll(newestFirst.asReversed())
+        return out
     }
 
-    private const val MESSAGE_HISTORY_MAX_CHARS = 6000
-    private const val HISTORY_TOTAL_CHARS = 60_000
-    private const val HISTORY_MAX_MESSAGES = 40
+    private const val MESSAGE_HISTORY_MAX_CHARS = 12_000
+    private const val HISTORY_TOTAL_CHARS = 300_000
+    private const val HISTORY_MAX_MESSAGES = 200
 }

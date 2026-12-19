@@ -419,6 +419,7 @@ object AppText {
         "{0}: пустой ответ модели" to "{0}: empty model response",
         "Gemini: запрос заблокирован ({0})" to "Gemini: request blocked ({0})",
         "пустой ответ" to "empty response",
+        "Контекст сжат" to "Context compacted",
 
         // OCR / Tesseract
         "не инициализирован" to "not initialized",

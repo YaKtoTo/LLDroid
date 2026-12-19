@@ -34,12 +34,24 @@ object AgentCore {
     const val INCOMPLETE_PREFIX = "\u0000LLDROID_INCOMPLETE\u0000"
 
     private const val COMPACT_KEEP_RECENT = 8
-    private const val COMPACT_MAX_SOURCE = 24_000
 
-    data class ChatTurn(val role: String, val text: String)
+    data class ChatTurn(
+        val role: String,
+        val text: String,
+        /** ID сообщения чата (0 — синтетический чекпойнт). */
+        val id: Long = 0L,
+        /** Это сохранённый чекпойнт контекста, а не обычная реплика. */
+        val isCheckpoint: Boolean = false,
+    )
 
     /** Результат вызова LLM: текст + фактический размер промпта из usage. */
     private data class LlmResult(val content: String, val promptTokens: Int)
+
+    /** Результат сжатия контекста: новые сообщения + саммари для сохранения. */
+    private data class CompactResult(
+        val messages: JSONArray,
+        val summary: String = "",
+    )
 
     private data class ParallelShellSpec(
         val cmd: String,
@@ -74,6 +86,9 @@ object AgentCore {
     ) : AgentEvent
         data class Note(val text: String) : AgentEvent
         data class Reply(val text: String) : AgentEvent
+
+        /** Сохранённый чекпойнт контекста после сжатия старой части диалога. */
+        data class Checkpoint(val checkpoint: ContextCheckpoint) : AgentEvent
         data object Verifying : AgentEvent
     }
 
@@ -208,6 +223,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         chatId: String = "",
         agentId: Long = 0L,
         resume: RunCheckpoint? = null,
+        userMessageId: Long = 0L,
+        existingCheckpoint: ContextCheckpoint? = null,
         onEvent: (AgentEvent) -> Unit,
     ): String {
         Log.d("LLDroid", "TASK: $task${if (resume != null) " (resume)" else ""}")
@@ -275,9 +292,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 if (memoryBlock.isNotBlank()) {
                     messages.put(msg("system", memoryBlock))
                 }
-                for (turn in history.takeLast(40)) {
+                for (turn in history.takeLast(200)) {
                     val role = if (turn.role == "user") "user" else "assistant"
-                    messages.put(msg(role, turn.text.take(6500)))
+                    val text = if (turn.isCheckpoint) turn.text else turn.text.take(12_000)
+                    messages.put(msg(role, text))
                 }
                 messages.put(msg("user", "Goal: $goal"))
             } else {
@@ -295,6 +313,24 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var webCalls = 0
             var overflowRecoveries = 0
             var emptyRecoveries = 0
+            var persistedCheckpoint: ContextCheckpoint? = existingCheckpoint
+            fun persistCompactionCheckpoint(summary: String) {
+                if (userMessageId <= 0L) return
+                val keepFrom = ContextHistory.selectKeepFromId(
+                    history = history,
+                    existing = persistedCheckpoint,
+                    coveredThroughId = userMessageId,
+                )
+                val cp = ContextCheckpoint(
+                    summary = summary.trim().take(ContextHistory.MAX_SUMMARY_CHARS),
+                    keepFromId = keepFrom,
+                    coveredThroughId = userMessageId,
+                    createdAt = System.currentTimeMillis(),
+                    model = runModel,
+                )
+                persistedCheckpoint = cp
+                eventSink?.invoke(AgentEvent.Checkpoint(cp))
+            }
             // Фактический prompt_tokens последнего основного запроса — база для
             // расчёта заполнения контекста (точнее любой локальной оценки).
             var lastActualPrompt = 0
@@ -370,7 +406,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "trigger=$compactTriggerTokens actual=$lastActualPrompt raw=$rawNow",
                 )
                 val beforeCompact = messages
-                messages = compactContext(messages, tokensNow)
+                val normalCompact = compactContext(messages, tokensNow)
+                messages = normalCompact.messages
+                if (normalCompact.summary.isNotBlank()) {
+                    persistCompactionCheckpoint(normalCompact.summary)
+                }
                 if (messages !== beforeCompact) {
                     lastActualPrompt = 0
                     lastRawAtCall = 0
@@ -458,12 +498,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 ),
                             ),
                         )
-                        messages = compactContext(
+                        val overflowCompact = compactContext(
                             messages,
                             tokensNow,
                             force = true,
                             keepRecent = 4,
                         )
+                        messages = overflowCompact.messages
+                        if (overflowCompact.summary.isNotBlank()) {
+                            persistCompactionCheckpoint(overflowCompact.summary)
+                        }
                         lastActualPrompt = 0
                         lastRawAtCall = 0
                         lastHadImage = false
@@ -2044,43 +2088,54 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         usedTokens: Int,
         force: Boolean = false,
         keepRecent: Int = COMPACT_KEEP_RECENT,
-    ): JSONArray {
+    ): CompactResult {
         val ratio = SettingsManager.tokenRatio(activeProviderId)
-        if (!force && usedTokens <= compactTriggerTokens) return messages
+        if (!force && usedTokens <= compactTriggerTokens) return CompactResult(messages)
         if (messages.length() <= keepRecent + 2) {
-            return trimContext(messages, force = true, keepRecent = keepRecent)
+            return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
         }
-        var headEnd = -1
-        // Goal и вся история до него (system + прошлые реплики) неприкосновенны.
+        // Вся история (включая прошлый чекпойнт и прошлые реплики чата)
+        // после ведущих system-сообщений и до свежего хвоста уходит в саммари.
+        var sysEnd = -1
         for (i in 0 until messages.length()) {
+            val m = messages.optJSONObject(i) ?: break
+            if (m.optString("role") == "system") sysEnd = i else break
+        }
+        var goalIndex = -1
+        for (i in sysEnd + 1 until messages.length()) {
             val content = messages.optJSONObject(i)?.optString("content").orEmpty()
-            if (content.startsWith("Goal: ")) headEnd = i
+            if (content.startsWith("Goal: ")) goalIndex = i
         }
-        if (headEnd < 0) {
-            for (i in 0 until messages.length()) {
-                val m = messages.optJSONObject(i) ?: continue
-                if (m.optString("role") == "system") headEnd = i else break
-            }
-        }
-        val olderStart = headEnd + 1
+        val olderStart = sysEnd + 1
         val olderEnd = messages.length() - keepRecent
         if (olderEnd - olderStart < 2) {
-            return trimContext(messages, force = true, keepRecent = keepRecent)
+            return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
         }
-        val source = StringBuilder()
-        for (i in olderStart until olderEnd) {
+        val sourceLimit = maxOf(80_000, (contextLimitTokens * 3).coerceAtMost(1_500_000))
+        val chunks = ArrayList<String>()
+        var sourceChars = 0
+        var omitted = false
+        for (i in olderEnd - 1 downTo olderStart) {
+            if (i == goalIndex) continue
             val m = messages.optJSONObject(i) ?: continue
-            source.append(m.optString("role"))
-                .append(": ")
-                .append(m.optString("content").take(1400))
-                .append("\n\n")
-            if (source.length >= COMPACT_MAX_SOURCE) {
-                source.append("…\n")
+            val content = m.optString("content")
+            val limit = if (content.startsWith("<conversation-checkpoint>")) 16_000 else 2_000
+            val chunk = "${m.optString("role")}: ${content.take(limit)}\n\n"
+            if (sourceChars + chunk.length > sourceLimit) {
+                omitted = true
                 break
             }
+            chunks.add(chunk)
+            sourceChars += chunk.length
         }
+        if (chunks.isEmpty()) {
+            return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
+        }
+        val source = StringBuilder()
+        if (omitted) source.append("…[earlier messages omitted]\n\n")
+        for (i in chunks.indices.reversed()) source.append(chunks[i])
         if (source.isBlank()) {
-            return trimContext(messages, force = true, keepRecent = keepRecent)
+            return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
         }
         val percent = (usedTokens * 100L / contextLimitTokens.coerceAtLeast(1)).toInt()
         eventSink?.invoke(
@@ -2093,19 +2148,36 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 ),
             ),
         )
+        val summaryPrompt = """
+            You summarize an Android automation agent's earlier conversation so the same agent can resume the task without the full transcript.
+            Use this exact Markdown structure (you may omit sections that are not applicable; do not include the <template> tags):
+            <template>
+            ## Objective
+            - ...
+            ## Requirements
+            - ...
+            ## Done so far
+            - ...
+            ## Files and paths
+            - ...
+            ## Decisions and findings
+            - ...
+            ## Next steps
+            - ...
+            </template>
+            Rules:
+            - Use concise single-line bullets, not prose paragraphs.
+            - Keep the user's goal, constraints and preferences.
+            - Record actions already performed and their outcomes, including errors; apps, screens, coordinates and resource ids; shell commands, file paths and results the agent discovered.
+            - If the conversation starts with <conversation-checkpoint>, merge that earlier summary into one updated summary instead of repeating it.
+            - Leave out generic system instructions and setup; do not mention that context is being compacted.
+            Return only the structured summary in the requested format.
+        """.trimIndent()
         val prompt = JSONArray()
-            .put(
-                msg(
-                    "system",
-                    "You compress the earlier steps of an Android automation agent. " +
-                        "Keep the user's goal, actions tried and their outcomes, discovered " +
-                        "screens, paths, resource ids and open questions. " +
-                        "Reply with compact bullet points only.",
-                ),
-            )
+            .put(msg("system", summaryPrompt))
             .put(msg("user", source.toString()))
         val summary = try {
-            callLLM(prompt, 700, ReasoningLevel.OFF).content.trim()
+            callLLM(prompt, 1200, ReasoningLevel.OFF).content.trim()
         } catch (e: Exception) {
             Log.w("LLDroid", "compact failed: ${e.message}")
             ""
@@ -2114,15 +2186,19 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             eventSink?.invoke(
                 AgentEvent.Note(AppText.t("Контекст: модель недоступна — жёсткая обрезка")),
             )
-            return trimContext(messages, force = true, keepRecent = keepRecent)
+            return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
         }
+        val keptSummary = summary.take(ContextHistory.MAX_SUMMARY_CHARS)
         val out = JSONArray()
-        for (i in 0..headEnd) messages.optJSONObject(i)?.let { out.put(it) }
+        for (i in 0..sysEnd) messages.optJSONObject(i)?.let { out.put(it) }
+        // Goal сохраняем отдельным сообщением, если он попал в сжимаемую часть.
+        if (goalIndex in olderStart until olderEnd) {
+            messages.optJSONObject(goalIndex)?.let { out.put(it) }
+        }
         out.put(
             msg(
                 "system",
-                "Earlier steps, compressed by the model. Continue from here:\n" +
-                    summary.take(6000),
+                ContextHistory.formatCheckpoint(keptSummary) + "\nContinue from here.",
             ),
         )
         for (i in olderEnd until messages.length()) {
@@ -2136,11 +2212,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         )
         // Если после саммари окно всё ещё переполнено (огромные свежие
         // результаты инструментов), добираем жёсткой обрезкой.
-        return if (after > compactTriggerTokens) {
+        val finalMessages = if (after > compactTriggerTokens) {
             trimContext(out, force = force, keepRecent = keepRecent)
         } else {
             out
         }
+        return CompactResult(finalMessages, keptSummary)
     }
 
     private fun trimContext(

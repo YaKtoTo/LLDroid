@@ -528,6 +528,10 @@ class LldroidAccessibilityService : AccessibilityService() {
         }
         val chatId = AgentSession.currentId
         val agentId = AgentSession.startRun(task)
+        val userMessageId = AgentSession.messages
+            .lastOrNull { it.role == ChatRole.USER && it.id != 0L }
+            ?.id ?: 0L
+        val existingCheckpoint = AgentSession.checkpoint
         Log.d("LLDroid", "CHECKPOINT start chat=$chatId agent=$agentId resume=${resume != null}")
         bubbleDismissedForRun = false
         refreshBubbleForForeground()
@@ -548,6 +552,8 @@ class LldroidAccessibilityService : AccessibilityService() {
                     chatId = chatId,
                     agentId = agentId,
                     resume = resume,
+                    userMessageId = userMessageId,
+                    existingCheckpoint = existingCheckpoint,
                 ) { event ->
                     launch(Dispatchers.Main) {
                         if (runId == runSeq) applyEvent(agentId, event)
@@ -605,6 +611,8 @@ class LldroidAccessibilityService : AccessibilityService() {
                 AgentSession.appendReplyDelta(agentId, event.text)
             is AgentCore.AgentEvent.Ask ->
                 AgentSession.setAsk(event.id, event.question, event.options, event.secret)
+            is AgentCore.AgentEvent.Checkpoint ->
+                AgentSession.applyCheckpoint(event.checkpoint)
             AgentCore.AgentEvent.Verifying -> { /* тихий шаг, без мусора в ленте */ }
         }
     }

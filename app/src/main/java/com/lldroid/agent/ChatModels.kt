@@ -72,6 +72,22 @@ data class ChatMessage(
         .trim()
 }
 
+/**
+ * Сохранённый чекпойнт контекста (аналог compaction в OpenCode).
+ *
+ * [summary] заменяет старую часть диалога, [recentContext] собирается заново
+ * из сообщений с id в диапазоне [keepFromId]..[coveredThroughId], а сообщения
+ * после [coveredThroughId] отправляются модели как есть.
+ */
+@Immutable
+data class ContextCheckpoint(
+    val summary: String,
+    val keepFromId: Long,
+    val coveredThroughId: Long,
+    val createdAt: Long = 0L,
+    val model: String = "",
+)
+
 @Immutable
 data class Conversation(
     val id: String,
@@ -82,6 +98,7 @@ data class Conversation(
     val queued: List<QueuedMessage> = emptyList(),
     val draft: String = "",
     val titleGenerated: Boolean = false,
+    val checkpoint: ContextCheckpoint? = null,
 )
 
 @Immutable
