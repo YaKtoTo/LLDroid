@@ -148,6 +148,9 @@ object ConversationStore {
                 draft = o.optString("draft", "").take(MAX_DRAFT),
                 titleGenerated = o.optBoolean("titleGenerated", false),
                 checkpoint = parseCheckpoint(o.optJSONObject("checkpoint")),
+                contextUsedTokens = o.optInt("contextUsedTokens", 0).coerceAtLeast(0),
+                contextLimitTokens = o.optInt("contextLimitTokens", 0).coerceAtLeast(0),
+                contextExact = o.optBoolean("contextExact", false),
             )
         } catch (e: Exception) {
             Log.w(TAG, "conv load failed: $id ${e.message}")
@@ -216,6 +219,9 @@ object ConversationStore {
                 .put("queued", queuedArr)
                 .put("draft", conv.draft.take(MAX_DRAFT))
                 .put("titleGenerated", conv.titleGenerated)
+                .put("contextUsedTokens", conv.contextUsedTokens.coerceAtLeast(0))
+                .put("contextLimitTokens", conv.contextLimitTokens.coerceAtLeast(0))
+                .put("contextExact", conv.contextExact)
             conv.checkpoint?.let { payload.put("checkpoint", checkpointJson(it)) }
             val tmp = File(dir(ctx), "${conv.id}.${System.nanoTime()}.tmp")
             tmp.writeText(payload.toString())

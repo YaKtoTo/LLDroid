@@ -99,6 +99,9 @@ data class Conversation(
     val draft: String = "",
     val titleGenerated: Boolean = false,
     val checkpoint: ContextCheckpoint? = null,
+    val contextUsedTokens: Int = 0,
+    val contextLimitTokens: Int = 0,
+    val contextExact: Boolean = false,
 )
 
 @Immutable

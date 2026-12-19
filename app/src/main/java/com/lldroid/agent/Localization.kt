@@ -420,6 +420,15 @@ object AppText {
         "Gemini: запрос заблокирован ({0})" to "Gemini: request blocked ({0})",
         "пустой ответ" to "empty response",
         "Контекст сжат" to "Context compacted",
+        "Контекст: {0}% · {1}{2} / {3}" to "Context: {0}% · {1}{2} / {3}",
+        "Сжать" to "Compact",
+        "Сжимаю…" to "Compacting…",
+        "Нечего сжимать" to "Nothing to compact",
+        "Не удалось сжать: {0}" to "Failed to compact: {0}",
+        "Контекст: сжимаю по запросу…" to "Context: compacting on request…",
+        "Контекст переполнен — нажмите «Сжать» и повторите" to
+            "Context is full — press Compact and retry",
+        "Сожму контекст на следующем шаге" to "Will compact the context on the next step",
 
         // OCR / Tesseract
         "не инициализирован" to "not initialized",

@@ -35,6 +35,13 @@ object AgentSession {
     var draft by mutableStateOf("")
     /** Сохранённый чекпойнт контекста текущего чата (аналог compaction в OpenCode). */
     var checkpoint by mutableStateOf<ContextCheckpoint?>(null)
+    /** Заполнение контекстного окна для индикатора в UI. */
+    var contextUsedTokens by mutableStateOf(0)
+    var contextLimitTokens by mutableStateOf(0)
+    var contextExact by mutableStateOf(false)
+    /** Идёт ручное сжатие контекста (ожидание модели). */
+    var compacting by mutableStateOf(false)
+    @Volatile private var manualCompactRequested = false
 
     private var nextId = 1L
     private var nextQueueId = 1L
@@ -95,6 +102,12 @@ object AgentSession {
         queue.clear()
         draft = ""
         checkpoint = null
+        contextUsedTokens = 0
+        contextLimitTokens = 0
+        contextExact = false
+        compacting = false
+        manualCompactRequested = false
+        refreshContextUsage()
         nextId = 1L
         nextQueueId = 1L
         titleJob?.cancel()
@@ -118,6 +131,12 @@ object AgentSession {
         queue.addAll(conv.queued)
         draft = conv.draft
         checkpoint = conv.checkpoint
+        contextUsedTokens = conv.contextUsedTokens
+        contextLimitTokens = conv.contextLimitTokens
+        contextExact = conv.contextExact
+        compacting = false
+        manualCompactRequested = false
+        refreshContextUsage()
         nextId = (messages.maxOfOrNull { it.id } ?: 0L) + 1
         nextQueueId = (queue.maxOfOrNull { it.id } ?: 0L) + 1
         titleJob?.cancel()
@@ -148,12 +167,85 @@ object AgentSession {
         draft = draft,
         titleGenerated = titleGenerated,
         checkpoint = checkpoint,
+        contextUsedTokens = contextUsedTokens,
+        contextLimitTokens = contextLimitTokens,
+        contextExact = contextExact,
     )
 
     /** Сохраняет чекпойнт контекста после сжатия старой части диалога. */
     fun applyCheckpoint(cp: ContextCheckpoint) {
         checkpoint = cp
         saveNow()
+    }
+
+    /** Обновляет индикатор заполнения контекста из AgentCore (факт/оценка). */
+    fun updateContextUsage(usedTokens: Int, limitTokens: Int, exact: Boolean) {
+        if (limitTokens > 0) contextLimitTokens = limitTokens
+        if (usedTokens >= 0) contextUsedTokens = usedTokens
+        contextExact = exact
+    }
+
+    /** Пересчитывает заполнение контекста по текущей истории (оценочно). */
+    fun refreshContextUsage() {
+        val provider = SettingsManager.activeProvider()
+        val model = SettingsManager.model(provider)
+        contextLimitTokens = ContextWindow.resolve(provider, model)
+        contextUsedTokens = AgentCore.estimateContextTokens(historyForLlm())
+        contextExact = false
+    }
+
+    /** Просит AgentCore сжать контекст на следующем шаге текущего run. */
+    fun requestCompactDuringRun() {
+        manualCompactRequested = true
+    }
+
+    /** Вызывается из AgentCore (IO-поток). */
+    fun consumeManualCompactRequest(): Boolean {
+        if (!manualCompactRequested) return false
+        manualCompactRequested = false
+        return true
+    }
+
+    /**
+     * Ручное сжатие контекста, когда агент не запущен. Вызывать с Main-потока.
+     * Возвращает текст ошибки или null при успехе/запросе во время run.
+     */
+    suspend fun compactContextNow(): String? {
+        if (isRunning) {
+            requestCompactDuringRun()
+            return null
+        }
+        if (compacting) return null
+        compacting = true
+        return try {
+            val provider = SettingsManager.activeProvider()
+            val model = SettingsManager.model(provider)
+            val history = historyForLlm()
+            val snapshotMessages = messages.toList()
+            val previous = checkpoint
+            val result = withContext(Dispatchers.IO) {
+                ContextCompactor.buildIdleCheckpoint(history, snapshotMessages, previous, model)
+            }
+            when (result) {
+                is ContextCompactor.IdleResult.Success -> {
+                    checkpoint = result.checkpoint
+                    contextLimitTokens = ContextWindow.resolve(provider, model)
+                    contextUsedTokens = AgentCore.estimateContextTokens(historyForLlm())
+                    contextExact = false
+                    saveNow()
+                    null
+                }
+                ContextCompactor.IdleResult.Empty -> AppText.t("Нечего сжимать")
+                is ContextCompactor.IdleResult.Failed ->
+                    AppText.t("Не удалось сжать: {0}").replace("{0}", result.reason)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e.message ?: "?"
+        } finally {
+            compacting = false
+        }
     }
 
     /** Немедленное сохранение текущего чата: постановка в очередь, без диска на Main. */
@@ -309,6 +401,7 @@ object AgentSession {
                 status = MessageStatus.DONE,
             ),
         )
+        refreshContextUsage()
         saveNow()
     }
 
@@ -532,6 +625,7 @@ object AgentSession {
         while (messages.size > index) {
             messages.removeAt(messages.lastIndex)
         }
+        refreshContextUsage()
         saveNow()
     }
 
@@ -542,6 +636,7 @@ object AgentSession {
         if (index < 0) return false
         dropCheckpointIfCovered(listOf(id))
         messages.removeAt(index)
+        refreshContextUsage()
         saveNow()
         return true
     }
@@ -553,7 +648,10 @@ object AgentSession {
         if (targets.isEmpty()) return 0
         dropCheckpointIfCovered(targets)
         val removed = messages.removeAll { it.id in targets }
-        if (removed) saveNow()
+        if (removed) {
+            refreshContextUsage()
+            saveNow()
+        }
         return if (removed) targets.size else 0
     }
 

@@ -613,6 +613,12 @@ class LldroidAccessibilityService : AccessibilityService() {
                 AgentSession.setAsk(event.id, event.question, event.options, event.secret)
             is AgentCore.AgentEvent.Checkpoint ->
                 AgentSession.applyCheckpoint(event.checkpoint)
+            is AgentCore.AgentEvent.ContextUsage ->
+                AgentSession.updateContextUsage(
+                    event.usedTokens,
+                    event.limitTokens,
+                    event.exact,
+                )
             AgentCore.AgentEvent.Verifying -> { /* тихий шаг, без мусора в ленте */ }
         }
     }

@@ -656,6 +656,7 @@ fun MainScreen(
                                             onClick = {
                                                 SettingsManager.setModel(provider, id)
                                                 model = id
+                                                AgentSession.refreshContextUsage()
                                                 modelMenuOpen = false
                                             },
                                         )
@@ -820,6 +821,34 @@ fun MainScreen(
                     }
                 }
             }
+
+            ContextUsageBar(
+                used = AgentSession.contextUsedTokens,
+                limit = AgentSession.contextLimitTokens,
+                exact = AgentSession.contextExact,
+                compacting = AgentSession.compacting,
+                onCompact = {
+                    if (AgentSession.isRunning) {
+                        AgentSession.requestCompactDuringRun()
+                        android.widget.Toast.makeText(
+                            ctx,
+                            AppText.t("Сожму контекст на следующем шаге"),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    } else if (!AgentSession.compacting) {
+                        scope.launch {
+                            val err = AgentSession.compactContextNow()
+                            if (err != null) {
+                                android.widget.Toast.makeText(
+                                    ctx,
+                                    err,
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
+                },
+            )
 
             if (searchOpen) {
                 Surface(
@@ -1665,6 +1694,81 @@ private fun StreamingMarkdown(text: String) {
     }
     val visible = text.take(shown)
     MarkdownMessage(text = "$visible ▌")
+}
+
+@Composable
+private fun ContextUsageBar(
+    used: Int,
+    limit: Int,
+    exact: Boolean,
+    compacting: Boolean,
+    onCompact: () -> Unit,
+) {
+    val safeLimit = limit.coerceAtLeast(1)
+    val fraction = (used.toFloat() / safeLimit).coerceIn(0f, 1f)
+    val percent = ((used.toLong() * 100L) / safeLimit).toInt().coerceAtLeast(if (used > 0) 1 else 0)
+    val color = when {
+        percent >= 85 -> MaterialTheme.colorScheme.error
+        percent >= 60 -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            val fill = if (used > 0) fraction.coerceAtLeast(0.01f) else 0f
+            if (fill > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fill)
+                        .fillMaxHeight()
+                        .background(color),
+                )
+            }
+        }
+        Text(
+            text = AppText.f(
+                "Контекст: {0}% · {1}{2} / {3}",
+                percent,
+                if (exact) "" else "~",
+                formatTokens(used),
+                formatTokens(safeLimit),
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (percent >= 85) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+        )
+        TextButton(
+            onClick = onCompact,
+            enabled = !compacting,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            modifier = Modifier.heightIn(min = 28.dp),
+        ) {
+            Text(
+                text = if (compacting) AppText.t("Сжимаю…") else AppText.t("Сжать"),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+private fun formatTokens(n: Int): String = when {
+    n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000f)
+    n >= 10_000 -> "${n / 1000}k"
+    n >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", n / 1000f)
+    else -> n.toString()
 }
 
 @Composable

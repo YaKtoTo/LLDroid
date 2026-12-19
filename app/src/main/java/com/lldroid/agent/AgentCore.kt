@@ -89,6 +89,13 @@ object AgentCore {
 
         /** Сохранённый чекпойнт контекста после сжатия старой части диалога. */
         data class Checkpoint(val checkpoint: ContextCheckpoint) : AgentEvent
+
+        /** Заполнение контекстного окна для индикатора в UI. */
+        data class ContextUsage(
+            val usedTokens: Int,
+            val limitTokens: Int,
+            val exact: Boolean,
+        ) : AgentEvent
         data object Verifying : AgentEvent
     }
 
@@ -311,7 +318,6 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var repeatCount = 0
             var actionsDone = resume?.actionsDone ?: 0
             var webCalls = 0
-            var overflowRecoveries = 0
             var emptyRecoveries = 0
             var persistedCheckpoint: ContextCheckpoint? = existingCheckpoint
             fun persistCompactionCheckpoint(summary: String) {
@@ -405,18 +411,31 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     "CONTEXT: used=$tokensNow/$contextLimitTokens " +
                         "trigger=$compactTriggerTokens actual=$lastActualPrompt raw=$rawNow",
                 )
+                eventSink?.invoke(
+                    AgentEvent.ContextUsage(
+                        usedTokens = tokensNow,
+                        limitTokens = contextLimitTokens,
+                        exact = lastActualPrompt > 0,
+                    ),
+                )
                 val beforeCompact = messages
-                val normalCompact = compactContext(messages, tokensNow)
-                messages = normalCompact.messages
-                if (normalCompact.summary.isNotBlank()) {
-                    persistCompactionCheckpoint(normalCompact.summary)
+                // Автоматического сжатия нет: только по явному запросу пользователя.
+                if (AgentSession.consumeManualCompactRequest()) {
+                    eventSink?.invoke(
+                        AgentEvent.Note(AppText.t("Контекст: сжимаю по запросу…")),
+                    )
+                    val manualCompact = compactContext(messages, tokensNow, force = true)
+                    messages = manualCompact.messages
+                    if (manualCompact.summary.isNotBlank()) {
+                        persistCompactionCheckpoint(manualCompact.summary)
+                    }
                 }
                 if (messages !== beforeCompact) {
                     lastActualPrompt = 0
                     lastRawAtCall = 0
                     lastHadImage = false
                     eventSink?.invoke(
-                        AgentEvent.Note(AppText.t("Контекст: старые шаги сжаты моделью")),
+                        AgentEvent.Note(AppText.t("Контекст сжат")),
                     )
                 }
                 if (chatId.isNotBlank() || agentId != 0L) {
@@ -461,8 +480,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     throw e
                 } catch (e: Exception) {
                     val err = e.message.orEmpty()
-                    if (ContextWindow.isOverflowError(err) && overflowRecoveries < 3) {
-                        overflowRecoveries++
+                    if (ContextWindow.isOverflowError(err)) {
+                        // Без автоматического сжатия: обновляем окно и просим
+                        // пользователя сжать контекст вручную перед повтором.
                         Log.w("LLDroid", "CONTEXT overflow: $err")
                         val parsed = ContextWindow.parseErrorLimit(err)
                         if (parsed != null) {
@@ -492,30 +512,19 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             )
                         }
                         eventSink?.invoke(
+                            AgentEvent.ContextUsage(
+                                usedTokens = tokensNow,
+                                limitTokens = contextLimitTokens,
+                                exact = false,
+                            ),
+                        )
+                        eventSink?.invoke(
                             AgentEvent.Note(
                                 AppText.t(
-                                    "Контекст: окно модели меньше — сжимаю и повторяю…",
+                                    "Контекст переполнен — нажмите «Сжать» и повторите",
                                 ),
                             ),
                         )
-                        val overflowCompact = compactContext(
-                            messages,
-                            tokensNow,
-                            force = true,
-                            keepRecent = 4,
-                        )
-                        messages = overflowCompact.messages
-                        if (overflowCompact.summary.isNotBlank()) {
-                            persistCompactionCheckpoint(overflowCompact.summary)
-                        }
-                        lastActualPrompt = 0
-                        lastRawAtCall = 0
-                        lastHadImage = false
-                        if (image != null) {
-                            pendingImage = image
-                            pendingImageNote = imageNote
-                        }
-                        continue
                     }
                     if (e is EmptyResponseException && emptyRecoveries < 2) {
                         emptyRecoveries++
@@ -554,6 +563,13 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     lastActualPrompt = llm.promptTokens
                     lastRawAtCall = rawAtCall
                     lastHadImage = image != null
+                    eventSink?.invoke(
+                        AgentEvent.ContextUsage(
+                            usedTokens = llm.promptTokens,
+                            limitTokens = contextLimitTokens,
+                            exact = true,
+                        ),
+                    )
                 }
                 Log.d("LLDroid", "LLM: ${raw.take(200)}")
                 val action = parseAction(raw)
@@ -2076,12 +2092,24 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         return total
     }
 
+    /** Оценка токенов запроса (system + история) для индикатора контекста. */
+    fun estimateContextTokens(history: List<ChatTurn>): Int {
+        val provider = SettingsManager.activeProvider()
+        val arr = JSONArray()
+        arr.put(msg("system", systemPrompt()))
+        for (turn in history.takeLast(200)) {
+            val role = if (turn.role == "user") "user" else "assistant"
+            val text = if (turn.isCheckpoint) turn.text else turn.text.take(12_000)
+            arr.put(msg(role, text))
+        }
+        return TokenBudget.estimate(arr, SettingsManager.tokenRatio(provider.id))
+    }
+
     /**
-     * Автокомпакт по реальному окну модели, а не по фиксированному числу
-     * символов. Срабатывает при подходе к [compactTriggerTokens] (окно минус
-     * резерв на ответ). Системный промпт, цель и последние
-     * [COMPACT_KEEP_RECENT] сообщений остаются нетронутыми; середина
-     * заменяется саммари модели. Если модель недоступна — жёсткая обрезка.
+     * Сжатие контекста в пределах run — только по явному запросу пользователя.
+     * Суммирует всю историю от ведущих system-сообщений до свежего хвоста,
+     * хвост из [COMPACT_KEEP_RECENT] сообщений остаётся нетронутым.
+     * Если модель недоступна — жёсткая обрезка.
      */
     private suspend fun compactContext(
         messages: JSONArray,
@@ -2148,33 +2176,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 ),
             ),
         )
-        val summaryPrompt = """
-            You summarize an Android automation agent's earlier conversation so the same agent can resume the task without the full transcript.
-            Use this exact Markdown structure (you may omit sections that are not applicable; do not include the <template> tags):
-            <template>
-            ## Objective
-            - ...
-            ## Requirements
-            - ...
-            ## Done so far
-            - ...
-            ## Files and paths
-            - ...
-            ## Decisions and findings
-            - ...
-            ## Next steps
-            - ...
-            </template>
-            Rules:
-            - Use concise single-line bullets, not prose paragraphs.
-            - Keep the user's goal, constraints and preferences.
-            - Record actions already performed and their outcomes, including errors; apps, screens, coordinates and resource ids; shell commands, file paths and results the agent discovered.
-            - If the conversation starts with <conversation-checkpoint>, merge that earlier summary into one updated summary instead of repeating it.
-            - Leave out generic system instructions and setup; do not mention that context is being compacted.
-            Return only the structured summary in the requested format.
-        """.trimIndent()
         val prompt = JSONArray()
-            .put(msg("system", summaryPrompt))
+            .put(msg("system", ContextCompactor.SUMMARY_PROMPT))
             .put(msg("user", source.toString()))
         val summary = try {
             callLLM(prompt, 1200, ReasoningLevel.OFF).content.trim()

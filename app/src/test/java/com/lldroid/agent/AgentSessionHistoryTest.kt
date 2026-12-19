@@ -14,6 +14,12 @@ class AgentSessionHistoryTest {
         AgentSession.messages.clear()
         AgentSession.checkpoint = null
         AgentSession.isRunning = false
+        AgentSession.contextUsedTokens = 0
+        AgentSession.contextLimitTokens = 0
+        AgentSession.contextExact = false
+        while (AgentSession.consumeManualCompactRequest()) {
+            // drain
+        }
     }
 
     private fun agentMessage(
@@ -199,5 +205,39 @@ class AgentSessionHistoryTest {
         assertNotNull(AgentSession.checkpoint)
         assertTrue(AgentSession.deleteMessage(2L))
         assertNull(AgentSession.checkpoint)
+    }
+
+    @Test
+    fun contextUsageAndManualCompactRequestAreTracked() {
+        AgentSession.updateContextUsage(4200, 32_000, true)
+        assertEquals(4200, AgentSession.contextUsedTokens)
+        assertEquals(32_000, AgentSession.contextLimitTokens)
+        assertTrue(AgentSession.contextExact)
+
+        assertFalse(AgentSession.consumeManualCompactRequest())
+        AgentSession.requestCompactDuringRun()
+        assertTrue(AgentSession.consumeManualCompactRequest())
+        assertFalse(AgentSession.consumeManualCompactRequest())
+
+        assertTrue(AgentCore.estimateContextTokens(AgentSession.historyForLlm()) > 0)
+    }
+
+    @Test
+    fun summaryRendererIncludesReasoningAndToolSteps() {
+        val text = ContextCompactor.renderSummaryMessage(
+            agentMessage(
+                1L,
+                MessageStatus.DONE,
+                listOf(
+                    ChatPart.Thinking("план действий"),
+                    ChatPart.Tool(ToolCard("tap(\"OK\")", "нажато", true)),
+                    ChatPart.Text("готово"),
+                ),
+            ),
+        )
+        assertTrue(text.contains("[Assistant thinking]: план действий"))
+        assertTrue(text.contains("[Assistant tool call]: tap(\"OK\")"))
+        assertTrue(text.contains("[Tool result]: нажато"))
+        assertTrue(text.contains("[Assistant]: готово"))
     }
 }
