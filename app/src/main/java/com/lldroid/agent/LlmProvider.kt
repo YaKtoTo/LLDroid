@@ -15,6 +15,7 @@ enum class LlmProvider(
     OPENAI("openai", "OpenAI"),
     DEEPSEEK("deepseek", "DeepSeek"),
     NVIDIA("nvidia", "NVIDIA"),
+    OPENCODE(OpenCodeProvider.ID, OpenCodeProvider.LABEL),
     ;
 
     companion object {

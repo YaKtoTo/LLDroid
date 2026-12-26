@@ -42,6 +42,13 @@ data class ProviderConfig(
                 LlmProvider.NVIDIA -> ProviderKind.NVIDIA
                 LlmProvider.CLAUDE -> ProviderKind.CLAUDE
                 LlmProvider.GEMINI -> ProviderKind.GEMINI
+                // OpenCode Zen — OpenAI-совместимый шлюз: используем тот же
+                // транспорт, что и кастомные провайдеры, но с baseUrl ниже.
+                LlmProvider.OPENCODE -> ProviderKind.CUSTOM_OPENAI
+            },
+            baseUrl = when (provider) {
+                LlmProvider.OPENCODE -> OpenCodeProvider.BASE_URL
+                else -> ""
             },
             builtIn = true,
         )
