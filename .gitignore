@@ -4,6 +4,17 @@ local.properties
 *.iml
 *.apk
 *.aab
+# Release signing material must never be committed.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+release.properties
+app/release/
 
 # Environment
 .env

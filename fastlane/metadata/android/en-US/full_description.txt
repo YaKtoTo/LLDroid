@@ -1,0 +1,29 @@
+LLDroid is an autonomous AI agent for Android 10+ that runs entirely on the phone, without a PC.
+
+The agent sees the screen through the Accessibility API, plans steps, calls tools and verifies the result against a fresh screen. Type a task in the chat and watch every step: thoughts, tool calls and actions.
+
+Features:
+• Chat with the agent, conversation history, message queue, attachments (images and files), drafts, chat search and export.
+• Providers: Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM, OpenCode Zen and any OpenAI-compatible API. Model IDs are loaded from the provider API; keys are stored only on the device, encrypted with Android Keystore.
+• Device control: taps, swipes, drag, long press, text input, system keys, app launches, waits and screen change checks.
+• Observation: compact accessibility tree, full XML tree, screenshots, on-device OCR (Tesseract, Russian and English), regional OCR and vision model analysis.
+• Files: read, write, grep, tail, copy and move inside app storage and /sdcard.
+• Web search and webfetch through the configured provider (DeepSeek Search, SearXNG, Exa, Tavily, Brave, Serper, DuckDuckGo/Bing); localhost and private hosts are blocked by default.
+• Shell: plain, root (su) or Shizuku (shell UID) — only when enabled by the user. Background jobs, persistent sessions and terminal history.
+• Debian 13 (trixie) via PRoot without root for arm64, armv7, x86 and x86_64; apt and sudo work out of the box. On 16 KB page-size devices a bundled qemu-user is used.
+• Floating status badge with stop button and a connector for external agents over WSS/JSON-RPC (off by default).
+• Long-term memory between chats, context compaction, reasoning levels and model picker in the chat header.
+• Russian and English UI, Material Expressive 3, smooth transitions.
+
+Privacy:
+• No ads, analytics, crash reporting or developer servers.
+• API keys, chat history, memory, attachments and logs stay local; Android backup is disabled.
+• Data is sent only to the AI provider you choose or the host you specify when you use the corresponding features.
+
+Important:
+• Requires the accessibility service to be enabled and your own API key for the chosen provider (or a compatible local endpoint).
+• The app relies on proprietary cloud AI services (NonFreeNet anti-feature) and may request file and screen access to perform your tasks.
+• LLDroid is an experimental tool: verify important actions and keep backups of your data.
+
+License: Apache-2.0. Source code: https://github.com/YaKtoTo/LLDroid
+Privacy policy: https://github.com/YaKtoTo/LLDroid/blob/master/docs/legal/PRIVACY_POLICY.ru.md

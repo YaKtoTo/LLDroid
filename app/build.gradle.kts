@@ -1,6 +1,48 @@
+import org.gradle.api.GradleException
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+fun releaseOverride(envName: String, propertyName: String): String? =
+    System.getenv(envName)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: findProperty(propertyName)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+
+// Version defaults stay at the current development values. Release CI (or a
+// local signed build) overrides them from the git tag via env vars/properties.
+val versionCodeOverride = releaseOverride("LLDROID_VERSION_CODE", "lldroid.versionCode")
+val versionNameOverride = releaseOverride("LLDROID_VERSION_NAME", "lldroid.versionName")
+val resolvedVersionCode = versionCodeOverride?.let {
+    it.toIntOrNull() ?: throw GradleException("LLDROID_VERSION_CODE must be an integer, got: $it")
+} ?: 16
+val resolvedVersionName = versionNameOverride ?: "0.8.5"
+
+// Release signing is opt-in: enabled only when all four values are supplied
+// via environment variables or Gradle properties. Secrets are never stored in
+// the repository; without them assembleRelease produces an unsigned APK.
+val releaseStorePath = releaseOverride("LLDROID_KEYSTORE_PATH", "lldroid.keystore.path")
+val releaseStorePassword = releaseOverride("LLDROID_KEYSTORE_PASSWORD", "lldroid.keystore.password")
+val releaseKeyAlias = releaseOverride("LLDROID_KEY_ALIAS", "lldroid.key.alias")
+val releaseKeyPassword = releaseOverride("LLDROID_KEY_PASSWORD", "lldroid.key.password")
+val anyReleaseSigningValue = listOf(
+    releaseStorePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).any { !it.isNullOrEmpty() }
+val hasReleaseSigning = !releaseStorePath.isNullOrEmpty() &&
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty() &&
+    rootProject.file(releaseStorePath).isFile
+
+if (anyReleaseSigningValue && !hasReleaseSigning) {
+    throw GradleException(
+        "Release signing is partially configured. Set LLDROID_KEYSTORE_PATH, " +
+            "LLDROID_KEYSTORE_PASSWORD, LLDROID_KEY_ALIAS, LLDROID_KEY_PASSWORD " +
+            "and make sure the keystore file exists.",
+    )
 }
 
 android {
@@ -12,13 +54,32 @@ android {
         applicationId = "com.lldroid.agent"
         minSdk = 29
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.8.5"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

@@ -293,6 +293,11 @@ LLDroid/
 | [docs/connector/security.md](docs/connector/security.md) | Модель угроз и политика коннектора |
 | [docs/connector/pairing.md](docs/connector/pairing.md) | Сопряжение и жизненный цикл токена |
 | [docs/TODO.md](docs/TODO.md) | Незавершённые и непроверенные задачи |
+| [docs/release/CHECKLIST.md](docs/release/CHECKLIST.md) | Чеклист релиза |
+| [docs/release/SIGNING.md](docs/release/SIGNING.md) | Подпись релиза, keystore и GitHub Secrets |
+| [docs/release/FDROID.md](docs/release/FDROID.md) | F-Droid: метаданные, anti-features, reproducible build |
+| [docs/release/RUSTORE.md](docs/release/RUSTORE.md) | RuStore: метаданные и чеклист |
+| [docs/legal/PRIVACY_POLICY.ru.md](docs/legal/PRIVACY_POLICY.ru.md) | Политика конфиденциальности (черновик) |
 | [AGENTS.md](AGENTS.md) | Правила разработки для людей и ИИ-агентов |
 
 ## Ограничения

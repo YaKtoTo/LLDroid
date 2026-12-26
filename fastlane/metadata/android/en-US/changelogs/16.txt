@@ -1,0 +1,7 @@
+0.8.5:
+• Background shell, PTY and parallel commands.
+• Persistent shell sessions, checkpoint and resume after process death.
+• OpenCode-style context management: persistent checkpoint, auto-compact and /compact.
+• API keys encrypted with Android Keystore (AES-256-GCM).
+• Model context windows from models.dev as fallback.
+• Empty-response retries, context management screen and usage indicator.
