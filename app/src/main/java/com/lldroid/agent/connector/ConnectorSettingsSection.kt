@@ -35,7 +35,7 @@ import kotlinx.coroutines.delay
 
 /** Секция настроек коннектора в общем экране настроек. */
 @Composable
-fun ConnectorSettingsSection() {
+fun ConnectorSettingsSection(showHeader: Boolean = true) {
     val context = LocalContext.current
     val view = LocalView.current
     val state = ConnectorService.state
@@ -76,17 +76,19 @@ fun ConnectorSettingsSection() {
         }
     }
 
-    Spacer(modifier = Modifier.height(16.dp))
+    if (showHeader) {
+        Spacer(modifier = Modifier.height(16.dp))
 
-    Text(AppText.t("Коннектор"), style = MaterialTheme.typography.titleMedium)
-    Text(
-        AppText.t(
-            "Удалённое управление функциями LLDroid для внешних агентов. " +
-                "Устройство само подключается к вашему WSS-хосту.",
-        ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+        Text(AppText.t("Коннектор"), style = MaterialTheme.typography.titleMedium)
+        Text(
+            AppText.t(
+                "Удалённое управление функциями LLDroid для внешних агентов. " +
+                    "Устройство само подключается к вашему WSS-хосту.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 
     Surface(
         color = when (state) {
