@@ -8,8 +8,9 @@
 
 - **Дедлайн:** выпустить 1.0.0 до 31.12.2026; ветка разработки `feat/1.0.0` (от `master` = v0.8.5), при релизе merge в `master`, тег `v1.0.0`, GitHub Release, F-Droid, RuStore. Детальный план и приоритеты P0 — в начале `docs/TODO.md`.
 - **Ориентир:** сравнение с вышедшим 21.12.2026 SkyPhone (`qybaihe/skyphone`, MIT, ChatGPT Skydive/WebRTC): у нас сильнее локальный харнесс, BYOK/провайдеры, контекст/models.dev, structured errors/dry-run, инструменты/Debian, безопасность; у SkyPhone перенимаем до 1.0 лучшее — `SessionHealthGuard`, умный скролл, надёжный ввод, экранные аннотации, формальную геометрию, `doctor`/OEM-подсказки, MCP-сервер+Skill, адаптивное наблюдение, root-input, голос/субтитры, release/UX-полировку.
-- **Дизайн:** финальный референс — `docs/assets/ui-concepts/v4/index.html` (один телефон, все экраны/настройки, матовое стекло как акцент, без логотипа в шапке; v5–v7 не взяты).
-- **Сделано в цикле 1.0:** structured errors/dry-run (`ToolProtocol`, 183 JVM-теста); проверка dry-run live на Poco.
+- **Дизайн:** финальный референс — `docs/assets/ui-concepts/v4/index.html` (один телефон, все экраны/настройки, матовое стекло как акцент, без логотипа в шапке; v5–v7 не взяты). В плане зафиксированы todo-компонент выполнения задачи (прогресс, шаги, таймер, «Следом: …») и анимации UI v4 (переходы экранов/шторок, прогресс/чек-лист, спиннер шага, стрим, reduced-motion) — реализуем при переносе в Compose.
+- **Провайдеры:** в план 1.0 добавлен встроенный провайдер OpenCode (OpenCode Zen, OpenAI-совместимый, `https://opencode.ai/zen/v1`, `/models`, окна из models.dev).
+- **Сделано в цикле 1.0:** structured errors/dry-run (`ToolProtocol`, 183 JVM-теста); проверка dry-run live на Poco; фикс стрима длинных ответов (мысли и шаги свёрнуты по умолчанию, нет дёрганья скролла, троттлинг SSE-колбэков и перерисовки Markdown).
 
 ## Последний релиз
 
@@ -40,6 +41,7 @@
 
 ## 0.8.6 (ветка `feat/0.8.6`, в работе)
 
+- **Стрим длинных ответов**: мысли и группы шагов свёрнуты по умолчанию и во время генерации; скролл к низу без анимации на каждый дельта-пакет (через кадр после layout, `conflate`), SSE-колбэки прогреваются раз в ~60 мс, `StreamingMarkdown` перерисовывается ~10 раз/с и длинный текст показывает простым `Text` без повторного парсинга Markdown; убрана анимация раскрытия `CollapsibleGroup`; в v4-макете кнопка модели открывает лист «Модель» (модели текущего провайдера + раскрываемые другие провайдеры), кнопка «⋮» — отдельное «Меню».
 - **Structured errors и dry-run**: `ToolProtocol` возвращает ошибки инструментов модели как JSON `{"ok":false,"error":{"code","reason","hint","retryable"}}` (коды `UNKNOWN_ACTION`, `INVALID_PARAMS`, `TERMINAL_IN_BATCH`, `UNSUPPORTED_IN_BATCH`, `ACTION_FAILED`, `ACTION_EXCEPTION`, `CAPTURE_FAILED`, `WEB_ERROR`, `FILE_ERROR`, `SESSION_*`, `JOB_NOT_FOUND` и др.) вместо свободного текста; центральная валидация параметров всех действий до выполнения; batch-результат теперь структурированный JSON (`ok`/`executed`/`steps`/`error`) с ошибкой на шаге и подсказкой. `"dry_run":true` (на верхнем уровне action или в `params`) для одиночного действия или `actions`-батча возвращает `{"ok":true,"dry_run":true,"action","preview","warnings"}`, проверяет параметры и помечает опасные шаги (`rm -rf`, `dd`, `mkfs`, `reboot`, privileged shell, pipe в shell, перезапись файлов) без выполнения; в system prompt добавлены правила чтения структурированных ошибок и dry-run. JVM-тесты `ToolProtocolTest`; live на Poco (DeepSeek): `shell` с `dry_run:true` вернул preview `echo hello` и не выполнился (`actions=0`), модель ответила предпросмотром. Проверено: 183 JVM-теста, `assembleDebug`, `legal assets OK`.
 
 ## 0.8.4 (вошёл в релиз 0.8.5)

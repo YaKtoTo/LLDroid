@@ -513,6 +513,29 @@ object LlmApi {
                         ?: throw Exception(AppText.t("пустой ответ"))
                     val content = StringBuilder()
                     val reasoning = StringBuilder()
+                    val pendingReasoning = StringBuilder()
+                    val pendingContent = StringBuilder()
+                    var lastFlushAt = 0L
+                    fun flushPending(force: Boolean) {
+                        val now = System.nanoTime()
+                        if (!force && now - lastFlushAt < 60_000_000L) return
+                        lastFlushAt = now
+                        if (muted) {
+                            pendingReasoning.setLength(0)
+                            pendingContent.setLength(0)
+                            return
+                        }
+                        if (pendingReasoning.isNotEmpty()) {
+                            val chunk = pendingReasoning.toString()
+                            pendingReasoning.setLength(0)
+                            onReasoning.invoke(chunk)
+                        }
+                        if (pendingContent.isNotEmpty()) {
+                            val chunk = pendingContent.toString()
+                            pendingContent.setLength(0)
+                            onContent.invoke(chunk)
+                        }
+                    }
                     var promptTokens = 0
                     while (true) {
                         if (!currentCoroutineContext().isActive) {
@@ -545,14 +568,21 @@ object LlmApi {
                         if (deltaReasoning.isNotEmpty()) {
                             reasoning.append(deltaReasoning)
                             emitted = true
-                            if (!muted) onReasoning.invoke(deltaReasoning)
+                            if (!muted) {
+                                pendingReasoning.append(deltaReasoning)
+                                flushPending(false)
+                            }
                         }
                         val deltaContent = delta.opt("content") as? String ?: ""
                         if (deltaContent.isNotEmpty()) {
                             content.append(deltaContent)
-                            if (!muted) onContent.invoke(deltaContent)
+                            if (!muted) {
+                                pendingContent.append(deltaContent)
+                                flushPending(false)
+                            }
                         }
                     }
+                    flushPending(true)
                     val (clean, tagReasoning) = LlmReasoning.splitThinkTags(content.toString())
                     val allReasoning = listOf(reasoning.toString(), tagReasoning)
                         .filter { it.isNotBlank() }

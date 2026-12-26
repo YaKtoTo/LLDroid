@@ -87,6 +87,7 @@ import com.lldroid.agent.connector.ConnectorSettingsSection
 import com.lldroid.agent.debian.DebianManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -454,7 +455,10 @@ fun MainScreen(
             listState.animateScrollToItem(messages.lastIndex)
             listState.animateScrollBy(100_000f)
         } else {
+            // Во время стрима не запускаем анимацию на каждый дельта-пакет:
+            // мгновенно встаём в конец после layout-прохода (без дёрганья).
             listState.scrollToItem(messages.lastIndex)
+            withFrameNanos { }
             listState.scrollBy(100_000f)
         }
     }
@@ -473,18 +477,21 @@ fun MainScreen(
             }
             launch {
                 snapshotFlow {
-                    val last = messages.lastOrNull()?.parts?.lastOrNull()
-                    val tailLen = when (last) {
-                        is ChatPart.Text -> last.text.length
-                        is ChatPart.Thinking -> last.text.length
-                        else -> 0
-                    }
-                    Triple(messages.size, messages.lastOrNull()?.parts?.size ?: 0, tailLen)
-                }.collect {
+                    val last = messages.lastOrNull()
+                    val tailLen = last?.parts?.sumOf { part ->
+                        when (part) {
+                            is ChatPart.Text -> part.text.length
+                            is ChatPart.Thinking -> part.text.length
+                            is ChatPart.Tool -> part.card.title.length + part.card.detail.length
+                            is ChatPart.AttachmentPart -> 1
+                        }
+                    } ?: 0
+                    Triple(messages.size, last?.parts?.size ?: 0, tailLen)
+                }.conflate().collect {
                     if (stickToBottom) {
                         lastSeen = messages.size
                         unread = 0
-                        scrollToBottom(animate = true)
+                        scrollToBottom(animate = false)
                     } else {
                         unread = (messages.size - lastSeen).coerceAtLeast(0)
                     }
@@ -1559,13 +1566,7 @@ fun CollapsibleGroup(
                 modifier = Modifier.graphicsLayer { rotationZ = arrow },
             )
         }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = expanded,
-            enter = androidx.compose.animation.expandVertically() +
-                    androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.shrinkVertically() +
-                    androidx.compose.animation.fadeOut(),
-        ) {
+        if (expanded) {
             Column(modifier = Modifier.padding(top = 4.dp)) { content() }
         }
     }
@@ -1577,20 +1578,13 @@ fun ThoughtView(text: String, stateKey: String, live: Boolean = false) {
         mutableStateOf(false)
     }
     var overflow by remember { mutableStateOf(false) }
-    var shown by remember { mutableIntStateOf(Int.MAX_VALUE) }
-    LaunchedEffect(text, live) {
-        if (!live) {
-            shown = Int.MAX_VALUE
-            return@LaunchedEffect
-        }
-        if (shown == Int.MAX_VALUE) shown = 0
-        while (shown < text.length) {
-            // Догоняем накопленный текст плавно, а не рывками по дельте.
-            shown = minOf(text.length, shown + maxOf(1, (text.length - shown) / 6))
-            kotlinx.coroutines.delay(16)
-        }
+    // Во время стрима в свёрнутом по высоте блоке показываем хвост мыслей,
+    // а не только начало: новые рассуждения всегда остаются видимыми.
+    val visible = if (live && !full && text.length > 1400) {
+        "…" + text.takeLast(1400)
+    } else {
+        text
     }
-    val visible = if (shown == Int.MAX_VALUE) text else text.take(shown)
     Column(modifier = Modifier.fillMaxWidth()) {
         SelectionContainer {
             Text(
@@ -1636,7 +1630,9 @@ fun ActivityBlockView(block: ActivityBlock, live: Boolean = false) {
     CollapsibleGroup(
         key = block.key,
         label = label,
-        initiallyExpanded = live || block.thoughtCount > 0,
+        // Мысли и шаги по умолчанию свёрнуты, в том числе во время генерации:
+        // пользователь раскрывает их сам, если нужно.
+        initiallyExpanded = false,
     ) {
         Column(
             modifier = Modifier
@@ -1710,17 +1706,30 @@ private fun AskUserDialog(ask: AgentSession.AskRequest) {
 
 @Composable
 private fun StreamingMarkdown(text: String) {
-    var shown by remember { mutableIntStateOf(0) }
-    LaunchedEffect(text) {
-        if (shown > text.length) shown = text.length
-        while (shown < text.length) {
-            // Печатаем ровно, даже если стрим пришёл крупными кусками.
-            shown = minOf(text.length, shown + 30)
-            kotlinx.coroutines.delay(30)
+    val latest by rememberUpdatedState(text)
+    var rendered by remember { mutableStateOf(text) }
+    // Не перерисовываем Markdown на каждый токен: обновляем кадр ~10 раз/с.
+    // Длинный стрим показываем простым текстом, финальный Markdown — после завершения.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val interval = if (rendered.length > 8000) 220L else 90L
+            kotlinx.coroutines.delay(interval)
+            val next = latest
+            if (next.length != rendered.length) rendered = next
         }
     }
-    val visible = text.take(shown)
-    MarkdownMessage(text = "$visible ▌")
+    val caughtUp = rendered.length >= text.length
+    val body = if (caughtUp) "$rendered ▌" else rendered
+    if (rendered.length > 4000) {
+        SelectionContainer {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    } else {
+        MarkdownMessage(text = body)
+    }
 }
 
 @Composable
