@@ -1,0 +1,151 @@
+package com.lldroid.agent.ui.v4
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.lldroid.agent.AgentSession
+import com.lldroid.agent.TerminalStore
+import com.lldroid.agent.connector.ConnectorApprovalDialog
+
+enum class V4Screen {
+    CHAT,
+    CHATS,
+    SETTINGS,
+    API,
+    WEBSEARCH,
+    MEMORY,
+    CONNECTOR,
+    SHELL,
+    APPEARANCE,
+    ABOUT,
+    LICENSES,
+    TERMINAL,
+}
+
+/**
+ * Единый стек экранов v4: чат — корень, остальные экраны (чаты, настройки и
+ * подэкраны) открываются поверх с общим переходом и Back-навигацией.
+ */
+@Composable
+fun V4App(onEnableAccessibility: () -> Unit) {
+    val context = LocalContext.current
+    val reduced = LocalV4ReducedMotion.current
+    LaunchedEffect(Unit) {
+        V4Appearance.init(context)
+        AgentSession.init(context)
+    }
+    val stack = remember { mutableStateListOf<V4Screen>() }
+    var direction by remember { mutableIntStateOf(1) }
+
+    fun push(screen: V4Screen) {
+        if (stack.lastOrNull() == screen) return
+        direction = 1
+        stack.add(screen)
+    }
+
+    fun pop() {
+        if (stack.isEmpty()) return
+        direction = -1
+        stack.removeAt(stack.lastIndex)
+    }
+
+    fun resetToChat() {
+        if (stack.isNotEmpty()) {
+            direction = -1
+            stack.clear()
+        }
+    }
+
+    val terminalRequest = TerminalStore.openRequest
+    LaunchedEffect(terminalRequest) {
+        if (terminalRequest != null) {
+            TerminalStore.selectedId = terminalRequest
+            push(V4Screen.TERMINAL)
+            TerminalStore.consumeOpenRequest()
+        }
+    }
+
+    BackHandler(enabled = stack.isNotEmpty()) { pop() }
+
+    val current = stack.lastOrNull() ?: V4Screen.CHAT
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(V4Colors.Page),
+    ) {
+        AnimatedContent(
+            targetState = current,
+            transitionSpec = {
+                if (reduced) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val forward = direction >= 0
+                    val enter = (
+                        if (forward) {
+                            slideInHorizontally(
+                                animationSpec = tween(280, easing = V4Ease),
+                            ) { height -> height / 3 }
+                        } else {
+                            slideInHorizontally(
+                                animationSpec = tween(280, easing = V4Ease),
+                            ) { height -> -height / 4 }
+                        }
+                        ) + fadeIn(tween(220, easing = V4Ease))
+                    val exit = fadeOut(tween(160, easing = V4Ease))
+                    enter togetherWith exit
+                }
+            },
+            label = "v4ScreenTransition",
+        ) { screen ->
+            when (screen) {
+                V4Screen.CHAT -> V4ChatScreen(
+                    onChats = { push(V4Screen.CHATS) },
+                    onSettings = { push(V4Screen.SETTINGS) },
+                    onEnableAccessibility = onEnableAccessibility,
+                )
+                V4Screen.CHATS -> V4ChatsScreen(
+                    onBack = { pop() },
+                    onOpenedChat = { resetToChat() },
+                )
+                V4Screen.SETTINGS -> V4SettingsScreen(
+                    onBack = { pop() },
+                    onOpen = { push(it) },
+                    onEnableAccessibility = onEnableAccessibility,
+                )
+                V4Screen.API -> V4ApiScreen(onBack = { pop() })
+                V4Screen.WEBSEARCH -> V4WebSearchScreen(onBack = { pop() })
+                V4Screen.MEMORY -> V4MemoryScreen(onBack = { pop() })
+                V4Screen.CONNECTOR -> V4ConnectorScreen(onBack = { pop() })
+                V4Screen.SHELL -> V4ShellRightsScreen(onBack = { pop() })
+                V4Screen.APPEARANCE -> V4AppearanceScreen(onBack = { pop() })
+                V4Screen.ABOUT -> V4AboutScreen(
+                    onBack = { pop() },
+                    onLicenses = { push(V4Screen.LICENSES) },
+                )
+                V4Screen.LICENSES -> V4LicensesScreen(onBack = { pop() })
+                V4Screen.TERMINAL -> V4TerminalScreen(onBack = { pop() })
+            }
+        }
+        ConnectorApprovalDialog()
+    }
+
+    AgentSession.pendingAsk?.let { ask -> V4AskUserDialog(ask) }
+}
