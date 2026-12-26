@@ -11,6 +11,7 @@ import androidx.compose.animation.core.DurationBasedAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -339,6 +340,9 @@ fun V4Theme(content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(
         LocalV4Accent provides accent,
         LocalV4ReducedMotion provides reduced,
+        // Без этого Text в MarkdownMessage (и другие Text без явного цвета)
+        // наследует чёрный LocalContentColor по умолчанию и теряется на тёмном фоне.
+        LocalContentColor provides V4Colors.On,
     ) {
         MaterialTheme(
             colorScheme = scheme,
