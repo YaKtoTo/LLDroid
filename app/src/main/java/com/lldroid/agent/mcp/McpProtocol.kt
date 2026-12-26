@@ -34,6 +34,7 @@ object McpErrorCodes {
     const val FORBIDDEN = -32002
     const val TIMEOUT = -32003
     const val NOT_FOUND = -32004
+    const val NOT_READY = -32005
     const val RATE_LIMITED = -32011
     const val UNSUPPORTED = -32013
 
@@ -47,6 +48,7 @@ object McpErrorCodes {
     const val CODE_FORBIDDEN = "FORBIDDEN"
     const val CODE_TIMEOUT = "TIMEOUT"
     const val CODE_NOT_FOUND = "NOT_FOUND"
+    const val CODE_RATE_LIMITED = "RATE_LIMITED"
     const val CODE_UNSUPPORTED = "UNSUPPORTED"
     const val CODE_TOOL_NOT_FOUND = "TOOL_NOT_FOUND"
     const val CODE_TOOL_NOT_ALLOWED = "TOOL_NOT_ALLOWED"

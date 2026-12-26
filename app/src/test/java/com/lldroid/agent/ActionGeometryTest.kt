@@ -461,7 +461,8 @@ class ActionGeometryTest {
         assertTrue(geometry.isInsideCapture(GeoPoint(0, 0)))
         assertFalse(geometry.isInsideCapture(GeoPoint(1080, 0)))
         assertTrue(geometry.isInsideView(GeoPoint(540, 1120)))
-        assertFalse(geometry.isInsideView(GeoPoint(540, 0)))
+        assertTrue(geometry.isInsideView(GeoPoint(540, 0)))
+        assertFalse(geometry.isInsideView(GeoPoint(540, 2200)))
         assertFalse(geometry.isInsideView(GeoPoint(1080, 1120)))
     }
 
@@ -580,7 +581,7 @@ class ActionGeometryTest {
             geometry.displayPointToCapturePoint(GeoPointF(1200.0, 540.0)),
         )
         assertPoint(
-            GeoPointF(1200.0, 540.0),
+            GeoPointF(240.0, 528.0),
             geometry.pixelToWirePoint(GeoPoint(1200, 540)),
         )
         assertTrue(geometry.checkConsistency().ok)

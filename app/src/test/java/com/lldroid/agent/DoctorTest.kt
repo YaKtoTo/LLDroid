@@ -152,7 +152,7 @@ class DoctorTest {
         val ruJson = JSONObject(ru.toJson(pretty = true))
         assertEquals("ru", ruJson.getString("language"))
         assertEquals("Error", ru.toJsonObject(DoctorLang.EN).getString("overallLabel"))
-        assertEquals("Error", ruJson.getString("overallLabel"))
+        assertEquals("Ошибка", ruJson.getString("overallLabel"))
         val ruCheck = ruJson.getJSONArray("checks").getJSONObject(0)
         assertEquals("accessibility", ruCheck.getString("id"))
         assertEquals("Специальные возможности", ruCheck.getString("title"))

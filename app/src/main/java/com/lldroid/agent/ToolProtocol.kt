@@ -33,6 +33,7 @@ internal object ToolProtocol {
         "file_read", "file_grep", "file_tail", "file_write", "file_move", "file_copy",
         "file_mkdir", "web_search", "webfetch", "screenshot", "ocr", "ocr_region",
         "ui_tree", "see", "see_file", "see_region", "see_grid", "done", "reply",
+        "annotate", "todo_write", "doctor", "skill", "skill_file", "mcp_call",
     )
 
     private val DANGEROUS_SHELL: List<Pair<Regex, String>> = listOf(
@@ -230,6 +231,26 @@ internal object ToolProtocol {
             "system" -> {
                 if (str("kind").isBlank()) {
                     invalid("missing kind", "Pass system kind, e.g. quick_settings, notifications, lock_screen.")
+                } else null
+            }
+            "annotate" -> {
+                if (str("action").isBlank() && !has("items") && !has("annotations")) {
+                    invalid("missing action", "Pass action: circle|highlight|text|clear (or items array).")
+                } else null
+            }
+            "todo_write" -> {
+                if (params.optJSONArray("todos") == null && params.optJSONArray("steps") == null) {
+                    invalid("missing todos", "Pass todos: [{id,title,status}] (1-20 steps).")
+                } else null
+            }
+            "skill_file" -> {
+                if (str("name").isBlank() || str("file").isBlank()) {
+                    invalid("missing name or file", "Pass skill name and relative file path.")
+                } else null
+            }
+            "mcp_call" -> {
+                if (str("server").isBlank() || str("tool").isBlank()) {
+                    invalid("missing server or tool", "Pass server, tool and arguments (JSON object).")
                 } else null
             }
             else -> null

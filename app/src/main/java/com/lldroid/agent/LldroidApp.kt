@@ -14,6 +14,8 @@ class LldroidApp : Application() {
         TerminalStore.init(this)
         ShellJobs.init(this)
         RunCheckpointStore.init(this)
+        SkillsRuntime.init(this)
+        McpRuntime.init()
         AppText.select(SettingsManager.language)
     }
 }

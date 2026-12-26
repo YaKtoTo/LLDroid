@@ -299,6 +299,7 @@ class McpServerTest {
         assertThrows(IllegalArgumentException::class.java) {
             McpPolicy(authToken = " ", requireAuth = true)
         }
+        Unit
     }
 
     @Test

@@ -99,6 +99,8 @@ object AgentCore {
 
         /** Что сейчас находится в контекстном окне (для экрана управления контекстом). */
         data class ContextSnapshot(val overview: ContextOverview) : AgentEvent
+        /** Обновлённый чек-лист задачи (todo_write). */
+        data class TodoUpdate(val steps: List<TodoStep>) : AgentEvent
         data object Verifying : AgentEvent
     }
 
@@ -157,6 +159,12 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - events_recent {"limit":int?,"package":str?,"kind":str?,"text":str?} - list recent window/notification events captured in background (newest first).
 - ui_diff {} - show only what changed since the snapshot you just saw. Cheap alternative to asking for the full tree again.
 - screen_diff {"threshold":int?} - compare a fresh screenshot with the previous screen_diff frame; returns % changed pixels and bounding boxes of changed regions in screen pixels. First call captures a baseline. Use for canvas/games/animations or when the UI tree is sparse.
+- annotate {"action":"circle"|"highlight"|"text"|"clear", ...} — draw temporary touch-through annotations over any app to explain something to the user (circle: x,y,radius; highlight: x,y,width,height; text: x,y,text; clear: remove all). Screen pixels unless normalized=true.
+- todo_write {"todos":[{"id":str,"title":str,"status":"pending"|"active"|"done"|"failed"}]} — maintain the visible task checklist (1-20 steps, unique ids, at most one active). Update it as you progress; it is shown to the user.
+- doctor {} — run local diagnostics (Accessibility, overlay, IME, OCR, Debian, Root, Shizuku, connector, keys/memory) and return a structured JSON report with fix hints.
+- skill {"name":str} — load instructions of an available local skill by name (the available list is in the system block).
+- skill_file {"name":str,"file":str} — read a resource file of a skill listed in its files array.
+- mcp_call {"server":str,"tool":str,"arguments":{...}} — call a tool of a connected MCP server (the available tools are listed in the system block).
 - system {"kind":"notifications|quick_settings|power_dialog|lock_screen|split_screen|settings|open_url|share|volume_up|volume_down|mute|unmute|brightness","panel":str?,"url":str?,"text":str?,"value":int?} — safe system panels/actions; no root.
 - memory_save {"text":str,"tags":[str]?,"pinned":bool?} — remember a durable fact, preference or path. NEVER save passwords, tokens, 2FA codes or card data.
 - memory_search {"query":str,"limit":int?} — find saved facts.
@@ -224,7 +232,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|wait_event|events_recent|ui_diff|screen_diff|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|wait_event|events_recent|ui_diff|screen_diff|annotate|todo_write|doctor|skill|skill_file|mcp_call|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -304,6 +312,29 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val memoryBlock = MemoryStore.promptBlock(task)
                 if (memoryBlock.isNotBlank()) {
                     messages.put(msg("system", memoryBlock))
+                }
+                val skillsBlock = SkillsRuntime.repository()?.indexForTask(task).orEmpty()
+                if (skillsBlock.isNotBlank()) {
+                    messages.put(
+                        msg(
+                            "system",
+                            "Available skills (load with skill {\"name\":...}):\n$skillsBlock",
+                        ),
+                    )
+                }
+                try {
+                    McpRuntime.connectIfNeeded()
+                } catch (_: Exception) {
+                    // MCP-серверы недоступны — работаем без них.
+                }
+                val mcpBlock = McpRuntime.promptSection()
+                if (mcpBlock.isNotBlank()) {
+                    messages.put(
+                        msg(
+                            "system",
+                            "Available MCP tools (call with mcp_call):\n$mcpBlock",
+                        ),
+                    )
                 }
                 for (turn in history.takeLast(200)) {
                     val role = if (turn.role == "user") "user" else "assistant"
@@ -1708,6 +1739,149 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName == "mcp_call") {
+                    val json = McpRuntime.call(params)
+                    val ok = runCatching { JSONObject(json).optBoolean("ok", false) }.getOrDefault(false)
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "mcp_call(${params.optString("server")}/${params.optString("tool")})",
+                            if (ok) AppText.t("OK") else AppText.t("НЕ сработало"),
+                            ok,
+                        ),
+                    )
+                    messages.put(msg("user", "mcp_call result:\n${json.take(12000)}"))
+                    evidence.appendLine("mcp_call: ${if (ok) "OK" else "failed"}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "skill" || actionName == "skill_file") {
+                    val repo = SkillsRuntime.repository()
+                    val result = if (repo == null) {
+                        SkillToolResult(
+                            false,
+                            ToolProtocol.errorMessage(
+                                "SKILLS_UNAVAILABLE",
+                                "Skills storage is not initialized.",
+                                "Restart the app or open Settings once; then retry.",
+                                retryable = true,
+                            ),
+                        )
+                    } else if (actionName == "skill") {
+                        repo.toolCall(params.optString("name").trim().ifBlank { null })
+                    } else {
+                        repo.toolReadFile(
+                            params.optString("name").trim().ifBlank { null },
+                            params.optString("file").trim().ifBlank { null },
+                        )
+                    }
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            formatAction(actionName, params),
+                            if (result.ok) AppText.t("OK") else AppText.t("НЕ сработало"),
+                            result.ok,
+                        ),
+                    )
+                    messages.put(msg("user", "$actionName result:\n${result.json}"))
+                    evidence.appendLine("$actionName: ${if (result.ok) "OK" else "failed"}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "todo_write") {
+                    when (val parsed = TodoWrite.parse(params)) {
+                        is TodoWriteResult.Success -> {
+                            onEvent(AgentEvent.TodoUpdate(parsed.steps))
+                            val progress = TaskProgress(steps = parsed.steps)
+                            onEvent(
+                                AgentEvent.ToolCall(
+                                    "todo_write",
+                                    AppText.f(
+                                        "{0} из {1} шагов",
+                                        progress.doneCount,
+                                        progress.total,
+                                    ),
+                                    true,
+                                ),
+                            )
+                            messages.put(
+                                msg(
+                                    "user",
+                                    "todo_write result:\n" +
+                                        TodoWrite.successJson(parsed.steps).toString(),
+                                ),
+                            )
+                            evidence.appendLine("todo_write: ${parsed.steps.size} steps")
+                        }
+                        is TodoWriteResult.Failure -> {
+                            val err = TodoWrite.errorMessage(parsed.error)
+                            onEvent(AgentEvent.ToolCall("todo_write", parsed.error.code, false))
+                            messages.put(msg("user", err))
+                        }
+                    }
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "annotate") {
+                    val result = ActionExecutor.annotate(params)
+                    val ok = result.optBoolean("ok", false)
+                    val detail = when {
+                        ok && result.has("added") -> AppText.f(
+                            "добавлено: {0}",
+                            result.optInt("added"),
+                        )
+                        ok && result.has("removed") -> AppText.f(
+                            "убрано: {0}",
+                            result.optInt("removed"),
+                        )
+                        else -> result.optJSONObject("error")
+                            ?.optString("code")
+                            ?.take(80)
+                            ?: "error"
+                    }
+                    onEvent(AgentEvent.ToolCall(formatAction(actionName, params), detail, ok))
+                    messages.put(
+                        msg(
+                            "user",
+                            if (ok) "annotate result: $result" else result.toString(),
+                        ),
+                    )
+                    evidence.appendLine("annotate: ${if (ok) "OK" else detail}")
+                    actionsDone++
+                    continue
+                }
+
+                if (actionName == "doctor") {
+                    val ctx = LldroidAccessibilityService.instance?.applicationContext
+                    if (ctx == null) {
+                        val err = ToolProtocol.errorMessage(
+                            "SERVICE_UNAVAILABLE",
+                            "doctor: accessibility service is unavailable.",
+                            "Enable accessibility or run diagnostics from Settings.",
+                            retryable = true,
+                        )
+                        onEvent(AgentEvent.ToolCall("doctor", "unavailable", false))
+                        messages.put(msg("user", err))
+                        actionsDone++
+                        continue
+                    }
+                    val report = DoctorAndroid.engine(ctx).run(DoctorLang.EN)
+                    val json = report.toJson(DoctorLang.EN, pretty = true)
+                    val ok = report.overall != DoctorStatus.ERROR
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            "doctor",
+                            "${report.overall.name} · ${report.checks.size} checks",
+                            ok,
+                        ),
+                    )
+                    messages.put(msg("user", "doctor result:\n$json"))
+                    evidence.appendLine("doctor: ${report.overall.name}")
+                    actionsDone++
+                    continue
+                }
+
                 if (actionName.startsWith("memory_")) {
                     val result = when (actionName) {
                         "memory_save" -> {
@@ -3005,6 +3179,12 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "ui_dump" -> "ui_dump"
         "check_permission" -> "check_permission"
         "see" -> "see(\"${short(params.optString("question"))}\")"
+        "annotate" -> "annotate(${params.optString("action", "items")})"
+        "todo_write" -> "todo_write(${params.optJSONArray("todos")?.length() ?: 0})"
+        "doctor" -> "doctor"
+        "skill" -> "skill(${params.optString("name")})"
+        "skill_file" -> "skill_file(${params.optString("name")}/${params.optString("file")})"
+        "mcp_call" -> "mcp_call(${params.optString("server")}/${params.optString("tool")})"
         "press_recents" -> "press_recents"
         "done" -> "done"
         else -> "$name()"
@@ -3271,10 +3451,39 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     if (dm == null) {
                         false
                     } else {
-                        val cx = dm.widthPixels / 2
-                        val startY = if (forward) dm.heightPixels * 3 / 4 else dm.heightPixels / 4
-                        val endY = if (forward) dm.heightPixels / 4 else dm.heightPixels * 3 / 4
-                        exec { ActionExecutor.swipe(cx, startY, cx, endY, 300, it) }
+                        val viewport = Viewport(
+                            width = dm.widthPixels,
+                            height = dm.heightPixels,
+                            insets = ScrollInsets(
+                                gestureBottom = (16 * dm.density).toInt().coerceAtLeast(0),
+                            ),
+                        )
+                        val avoid = LldroidAccessibilityService.overlayRect?.let {
+                            SmartRect(it.left, it.top, it.right, it.bottom)
+                        }
+                        val plan = SmartScrollPlanner.plan(
+                            viewport = viewport,
+                            direction = if (forward) {
+                                ScrollDirection.FORWARD
+                            } else {
+                                ScrollDirection.BACKWARD
+                            },
+                            avoid = avoid,
+                        )
+                        if (plan == null) {
+                            false
+                        } else {
+                            exec {
+                                ActionExecutor.swipe(
+                                    plan.startX,
+                                    plan.startY,
+                                    plan.endX,
+                                    plan.endY,
+                                    plan.durationMs,
+                                    it,
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -26,6 +26,29 @@ object ActionExecutor {
     private val a11y: LldroidAccessibilityService?
         get() = LldroidAccessibilityService.instance
 
+    fun annotate(params: org.json.JSONObject): org.json.JSONObject {
+        val srv = a11y ?: return ToolProtocol.errorJson(
+            "SERVICE_UNAVAILABLE",
+            "annotate: accessibility service is unavailable.",
+            "Check accessibility via check_permission; enable it or ask the user.",
+            retryable = true,
+        )
+        return when (val result = srv.annotate(params)) {
+            is ScreenAnnotationOverlay.ApplyResult.Applied -> org.json.JSONObject()
+                .put("ok", true)
+                .put("added", result.added)
+                .put("visible", result.visible)
+            is ScreenAnnotationOverlay.ApplyResult.Cleared -> org.json.JSONObject()
+                .put("ok", true)
+                .put("removed", result.removed)
+            is ScreenAnnotationOverlay.ApplyResult.Error -> ToolProtocol.errorJson(
+                "INVALID_PARAMS",
+                result.reason,
+                "Use action circle/highlight/text/clear with screen-pixel coordinates, or normalized=true.",
+            )
+        }
+    }
+
     private fun clampX(srv: LldroidAccessibilityService, x: Int): Int {
         val w = srv.resources.displayMetrics.widthPixels
         return x.coerceIn(0, (w - 1).coerceAtLeast(0))
@@ -37,7 +60,21 @@ object ActionExecutor {
     }
 
     fun tap(x: Int, y: Int, callback: (Boolean) -> Unit) {
-        val srv = a11y
+        if (RootInputRuntime.enabled()) {
+            RootInputRuntime.tap(x, y) { ok ->
+                if (ok) callback(true) else tapAccessibility(a11y, x, y, callback)
+            }
+            return
+        }
+        tapAccessibility(a11y, x, y, callback)
+    }
+
+    private fun tapAccessibility(
+        srv: LldroidAccessibilityService?,
+        x: Int,
+        y: Int,
+        callback: (Boolean) -> Unit,
+    ) {
         if (srv == null) { callback(false); return }
         val cx = clampX(srv, x)
         val cy = clampY(srv, y)
@@ -54,6 +91,7 @@ object ActionExecutor {
                 callback(true)
             }
         } catch (e: Exception) {
+            LldroidAccessibilityService.healthGuard.recordException(e)
             Log.w("LLDroid", "tap($cx,$cy) failed: ${e.message}")
             callback(false)
         }
@@ -82,7 +120,23 @@ object ActionExecutor {
     }
 
     fun longPress(x: Int, y: Int, durationMs: Long, callback: (Boolean) -> Unit) {
-        val srv = a11y ?: run { callback(false); return }
+        if (RootInputRuntime.enabled()) {
+            RootInputRuntime.longPress(x, y, durationMs) { ok ->
+                if (ok) callback(true) else longPressAccessibility(a11y, x, y, durationMs, callback)
+            }
+            return
+        }
+        longPressAccessibility(a11y, x, y, durationMs, callback)
+    }
+
+    private fun longPressAccessibility(
+        srv: LldroidAccessibilityService?,
+        x: Int,
+        y: Int,
+        durationMs: Long,
+        callback: (Boolean) -> Unit,
+    ) {
+        if (srv == null) { callback(false); return }
         val cx = clampX(srv, x)
         val cy = clampY(srv, y)
         try {
@@ -101,6 +155,7 @@ object ActionExecutor {
                 override fun onCancelled(desc: GestureDescription?) { callback(false) }
             }, null)
         } catch (e: Exception) {
+            LldroidAccessibilityService.healthGuard.recordException(e)
             Log.w("LLDroid", "longPress($cx,$cy) failed: ${e.message}")
             callback(false)
         }
@@ -116,7 +171,25 @@ object ActionExecutor {
     ) = swipe(x1, y1, x2, y2, durationMs.coerceIn(400L, 5000L), callback)
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, callback: (Boolean) -> Unit) {
-        val srv = a11y ?: run { callback(false); return }
+        if (RootInputRuntime.enabled()) {
+            RootInputRuntime.swipe(x1, y1, x2, y2, durationMs) { ok ->
+                if (ok) callback(true) else swipeAccessibility(a11y, x1, y1, x2, y2, durationMs, callback)
+            }
+            return
+        }
+        swipeAccessibility(a11y, x1, y1, x2, y2, durationMs, callback)
+    }
+
+    private fun swipeAccessibility(
+        srv: LldroidAccessibilityService?,
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Long,
+        callback: (Boolean) -> Unit,
+    ) {
+        if (srv == null) { callback(false); return }
         val ax = clampX(srv, x1)
         val ay = clampY(srv, y1)
         val bx = clampX(srv, x2)
@@ -134,6 +207,7 @@ object ActionExecutor {
                 override fun onCancelled(desc: GestureDescription?) { callback(false) }
             }, null)
         } catch (e: Exception) {
+            LldroidAccessibilityService.healthGuard.recordException(e)
             Log.w("LLDroid", "swipe($ax,$ay->$bx,$by) failed: ${e.message}")
             callback(false)
         }
@@ -409,16 +483,43 @@ object ActionExecutor {
     }
 
     fun pressHome(callback: (Boolean) -> Unit) {
+        if (RootInputRuntime.enabled()) {
+            RootInputRuntime.key("KEYCODE_HOME") { ok ->
+                if (ok) callback(true) else {
+                    val srv = a11y
+                    callback(srv?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false)
+                }
+            }
+            return
+        }
         val srv = a11y ?: run { callback(false); return }
         callback(srv.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
     }
 
     fun pressBack(callback: (Boolean) -> Unit) {
+        if (RootInputRuntime.enabled()) {
+            RootInputRuntime.key("KEYCODE_BACK") { ok ->
+                if (ok) callback(true) else {
+                    val srv = a11y
+                    callback(srv?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false)
+                }
+            }
+            return
+        }
         val srv = a11y ?: run { callback(false); return }
         callback(srv.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
     }
 
     fun pressRecents(callback: (Boolean) -> Unit) {
+        if (RootInputRuntime.enabled()) {
+            RootInputRuntime.key("KEYCODE_APP_SWITCH") { ok ->
+                if (ok) callback(true) else {
+                    val srv = a11y
+                    callback(srv?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) ?: false)
+                }
+            }
+            return
+        }
         val srv = a11y ?: run { callback(false); return }
         callback(srv.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS))
     }

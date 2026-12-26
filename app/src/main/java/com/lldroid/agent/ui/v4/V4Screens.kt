@@ -246,6 +246,13 @@ fun V4SettingsScreen(
                         onClick = { onOpen(V4Screen.APPEARANCE) },
                         chevron = true,
                     )
+                    V4Row(
+                        icon = V4Icons.Info,
+                        title = AppText.t("Диагностика"),
+                        subtitle = AppText.t("Проверка Accessibility, overlay, IME, OCR, Debian, Root, Shizuku, коннектора"),
+                        onClick = { onOpen(V4Screen.DOCTOR) },
+                        chevron = true,
+                    )
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -980,6 +987,7 @@ fun V4ShellRightsScreen(onBack: () -> Unit) {
     var shizukuOk by remember(accessTick) { mutableStateOf(false) }
     var shizukuNeedsPermission by remember(accessTick) { mutableStateOf(false) }
     var useRoot by remember(accessTick) { mutableStateOf(SettingsManager.useRoot) }
+    var useRootInput by remember(accessTick) { mutableStateOf(SettingsManager.useRootInput) }
     var useShizuku by remember(accessTick) { mutableStateOf(SettingsManager.useShizuku) }
     LaunchedEffect(accessTick) {
         val r: Boolean
@@ -1000,6 +1008,7 @@ fun V4ShellRightsScreen(onBack: () -> Unit) {
             else -> "требуется разрешение"
         }
         useRoot = SettingsManager.useRoot
+        useRootInput = SettingsManager.useRootInput
         useShizuku = SettingsManager.useShizuku
         if (!r && SettingsManager.useRoot) {
             SettingsManager.useRoot = false
@@ -1037,6 +1046,17 @@ fun V4ShellRightsScreen(onBack: () -> Unit) {
                         onCheckedChange = {
                             SettingsManager.useRoot = it
                             useRoot = it
+                        },
+                    )
+                    V4SwitchRow(
+                        icon = V4Icons.Access,
+                        title = "Root input",
+                        subtitle = AppText.t("Жесты и клавиши через su-процесс (альтернатива Accessibility)"),
+                        checked = useRootInput && useRoot && rootOk,
+                        enabled = rootOk && useRoot,
+                        onCheckedChange = {
+                            SettingsManager.useRootInput = it
+                            useRootInput = it
                         },
                     )
                     V4SwitchRow(

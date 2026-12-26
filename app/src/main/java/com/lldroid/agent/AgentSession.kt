@@ -43,6 +43,9 @@ object AgentSession {
     var liveContextOverview by mutableStateOf<ContextOverview?>(null)
     /** Идёт ручное сжатие контекста (ожидание модели). */
     var compacting by mutableStateOf(false)
+    /** Чек-лист текущей задачи (todo_write) для карточки прогресса. */
+    var taskProgress by mutableStateOf(TaskProgress())
+        private set
     @Volatile private var manualCompactRequested = false
 
     private var nextId = 1L
@@ -110,6 +113,7 @@ object AgentSession {
         compacting = false
         manualCompactRequested = false
         liveContextOverview = null
+        taskProgress = TaskProgress()
         refreshContextUsage()
         nextId = 1L
         nextQueueId = 1L
@@ -140,6 +144,7 @@ object AgentSession {
         compacting = false
         manualCompactRequested = false
         liveContextOverview = null
+        taskProgress = TaskProgress()
         refreshContextUsage()
         nextId = (messages.maxOfOrNull { it.id } ?: 0L) + 1
         nextQueueId = (queue.maxOfOrNull { it.id } ?: 0L) + 1
@@ -412,6 +417,9 @@ object AgentSession {
 
     fun startRun(task: String): Long {
         val id = nextId++
+        taskProgress = taskProgress.reduce(
+            TaskProgressEvent.RunStarted(System.currentTimeMillis()),
+        )
         val activeModel = runCatching {
             SettingsManager.model(SettingsManager.activeProvider())
         }.getOrDefault("")
@@ -465,6 +473,19 @@ object AgentSession {
 
     fun appendCard(agentId: Long, card: ToolCard) {
         update(agentId) { parts -> (parts + ChatPart.Tool(card)).takeLast(120) }
+    }
+
+    fun updateTaskProgress(steps: List<TodoStep>) {
+        taskProgress = taskProgress.reduce(
+            TaskProgressEvent.TodosUpdated(steps, System.currentTimeMillis()),
+        )
+    }
+
+    fun finishTaskProgress(failed: Boolean) {
+        if (!taskProgress.running && !taskProgress.hasSteps) return
+        taskProgress = taskProgress.reduce(
+            TaskProgressEvent.RunFinished(System.currentTimeMillis(), failed),
+        )
     }
 
     fun appendThinking(agentId: Long, line: String) {
@@ -689,6 +710,24 @@ object AgentSession {
     }
 
     /** Удалить несколько сообщений (мультивыбор). */
+    /** Очищает историю текущего чата (slash-команда /clear). */
+    fun clearMessages(): Boolean {
+        if (isRunning) return false
+        messages.clear()
+        queue.clear()
+        checkpoint = null
+        taskProgress = TaskProgress()
+        liveContextOverview = null
+        contextUsedTokens = 0
+        contextLimitTokens = 0
+        contextExact = false
+        nextId = 1L
+        nextQueueId = 1L
+        refreshContextUsage()
+        saveNow()
+        return true
+    }
+
     fun deleteMessages(ids: Set<Long>): Int {
         if (isRunning) return 0
         val targets = ids - 0L

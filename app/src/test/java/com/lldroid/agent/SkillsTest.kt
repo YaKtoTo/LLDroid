@@ -495,7 +495,7 @@ class SkillsTest {
         assertEquals(listOf("a/b.txt"), repo.get("nested")!!.resources)
 
         val withManifest = zipOf(
-            "SKILL.md" to "Plain markdown body without front matter",
+            "SKILL.md" to "Plain markdown body without front matter".toByteArray(),
             "skill.json" to (
                 "{\"name\":\"manifest-skill\",\"description\":\"Manifest + MD\"," +
                     "\"whenToUse\":\"Always\",\"files\":[\"templates/t.txt\"]}"
@@ -512,7 +512,7 @@ class SkillsTest {
         assertEquals(listOf("templates/t.txt"), storage.listFiles("manifest-skill"))
 
         val missingDeclared = zipOf(
-            "SKILL.md" to "Body",
+            "SKILL.md" to "Body".toByteArray(),
             "skill.json" to (
                 "{\"name\":\"broken\",\"description\":\"d\",\"files\":[\"missing.txt\"]}"
                 ).toByteArray(),
@@ -521,8 +521,8 @@ class SkillsTest {
         assertEquals("INVALID_MANIFEST", brokenResult.error?.code)
 
         val mixedRoots = zipOf(
-            "a/skill.json" to "{\"name\":\"mixed\",\"description\":\"d\"}",
-            "b/SKILL.md" to "body",
+            "a/skill.json" to "{\"name\":\"mixed\",\"description\":\"d\"}".toByteArray(),
+            "b/SKILL.md" to "body".toByteArray(),
         )
         assertEquals("INVALID_MANIFEST", repo.importPackage(mixedRoots, "mixed.zip").error?.code)
 

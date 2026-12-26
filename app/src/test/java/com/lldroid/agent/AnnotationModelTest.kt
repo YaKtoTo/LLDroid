@@ -360,16 +360,16 @@ class AnnotationModelTest {
         val expired = (1L..3L).map {
             ScreenAnnotation(it, AnnotationKind.CIRCLE, base, createdAtMs = 0L, ttlMs = 100L)
         }
-        val alive = (4L..15L).map {
+        val alive = (4L..16L).map {
             ScreenAnnotation(it, AnnotationKind.CIRCLE, base, createdAtMs = 1000L + it, ttlMs = 10_000L)
         }
-        val incoming = (16L..18L).map {
+        val incoming = (17L..19L).map {
             ScreenAnnotation(it, AnnotationKind.HIGHLIGHT, base, createdAtMs = 2000L, ttlMs = 10_000L)
         }
         val merged = AnnotationParams.mergeVisible(expired + alive, incoming, nowMs = 2000L)
         assertEquals(AnnotationParams.MAX_VISIBLE, merged.size)
         assertFalse(merged.any { it.id <= 3L })
-        assertEquals((3L..18L).map { it }, merged.map { it.id })
+        assertEquals((4L..19L).map { it }, merged.map { it.id })
         assertTrue(merged.takeLast(3).all { it.kind == AnnotationKind.HIGHLIGHT })
 
         // incoming вытесняет самые старые, если живых уже MAX_VISIBLE.

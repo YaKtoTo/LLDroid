@@ -303,7 +303,13 @@ fun DoctorRoute(
         lang = lang,
         onRefresh = { controller.refresh(lang) },
         onBack = onBack,
-        onFix = onFix,
+        onFix = { fixId ->
+            if (fixId == DoctorFixes.RERUN) {
+                controller.refresh(lang)
+            } else {
+                onFix(fixId)
+            }
+        },
     )
 }
 

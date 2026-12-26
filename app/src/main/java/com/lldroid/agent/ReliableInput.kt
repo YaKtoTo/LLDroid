@@ -589,7 +589,7 @@ object ReliableInput {
     ): WriteResult {
         val limits = options.limits
         val prepared = TextPreflight.prepare(
-            rawText = rawText,
+            raw = rawText,
             limits = limits,
             stripTrailingNewlines = options.stripTrailingNewlines || options.submitAfterWrite,
             singleLine = options.singleLine,

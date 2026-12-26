@@ -35,6 +35,7 @@ enum class V4Screen {
     CONNECTOR,
     SHELL,
     APPEARANCE,
+    DOCTOR,
     ABOUT,
     LICENSES,
     TERMINAL,
@@ -119,6 +120,7 @@ fun V4App(onEnableAccessibility: () -> Unit) {
                 V4Screen.CHAT -> V4ChatScreen(
                     onChats = { push(V4Screen.CHATS) },
                     onSettings = { push(V4Screen.SETTINGS) },
+                    onMemory = { push(V4Screen.MEMORY) },
                     onEnableAccessibility = onEnableAccessibility,
                 )
                 V4Screen.CHATS -> V4ChatsScreen(
@@ -136,6 +138,10 @@ fun V4App(onEnableAccessibility: () -> Unit) {
                 V4Screen.CONNECTOR -> V4ConnectorScreen(onBack = { pop() })
                 V4Screen.SHELL -> V4ShellRightsScreen(onBack = { pop() })
                 V4Screen.APPEARANCE -> V4AppearanceScreen(onBack = { pop() })
+                V4Screen.DOCTOR -> V4DoctorScreen(
+                    onBack = { pop() },
+                    onOpen = { push(it) },
+                )
                 V4Screen.ABOUT -> V4AboutScreen(
                     onBack = { pop() },
                     onLicenses = { push(V4Screen.LICENSES) },

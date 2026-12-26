@@ -261,8 +261,7 @@ class ScreenChangeSampler(
         val startedAt = clock.nowMs()
         if (cancel.isCancelled()) return SampleResult.Cancelled
         val first = capture.capture() ?: return SampleResult.CaptureFailed(clock.nowMs())
-        val baselineFrame = previous
-        if (baselineFrame == null) {
+        val baselineFrame: FrameSample = previous ?: run {
             previous = first
             return SampleResult.Collected(
                 baseline = true,

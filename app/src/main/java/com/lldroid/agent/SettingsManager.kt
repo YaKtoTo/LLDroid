@@ -8,6 +8,7 @@ object SettingsManager {
     private const val PREFS_NAME = "lldroid_settings"
     private const val KEY_ACTION_LIMIT = "action_limit"
     private const val KEY_USE_ROOT = "use_root"
+    private const val KEY_USE_ROOT_INPUT = "use_root_input"
     private const val KEY_USE_SHIZUKU = "use_shizuku"
     private const val KEY_LLM_PROVIDER = "llm_provider"
     private const val KEY_API_KEY_PREFIX = "api_key_"
@@ -32,6 +33,7 @@ object SettingsManager {
     private const val KEY_MEMORY_ENABLED = "memory_enabled"
     private const val KEY_ALLOW_LOCAL_WEB = "allow_local_web"
     private const val KEY_REASONING_LEVEL = "reasoning_level"
+    private const val KEY_MCP_SERVERS_JSON = "mcp_servers_json"
 
     const val MIN_ACTION_LIMIT = 10
     const val MAX_ACTION_LIMIT = 500
@@ -133,6 +135,17 @@ object SettingsManager {
             if (isInitialized) prefs.edit().putString(KEY_REASONING_LEVEL, value.id).apply()
         }
 
+    /** JSON-конфиг MCP-серверов клиента (см. McpConfigCodec). */
+    var mcpServersJson: String
+        get() = try {
+            if (!isInitialized) "" else prefs.getString(KEY_MCP_SERVERS_JSON, "") ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        set(value) {
+            if (isInitialized) prefs.edit().putString(KEY_MCP_SERVERS_JSON, value).apply()
+        }
+
     /** Разрешить webfetch к localhost/LAN (по умолчанию выключено). */
     var allowLocalWeb: Boolean
         get() = try {
@@ -177,6 +190,21 @@ object SettingsManager {
         }        set(value) {
             if (!isInitialized) return
             prefs.edit().putBoolean(KEY_USE_ROOT, value).apply()
+        }
+
+    /** Инжектить жесты/клавиши через постоянный root-процесс вместо Accessibility. */
+    var useRootInput: Boolean
+        get() {
+            try {
+                if (!isInitialized) return false
+                return prefs.getBoolean(KEY_USE_ROOT_INPUT, false)
+            } catch (_: Exception) {
+                return false
+            }
+        }
+        set(value) {
+            if (!isInitialized) return
+            prefs.edit().putBoolean(KEY_USE_ROOT_INPUT, value).apply()
         }
 
     var useShizuku: Boolean

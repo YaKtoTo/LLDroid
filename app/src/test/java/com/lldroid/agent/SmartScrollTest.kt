@@ -320,7 +320,7 @@ class SmartScrollTest {
         val retry = assertPlan(eng.onFrame(ScrollFrame(1200, 0, 0, "page-1")))
         assertEquals(2, retry.attempt)
         assertEquals(ScrollPhase.GESTURE_PENDING, eng.phase)
-        assertEquals(1, feedback.starts.size, "onStart вызывается один раз на операцию")
+        assertEquals("onStart вызывается один раз на операцию", 1, feedback.starts.size)
         assertTrue(feedback.progress.any { it.retrying && it.attempt == 2 })
 
         assertAwait(eng.onGestureResult(true, nowMs = 2000))
@@ -456,7 +456,7 @@ class SmartScrollTest {
         assertAwait(eng.onGestureResult(true, nowMs = 1000))
         var cmd: ScrollCommand = ScrollCommand.Idle
         for (i in 1..5) {
-            cmd = eng.onFrame(ScrollFrame(1000 + i * 100, 20, 20))
+            cmd = eng.onFrame(ScrollFrame(1000L + i * 100L, 20, 20))
         }
         val result = assertDone(cmd)
         assertEquals(ScrollOutcome.STABILIZED, result.outcome)

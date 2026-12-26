@@ -22,6 +22,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+private fun extractMarker(script: String): String? =
+    Regex("""__LLDROID_INPUT_DONE__[A-Za-z0-9_]+""").find(script)?.value
+
 class RootInputTest {
     private class FakeRootInputProcess(
         private val handler: (FakeRootInputProcess, String) -> Unit,
@@ -80,11 +83,13 @@ class RootInputTest {
         override fun destroyForcibly() {
             destroyed = true
             alive = false
-            runCatching { stdinReader.close() }
-            runCatching { stdin.close() }
+            // Сначала закрываем пишущую сторону stdin и stdout-пайпы, чтобы
+            // разблокировать поток чтения; BufferedReader.close() на занятом
+            // readLine() сам бы ждал лок и давал дедлок.
             runCatching { stdinWriter.close() }
-            runCatching { stdout.close() }
+            runCatching { stdin.close() }
             runCatching { stdoutPipe.close() }
+            runCatching { stdout.close() }
         }
 
         override fun waitFor(timeoutMs: Long): Boolean = !alive
@@ -104,9 +109,6 @@ class RootInputTest {
 
     private fun okHandler(): (FakeRootInputProcess, String) -> Unit =
         { process, script -> process.respondToScript(script, "", 0) }
-
-    private fun extractMarker(script: String): String? =
-        Regex("""__LLDROID_INPUT_DONE__[A-Za-z0-9_]+""").find(script)?.value
 
     private fun body(script: String): String = script.substringBefore('\n')
 

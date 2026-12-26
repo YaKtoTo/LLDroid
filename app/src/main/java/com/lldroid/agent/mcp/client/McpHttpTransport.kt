@@ -1,12 +1,12 @@
 package com.lldroid.agent.mcp.client
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.job
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -305,18 +305,23 @@ class McpHttpTransport(
         client: OkHttpClient,
         request: Request,
         block: (Response) -> T,
-    ): T = withContext(Dispatchers.IO) {
+    ): T = suspendCancellableCoroutine { cont ->
         val call = client.newCall(request)
-        val job = currentCoroutineContext().job
-        val handle = job.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
-        try {
-            call.execute().use { response -> block(response) }
-        } catch (e: IOException) {
-            if (!job.isActive) throw CancellationException("MCP request cancelled", e)
-            throw e
-        } finally {
-            handle.dispose()
-        }
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use { block(it) }
+                    if (cont.isActive) cont.resumeWith(Result.success(result))
+                } catch (e: Throwable) {
+                    if (cont.isActive) cont.resumeWith(Result.failure(e))
+                }
+            }
+        })
     }
 
     companion object {

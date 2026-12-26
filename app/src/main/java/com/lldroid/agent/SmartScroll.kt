@@ -487,8 +487,11 @@ class SmartScrollEngine(
 
     private fun awaitFrame(nowMs: Long): ScrollCommand.AwaitFrame {
         val earliest = gestureEndMs + config.frameMinDelayMs.coerceAtLeast(0L)
-        val poll = nowMs + config.settlePollIntervalMs.coerceAtLeast(1L)
-        val next = maxOf(earliest, poll)
+        val next = if (nowMs < earliest) {
+            earliest
+        } else {
+            nowMs + config.settlePollIntervalMs.coerceAtLeast(1L)
+        }
         return ScrollCommand.AwaitFrame(
             deadlineMs = settleDeadlineMs,
             nextCheckMs = min(next, settleDeadlineMs),

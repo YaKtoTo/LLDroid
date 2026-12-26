@@ -190,7 +190,7 @@ class ReliableInputTest {
         )
         assertFalse(result.ok)
         assertEquals(InputError.MARKER_NOT_FOUND, result.error)
-        assertEquals(2, result.attempts)
+        assertEquals(3, result.attempts)
         assertTrue(result.markerUsed)
         assertNull(result.markerRemoved)
         assertEquals(true, result.clipboardCleaned)

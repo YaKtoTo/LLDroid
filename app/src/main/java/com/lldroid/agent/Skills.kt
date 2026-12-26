@@ -1092,8 +1092,15 @@ class SkillsRepository(
     }
 
     /** Компактный индекс скиллов для system prompt. */
-    fun index(maxChars: Int = SkillLimits.MAX_PROMPT_CHARS): String =
-        buildIndex(list().sortedBy { it.name }, maxChars)
+    fun index(maxChars: Int = SkillLimits.MAX_PROMPT_CHARS): String {
+        // При ограниченном бюджете сначала показываем скиллы с триггерами/условием,
+        // затем остальные по имени: так важные скиллы не вытесняются короткими.
+        val ordered = list().sortedWith(
+            compareByDescending<Skill> { it.triggers.isNotEmpty() || it.whenToUse.isNotBlank() }
+                .thenBy { it.name },
+        )
+        return buildIndex(ordered, maxChars)
+    }
 
     /** Индекс, где скиллы, подходящие к задаче, идут первыми. */
     fun indexForTask(task: String, maxChars: Int = SkillLimits.MAX_PROMPT_CHARS): String {

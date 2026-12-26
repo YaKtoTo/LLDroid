@@ -110,6 +110,8 @@ import com.lldroid.agent.ProviderConfig
 import com.lldroid.agent.ReasoningLevel
 import com.lldroid.agent.RunCheckpointStore
 import com.lldroid.agent.SettingsManager
+import com.lldroid.agent.SlashCommand
+import com.lldroid.agent.SlashCommands
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
@@ -119,6 +121,7 @@ import kotlinx.coroutines.launch
 fun V4ChatScreen(
     onChats: () -> Unit,
     onSettings: () -> Unit,
+    onMemory: () -> Unit,
     onEnableAccessibility: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -301,28 +304,96 @@ fun V4ChatScreen(
         }
     }
 
+    fun findModelForSlash(query: String): Pair<ProviderConfig, String>? {
+        val providers = SettingsManager.providers()
+        val active = SettingsManager.activeProvider()
+        val ordered = listOf(active) + providers.filter { it.id != active.id }
+        for (target in ordered) {
+            val models = SettingsManager.models(target.id)
+            val exact = models.firstOrNull { it.equals(query, ignoreCase = true) }
+            val partial = exact ?: models.firstOrNull { it.contains(query, ignoreCase = true) }
+            if (partial != null) return target to partial
+        }
+        return null
+    }
+
+    fun executeSlash(cmd: SlashCommand): Boolean {
+        when (cmd) {
+            SlashCommand.New -> {
+                activeSheet = null
+                if (!AgentSession.newChat()) {
+                    Toast.makeText(ctx, AppText.t("Дождитесь завершения задачи"), Toast.LENGTH_SHORT).show()
+                } else {
+                    stickToBottom = true
+                }
+            }
+            SlashCommand.Stop -> {
+                if (AgentSession.isRunning) {
+                    agentManager.stop()
+                } else {
+                    Toast.makeText(ctx, AppText.t("Нет активной задачи"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            is SlashCommand.Model -> {
+                val wanted = cmd.modelId
+                if (wanted.isNullOrBlank()) {
+                    activeSheet = V4Sheet.MODEL
+                } else {
+                    val found = findModelForSlash(wanted)
+                    if (found == null) {
+                        Toast.makeText(
+                            ctx,
+                            AppText.f("Модель не найдена: {0}", wanted),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        val (target, id) = found
+                        SettingsManager.providerId = target.id
+                        SettingsManager.setModel(target, id)
+                        provider = target
+                        model = id
+                        reasoning = SettingsManager.reasoningLevel
+                        AgentSession.refreshContextUsage()
+                        Toast.makeText(ctx, "${target.label} · $id", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            SlashCommand.Clear -> {
+                if (AgentSession.clearMessages()) {
+                    Toast.makeText(ctx, AppText.t("История очищена"), Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(ctx, AppText.t("Дождитесь завершения задачи"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            SlashCommand.Memory -> onMemory()
+            SlashCommand.Compact -> compactContextAction()
+            SlashCommand.Context -> activeSheet = V4Sheet.CONTEXT
+            is SlashCommand.Unknown -> Toast.makeText(
+                ctx,
+                AppText.f("Неизвестная команда: /{0}", cmd.name),
+                Toast.LENGTH_SHORT,
+            ).show()
+            is SlashCommand.InvalidArguments -> Toast.makeText(
+                ctx,
+                AppText.f("Лишние аргументы у /{0}", cmd.command),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+        return true
+    }
+
     fun sendText(raw: String, clearInput: Boolean = false) {
         val text = raw.trim()
         if (text.isEmpty() && pendingAttachments.isEmpty()) return
-        when (text.lowercase()) {
-            "/compact", "/сжать" -> {
-                if (clearInput) {
-                    input = ""
-                    AgentSession.updateDraft("")
-                }
-                pendingAttachments = emptyList()
-                compactContextAction()
-                return
+        val slash = SlashCommands.parse(text)
+        if (slash != null) {
+            if (clearInput) {
+                input = ""
+                AgentSession.updateDraft("")
             }
-            "/context", "/контекст" -> {
-                if (clearInput) {
-                    input = ""
-                    AgentSession.updateDraft("")
-                }
-                pendingAttachments = emptyList()
-                activeSheet = V4Sheet.CONTEXT
-                return
-            }
+            pendingAttachments = emptyList()
+            executeSlash(slash)
+            return
         }
         if (AgentSession.isRunning && pendingAttachments.isNotEmpty()) {
             Toast.makeText(
@@ -371,15 +442,10 @@ fun V4ChatScreen(
         queueDialogOpen = false
         queueInput = ""
         if (text.isEmpty()) return
-        when (text.lowercase()) {
-            "/compact", "/сжать" -> {
-                compactContextAction()
-                return
-            }
-            "/context", "/контекст" -> {
-                activeSheet = V4Sheet.CONTEXT
-                return
-            }
+        val slash = SlashCommands.parse(text)
+        if (slash != null) {
+            executeSlash(slash)
+            return
         }
         AgentSession.enqueue(text)
         Haptics.tick(hapticView)

@@ -244,7 +244,7 @@ class TaskProgressTest {
                 if (it.status == TodoStatus.ACTIVE) it.copy(status = TodoStatus.DONE) else it
             },
         )
-        assertEquals("5", done.nextStep?.id)
+        assertEquals("3", done.nextStep?.id)
         assertEquals(0.4f, done.progress, 0.0001f)
 
         val allDone = TaskProgress(

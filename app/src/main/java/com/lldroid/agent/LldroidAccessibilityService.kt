@@ -45,6 +45,18 @@ class LldroidAccessibilityService : AccessibilityService() {
         @Volatile var overlayRect: Rect? = null
             private set
 
+        /** Здоровье Accessibility: grace при перепривязке и честные OEM-ошибки. */
+        val healthGuard: SessionHealthGuard = SessionHealthGuard(
+            device = DeviceProfile(
+                manufacturer = Build.MANUFACTURER,
+                brand = Build.BRAND,
+                model = Build.MODEL,
+                sdkInt = Build.VERSION.SDK_INT,
+                fingerprint = Build.FINGERPRINT,
+                display = Build.DISPLAY,
+            ),
+        )
+
         private fun inOverlay(rect: Rect): Boolean {
             val o = overlayRect ?: return false
             return o.contains(rect)
@@ -455,6 +467,16 @@ class LldroidAccessibilityService : AccessibilityService() {
     private var pendingStart: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var annotationOverlay: ScreenAnnotationOverlay? = null
+
+    fun annotate(params: org.json.JSONObject): ScreenAnnotationOverlay.ApplyResult {
+        val overlay = annotationOverlay
+            ?: ScreenAnnotationOverlay(this).also { annotationOverlay = it }
+        return overlay.apply(params)
+    }
+
+    fun clearAnnotations(): Int = annotationOverlay?.clear() ?: 0
+
     private var bubbleView: OverlayBubble? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleWm: WindowManager? = null
@@ -468,10 +490,12 @@ class LldroidAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        healthGuard.onServiceConnected()
         SettingsManager.init(applicationContext)
         MemoryStore.init(applicationContext)
         AgentSession.init(this)
         createNotificationChannel()
+        annotationOverlay = ScreenAnnotationOverlay(this)
         refreshBubbleForForeground()
     }
 
@@ -621,12 +645,15 @@ class LldroidAccessibilityService : AccessibilityService() {
                 )
             is AgentCore.AgentEvent.ContextSnapshot ->
                 AgentSession.updateContextOverview(event.overview)
+            is AgentCore.AgentEvent.TodoUpdate ->
+                AgentSession.updateTaskProgress(event.steps)
             AgentCore.AgentEvent.Verifying -> { /* тихий шаг, без мусора в ленте */ }
         }
     }
 
     private fun finishOk(agentId: Long, result: String, success: Boolean = true) {
         RunCheckpointStore.clear()
+        AgentSession.finishTaskProgress(failed = !success)
         if (!success) {
             AgentSession.finishError(agentId, result)
             lastRunCompleted = false
@@ -653,6 +680,7 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     private fun finishIncomplete(agentId: Long, reason: String) {
         RunCheckpointStore.clear()
+        AgentSession.finishTaskProgress(failed = true)
         AgentSession.finishIncomplete(agentId, reason)
         lastRunCompleted = false
         setBubbleRunning(false)
@@ -1141,9 +1169,12 @@ class LldroidAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        healthGuard.onAccessibilityLost("service_destroyed")
         agentJob?.cancel()
         serviceScope.cancel()
         TesseractVisionProvider.close()
+        annotationOverlay?.destroy()
+        annotationOverlay = null
         AgentSession.forceIdle(AppText.t("Сервис остановлен"))
         AgentSession.flush()
         hideBubble()
