@@ -297,6 +297,11 @@ LLDroid/
 | [docs/connector/security.md](docs/connector/security.md) | Connector threat model and policy |
 | [docs/connector/pairing.md](docs/connector/pairing.md) | Pairing and token lifecycle |
 | [docs/TODO.md](docs/TODO.md) | Unfinished and unverified work |
+| [docs/release/CHECKLIST.md](docs/release/CHECKLIST.md) | Release checklist |
+| [docs/release/SIGNING.md](docs/release/SIGNING.md) | Release signing, keystore and GitHub Secrets |
+| [docs/release/FDROID.md](docs/release/FDROID.md) | F-Droid metadata, anti-features and reproducible build |
+| [docs/release/RUSTORE.md](docs/release/RUSTORE.md) | RuStore metadata and checklist |
+| [docs/legal/PRIVACY_POLICY.ru.md](docs/legal/PRIVACY_POLICY.ru.md) | Privacy policy (draft, Russian) |
 | [AGENTS.md](AGENTS.md) | Development rules for people and AI agents |
 
 ## Limitations

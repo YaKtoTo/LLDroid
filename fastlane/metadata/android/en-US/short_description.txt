@@ -1,0 +1,1 @@
+Autonomous AI agent for Android: sees the screen, taps, runs commands
