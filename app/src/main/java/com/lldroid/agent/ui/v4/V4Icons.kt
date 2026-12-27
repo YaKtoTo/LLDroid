@@ -33,7 +33,11 @@ object V4Icons {
     val Plus: ImageVector = line("plus", "M12 5v14M5 12h14")
     val Compress: ImageVector = line(
         "compress",
-        "M5 12h6M8.5 9l3 3-3 3M19 12h-6M15.5 9l-3 3 3 3",
+        // Квадрат из четырёх углов-стрелок, сходящихся к центру.
+        "M4 4l5 5M9 5v4H5",
+        "M20 4l-5 5M15 5v4h4",
+        "M4 20l5-5M5 15h4v4",
+        "M20 20l-5-5M15 19v-4h4",
     )
     val Chat: ImageVector = line(
         "chat",
