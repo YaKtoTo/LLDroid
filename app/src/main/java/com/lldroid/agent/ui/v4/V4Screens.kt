@@ -163,12 +163,27 @@ fun V4SettingsScreen(
     val useRoot = SettingsManager.useRoot
     val useShizuku = SettingsManager.useShizuku
     val accent = V4Appearance.accent
+    val hapticView = LocalView.current
+    var bubbleEnabled by remember(tick) { mutableStateOf(SettingsManager.bubbleEnabled) }
 
     V4Page(
         title = AppText.t("Настройки"),
         onBack = onBack,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            // Язык — первым и всегда с заголовком "Language", чтобы его было
+            // легко найти независимо от текущего языка интерфейса.
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                V4Group {
+                    V4Row(
+                        icon = V4Icons.Language,
+                        title = "Language",
+                        subtitle = AppText.language.nativeLabel,
+                        onClick = { onOpen(V4Screen.LANGUAGE) },
+                        chevron = true,
+                    )
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 V4SectionLabel(AppText.t("Ассистент"))
                 V4Group {
@@ -252,6 +267,17 @@ fun V4SettingsScreen(
                         subtitle = AppText.t("Проверка Accessibility, overlay, IME, OCR, Debian, Root, Shizuku, коннектора"),
                         onClick = { onOpen(V4Screen.DOCTOR) },
                         chevron = true,
+                    )
+                    V4SwitchRow(
+                        title = AppText.t("Плавающий индикатор"),
+                        subtitle = AppText.t("Круглая кнопка поверх приложений: тап — чат, перетаскивание — смена места, × — скрыть."),
+                        checked = bubbleEnabled,
+                        onCheckedChange = { checked ->
+                            bubbleEnabled = checked
+                            SettingsManager.bubbleEnabled = checked
+                            LldroidAccessibilityService.instance?.refreshBubbleVisibility()
+                            Haptics.tick(hapticView)
+                        },
                     )
                 }
             }
@@ -603,6 +629,8 @@ fun V4WebSearchScreen(onBack: () -> Unit) {
     var savedProvider by remember { mutableStateOf(SettingsManager.searchProvider) }
     var savedEndpoint by remember { mutableStateOf(SettingsManager.searchEndpoint) }
     var savedKey by remember { mutableStateOf(SettingsManager.searchApiKey) }
+    val view = LocalView.current
+    var allowLocalWeb by remember { mutableStateOf(SettingsManager.allowLocalWeb) }
 
     val configured = when {
         provider == SearchProvider.DUCKDUCKGO -> true
@@ -686,6 +714,23 @@ fun V4WebSearchScreen(onBack: () -> Unit) {
             V4Caption(
                 if (configured) AppText.t("Настроено") else AppText.t("Не настроено"),
             )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                V4SectionLabel(AppText.t("Локальная сеть"))
+                V4Group {
+                    V4SwitchRow(
+                        title = AppText.t("Разрешить localhost и LAN"),
+                        subtitle = AppText.t(
+                            "webfetch может открывать локальные dev-серверы (127.0.0.1, 192.168.x.x). Включайте осознанно.",
+                        ),
+                        checked = allowLocalWeb,
+                        onCheckedChange = { checked ->
+                            allowLocalWeb = checked
+                            SettingsManager.allowLocalWeb = checked
+                            Haptics.tick(view)
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -1272,22 +1317,34 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                     AppText.t("Акцент применяется ко всем экранам приложения и сохраняется."),
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                V4SectionLabel(AppText.t("Язык"))
-                V4Group {
-                    AppLanguage.entries.forEach { lang ->
-                        V4RadioRow(
-                            title = lang.nativeLabel,
-                            selected = AppText.language == lang,
-                            onClick = {
-                                SettingsManager.language = lang
-                                AppText.select(lang)
-                                Haptics.tick(view)
-                            },
-                        )
-                    }
+        }
+    }
+}
+
+@Composable
+fun V4LanguageScreen(onBack: () -> Unit) {
+    val view = LocalView.current
+    V4Page(
+        title = "Language",
+        onBack = onBack,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            V4Group {
+                AppLanguage.entries.forEach { lang ->
+                    V4RadioRow(
+                        title = lang.nativeLabel,
+                        selected = AppText.language == lang,
+                        onClick = {
+                            SettingsManager.language = lang
+                            AppText.select(lang)
+                            Haptics.tick(view)
+                        },
+                    )
                 }
             }
+            V4Caption(
+                AppText.t("Язык интерфейса применяется сразу и сохраняется."),
+            )
         }
     }
 }

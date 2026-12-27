@@ -58,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -494,23 +495,29 @@ fun V4ChatScreen(
     val taskHint = visibleMessages.lastOrNull { it.role == ChatRole.USER }?.plainText().orEmpty()
     val isEmpty = visibleMessages.isEmpty() && !isRunning
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .v4Background(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = bottomInset),
-        ) {
-            // Лента заканчивается над композером (64dp + 22dp), а не уходит
-            // под него: композер и капсула лежат в этом же Box.
-            Column(
+    val backdrop = rememberV4Backdrop()
+    CompositionLocalProvider(LocalV4Backdrop provides backdrop) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Захватываемый слой: фон + лента. Стеклянные элементы рисуются
+            // поверх и берут размытый backdrop из этого слоя.
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 86.dp),
+                    .v4BackdropSource(backdrop)
+                    .v4Background(),
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomInset),
+                ) {
+                    // Лента заканчивается над композером (64dp + 22dp), а не уходит
+                    // под него: композер и капсула лежат в этом же Box.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 86.dp),
+                    ) {
                 Spacer(Modifier.statusBarsPadding().height(78.dp))
                 if (searchOpen) {
                     Row(
@@ -809,7 +816,15 @@ fun V4ChatScreen(
                     }
                 }
             }
+            }
+        }
 
+        // Стеклянные слои поверх захваченного фона.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = bottomInset),
+        ) {
             // Шапка-капсула поверх ленты (без логотипа).
             V4Capsule(
                 provider = provider,
@@ -960,6 +975,7 @@ fun V4ChatScreen(
                 )
             }
         }
+    }
     }
 
     if (confirmDeleteSelection) {

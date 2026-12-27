@@ -71,6 +71,10 @@ object V4Icons {
             "M3.5 12h17M12 3.5c2.6 2.4 3.8 5.3 3.8 8.5s-1.2 6.1-3.8 8.5" +
             "M12 3.5c-2.6 2.4-3.8 5.3-3.8 8.5s1.2 6.1 3.8 8.5",
     )
+    val Language: ImageVector = line(
+        "language",
+        circle(12f, 12f, 8.5f) + "M9.3 15.5L12 8.5l2.7 7M10.3 13.2h3.4",
+    )
     val Terminal: ImageVector = line("terminal", "M5 7l4.5 4.5L5 16M12 17h7")
     val Access: ImageVector = line(
         "access",

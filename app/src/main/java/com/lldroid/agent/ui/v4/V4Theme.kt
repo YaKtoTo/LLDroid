@@ -3,6 +3,7 @@ package com.lldroid.agent.ui.v4
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.ContentObserver
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -26,18 +27,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -377,10 +390,75 @@ fun Modifier.v4Background(): Modifier {
 }
 
 /**
- * Матовое стекло v4: многослойная полупрозрачная заливка (белый блик +
- * акцентная тонировка + тёмная база), внутренняя обводка и верхний specular.
- * Полноценный backdrop-blur в Compose без внешних библиотек недоступен,
- * поэтому матовость передаётся слоями прозрачности и подсветки как в макете.
+ * Захваченный фон для настоящего backdrop-blur «жидкого стекла».
+ * Слой записывается модификатором [v4BackdropSource], а стеклянные элементы
+ * рисуют его размытым (RenderEffect, Android 12+) со сдвигом под свой прямоугольник.
+ */
+class V4Backdrop internal constructor(
+    internal val layer: GraphicsLayer,
+    internal val blurredLayer: GraphicsLayer,
+) {
+    internal var positionInRoot: Offset = Offset.Zero
+}
+
+val LocalV4Backdrop = compositionLocalOf<V4Backdrop?> { null }
+
+@Composable
+fun rememberV4Backdrop(): V4Backdrop {
+    val context = LocalGraphicsContext.current
+    val layer = remember(context) { context.createGraphicsLayer() }
+    val blurred = remember(context) { context.createGraphicsLayer() }
+    DisposableEffect(context, layer, blurred) {
+        onDispose {
+            context.releaseGraphicsLayer(layer)
+            context.releaseGraphicsLayer(blurred)
+        }
+    }
+    return remember(layer, blurred) { V4Backdrop(layer, blurred) }
+}
+
+/**
+ * Записывает содержимое в [backdrop] и рисует его как обычно. Ставится на
+ * контейнер с фоном и лентой (под стеклянными слоями), чтобы blur мог
+ * захватить актуальную картинку под капсулой/композером/шторками.
+ */
+@Composable
+fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val blurPx = with(density) { 20.dp.toPx() }
+    return this
+        .onGloballyPositioned { coords ->
+            backdrop.positionInRoot = coords.positionInRoot()
+        }
+        .drawWithContent {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val width = size.width.toInt().coerceAtLeast(1)
+                val height = size.height.toInt().coerceAtLeast(1)
+                try {
+                    val layerSize = IntSize(width, height)
+                    backdrop.layer.record(density, layoutDirection, layerSize) {
+                        this@drawWithContent.drawContent()
+                    }
+                    backdrop.blurredLayer.renderEffect =
+                        BlurEffect(blurPx, blurPx, TileMode.Clamp)
+                    backdrop.blurredLayer.record(density, layoutDirection, layerSize) {
+                        drawLayer(backdrop.layer)
+                    }
+                    drawLayer(backdrop.layer)
+                } catch (_: Throwable) {
+                    drawContent()
+                }
+            } else {
+                drawContent()
+            }
+        }
+}
+
+/**
+ * Настоящее «жидкое стекло» v4: размытый backdrop (Android 12+ RenderEffect),
+ * затем тонировка, блики, акцентная подсветка, внутренняя обводка и верхний
+ * specular. На старых API и без захваченного фона — плотная матовая база.
  */
 @Composable
 fun Modifier.v4Glass(
@@ -388,8 +466,11 @@ fun Modifier.v4Glass(
     focused: Boolean = false,
 ): Modifier {
     val accent = LocalV4Accent.current
+    val backdrop = LocalV4Backdrop.current
     val shape = RoundedCornerShape(radius)
+    var position by remember { mutableStateOf(Offset.Zero) }
     return this
+        .onGloballyPositioned { coords -> position = coords.positionInRoot() }
         .shadow(
             elevation = 18.dp,
             shape = shape,
@@ -400,11 +481,28 @@ fun Modifier.v4Glass(
         .clip(shape)
         .drawBehind {
             val corner = CornerRadius(radius.toPx(), radius.toPx())
+            var liquid = false
+            if (backdrop != null && Build.VERSION.SDK_INT >= 31) {
+                liquid = try {
+                    if (backdrop.layer.size.width <= 0) {
+                        false
+                    } else {
+                        translate(
+                            left = backdrop.positionInRoot.x - position.x,
+                            top = backdrop.positionInRoot.y - position.y,
+                        ) {
+                            drawLayer(backdrop.blurredLayer)
+                        }
+                        true
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            // С размытым фоном база полупрозрачнее (стекло видно), без него —
+            // почти непрозрачная, чтобы текст чата не просвечивал сквозь шторки.
             drawRoundRect(
-                // Без настоящего blur полупрозрачность 60% пропускала текст чата
-                // сквозь шторки и композер; почти непрозрачная база + блик дают
-                // читаемое «матовое стекло».
-                color = Color(17, 21, 28, 252),
+                color = if (liquid) Color(17, 21, 28, 150) else Color(17, 21, 28, 252),
                 cornerRadius = corner,
             )
             drawRoundRect(
