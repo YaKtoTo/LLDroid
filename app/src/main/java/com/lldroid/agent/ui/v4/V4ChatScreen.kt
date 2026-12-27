@@ -881,7 +881,6 @@ fun V4ChatScreen(
                         title = AppText.t("Включить сервис доступности"),
                         subtitle = AppText.t("Служба специальных возможностей не запущена"),
                         onClick = onEnableAccessibility,
-                        glass = true,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     )
                 }
@@ -1596,23 +1595,15 @@ private fun V4InlineBanner(
     subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    glass: Boolean = false,
 ) {
     val accent = LocalV4Accent.current
     val shape = RoundedCornerShape(V4Radius.Card)
-    val surface = if (glass) {
-        modifier
-            .fillMaxWidth()
-            .v4Glass(radius = V4Radius.Card)
-    } else {
-        modifier
+    Row(
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(accent.primary.copy(alpha = 0.07f))
-            .border(1.dp, accent.primary.copy(alpha = 0.20f), shape)
-    }
-    Row(
-        modifier = surface
+            .background(V4Colors.SurfaceStrong)
+            .border(1.dp, V4Colors.LineSoft, shape)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

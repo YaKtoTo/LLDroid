@@ -484,9 +484,8 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                             shader.setFloatUniform("elementSize", sw.toFloat(), sh.toFloat())
                             shader.setFloatUniform("cornerRadius", slot.radiusPx)
                             shader.setFloatUniform("edgeBand", slot.edgeBandPx)
-                            shader.setFloatUniform("refraction", 0.55f)
-                            shader.setFloatUniform("chromatic", 1.1f)
-                            shader.setFloatUniform("rimStrength", 0.30f)
+                            shader.setFloatUniform("refraction", 0.20f)
+                            shader.setFloatUniform("rimStrength", 0.05f)
                             shader.setFloatUniform("blurRadius", slot.blurPx)
                             layer.record(IntSize(lw, lh)) {
                                 translate(
@@ -532,7 +531,6 @@ uniform float2 elementSize;
 uniform float cornerRadius;
 uniform float edgeBand;
 uniform float refraction;
-uniform float chromatic;
 uniform float rimStrength;
 uniform float blurRadius;
 
@@ -580,37 +578,27 @@ half4 main(float2 fragCoord) {
 
     // Линза: заметное увеличение по всей площади + сильное преломление на
     // фаске у кромки, чтобы содержимое под стеклом изгибалось по контуру.
-    // Плоское стекло в центре не искажает фон; к кромке пиксели уходят
-    // к центру по нормали — получается лупа-фаска, как в feDisplacementMap.
+    // Плоское стекло в центре не искажает фон; к кромке пиксели плавно
+    // уходят к центру по нормали. refraction < 0.5, чтобы отображение
+    // оставалось монотонным и буквы не двоились/не заворачивались.
     float2 uv = fragCoord - n * (slope * bevel * refraction);
     float2 clamped = clamp(uv, float2(0.0, 0.0), resolution);
-    float ca = chromatic * (0.2 * slope + 0.8 * slope * slope);
     half4 base = blurSample(clamped);
-    half4 cr = content.eval(clamp(clamped + n * ca, float2(0.0, 0.0), resolution));
-    half4 cb = content.eval(clamp(clamped - n * ca, float2(0.0, 0.0), resolution));
-    float edgeMix = clamp(slope * 1.1, 0.0, 1.0);
-    float3 rgb = float3(
-        mix(float(base.r), float(cr.r), edgeMix),
-        float(base.g),
-        mix(float(base.b), float(cb.b), edgeMix)
-    );
+    float3 rgb = float3(float(base.r), float(base.g), float(base.b));
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    rgb = mix(float3(luma, luma, luma), rgb, 1.14);
+    rgb = mix(float3(luma, luma, luma), rgb, 1.06);
 
-    // Живой specular: ярче там, где нормаль смотрит на верхний левый источник.
+    // Деликатный specular: едва заметный ободок, чуть ярче сверху.
     float2 lightDir = normalize(float2(-0.45, -0.9));
     float lit = 0.5 + 0.5 * dot(n, lightDir);
     float rim = 1.0 - smoothstep(0.0, bevel * 0.10, inside);
     float rimSharp = 1.0 - smoothstep(0.0, bevel * 0.035, inside);
-    float spec = rim * rimStrength * (0.18 + 0.82 * lit) + rimSharp * 0.30 * lit;
+    float spec = rim * rimStrength * (0.18 + 0.82 * lit) + rimSharp * 0.05 * lit;
     rgb = rgb + float3(spec, spec, spec);
-    // Мягкий внутренний блик и затемнение толщины у самой кромки.
     float inner = smoothstep(0.0, bevel * 0.35, inside)
         * (1.0 - smoothstep(bevel * 0.35, bevel, inside));
-    float innerAdd = inner * 0.035;
+    float innerAdd = inner * 0.012;
     rgb = rgb + float3(innerAdd, innerAdd, innerAdd);
-    float shade = 1.0 - rimSharp * 0.10;
-    rgb = rgb * shade;
     return half4(rgb, 1.0);
 }
 """
@@ -642,9 +630,9 @@ fun Modifier.v4Glass(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val marginPx = with(density) { 48.dp.toPx() }
-    val edgeBandPx = with(density) { 24.dp.toPx() }
+    val edgeBandPx = with(density) { 14.dp.toPx() }
     val radiusPx = with(density) { radius.toPx() }
-    val blurPx = with(density) { 7.dp.toPx() }
+    val blurPx = with(density) { 8.dp.toPx() }
     val bd = backdrop
     DisposableEffect(gfx, glassLayer, bd) {
         slot.layer = glassLayer
@@ -707,60 +695,47 @@ fun Modifier.v4Glass(
                     liquid = false
                 }
             }
-            // Тонировка стекла: полупрозрачная цветная база, как в CSS-эталоне
-            // (лёгкий tint + sheen сверху-слева + акцентная подсветка).
+            // Тёмная база: интерфейс остаётся таким же тёмным, стекло лишь
+            // слегка подсвечивается цветом акцента («перчинка»).
             drawRoundRect(
-                color = if (liquid) Color(17, 21, 28, 78) else Color(17, 21, 28, 244),
+                color = if (liquid) Color(15, 18, 24, 96) else Color(15, 18, 24, 244),
                 cornerRadius = corner,
             )
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.10f),
-                    0.45f to Color.White.copy(alpha = 0.025f),
-                    1f to Color.White.copy(alpha = 0.01f),
+                    0f to Color.White.copy(alpha = 0.035f),
+                    0.5f to Color.White.copy(alpha = 0.01f),
+                    1f to Color.Transparent,
                 ),
                 cornerRadius = corner,
             )
-            drawRoundRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.16f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.25f, 0f),
-                    radius = size.maxDimension * 0.8f,
-                ),
-                cornerRadius = corner,
-            )
-            // Цвет стекла: акцентная тонировка, как у цветного «жидкого стекла».
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     listOf(
-                        accent.primary.copy(alpha = 0.14f),
                         accent.primary.copy(alpha = 0.06f),
+                        accent.primary.copy(alpha = 0.02f),
                     ),
                 ),
                 cornerRadius = corner,
             )
-            // Одна светящаяся кромка по всему скруглённому контуру: сверху ярче,
-            // снизу мягче — без прямых «двойных» линий.
+            // Едва заметная скруглённая кромка без прямых линий.
             drawRoundRect(
                 brush = if (focused) {
                     Brush.verticalGradient(
                         listOf(
-                            accent.primary.copy(alpha = 0.72f),
-                            accent.primary.copy(alpha = 0.32f),
+                            accent.primary.copy(alpha = 0.42f),
+                            accent.primary.copy(alpha = 0.16f),
                         ),
                     )
                 } else {
                     Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.42f),
-                        0.35f to Color.White.copy(alpha = 0.10f),
-                        1f to Color.White.copy(alpha = 0.16f),
+                        0f to Color.White.copy(alpha = 0.16f),
+                        0.4f to Color.White.copy(alpha = 0.05f),
+                        1f to Color.White.copy(alpha = 0.07f),
                     )
                 },
                 cornerRadius = corner,
-                style = Stroke(width = if (focused) 1.25.dp.toPx() else 1.dp.toPx()),
+                style = Stroke(width = if (focused) 1.1.dp.toPx() else 0.75.dp.toPx()),
             )
         }
 }

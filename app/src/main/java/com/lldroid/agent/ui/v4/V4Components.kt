@@ -1240,7 +1240,13 @@ fun V4SheetHost(
                             .fillMaxWidth()
                             .heightIn(max = maxSheetHeight)
                             .wrapContentHeight(Alignment.Top)
-                            .v4Glass(radius = V4Radius.Sheet)
+                            .clip(RoundedCornerShape(V4Radius.Sheet))
+                            .background(V4Colors.SurfaceStrong)
+                            .border(
+                                1.dp,
+                                V4Colors.LineSoft,
+                                RoundedCornerShape(V4Radius.Sheet),
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
