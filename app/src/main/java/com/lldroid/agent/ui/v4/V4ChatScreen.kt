@@ -74,8 +74,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -689,6 +693,47 @@ fun V4ChatScreen(
                         }
                     }
                 }
+                // Затемняющие края (scroll edge effect): верх отделяет системный
+                // статус-бар и капсулу от ленты, низ — композер.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val h = size.height
+                            val topH = (topInset + 112.dp).toPx().coerceAtMost(h)
+                            if (topH > 0f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(4, 6, 10).copy(alpha = 0.72f),
+                                            Color(4, 6, 10).copy(alpha = 0.38f),
+                                            Color.Transparent,
+                                        ),
+                                        startY = 0f,
+                                        endY = topH,
+                                    ),
+                                    topLeft = Offset.Zero,
+                                    size = Size(size.width, topH),
+                                )
+                            }
+                            val bottomH = (bottomInset + 132.dp).toPx().coerceAtMost(h)
+                            if (bottomH > 0f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color(4, 6, 10).copy(alpha = 0.36f),
+                                            Color(4, 6, 10).copy(alpha = 0.72f),
+                                        ),
+                                        startY = h - bottomH,
+                                        endY = h,
+                                    ),
+                                    topLeft = Offset(0f, h - bottomH),
+                                    size = Size(size.width, bottomH),
+                                )
+                            }
+                        },
+                )
             }
 
         // Стеклянные слои поверх захваченного фона.
