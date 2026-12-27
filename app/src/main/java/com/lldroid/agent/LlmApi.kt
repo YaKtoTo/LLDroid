@@ -82,7 +82,8 @@ object LlmApi {
         onContent: ((String) -> Unit)? = null,
     ): LlmReplyText {
         val reasoning = if (ModelSupport.supportsReasoning(provider, model)) {
-            reasoningLevel
+            val options = SettingsManager.reasoningOptions(provider, model)
+            if (options.supported) options.normalize(reasoningLevel) else null
         } else {
             null
         }
@@ -243,7 +244,11 @@ object LlmApi {
 
     private val contextProbeAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    data class ModelEntry(val id: String, val contextTokens: Int)
+    data class ModelEntry(
+        val id: String,
+        val contextTokens: Int,
+        val reasoning: ReasoningOptions? = null,
+    )
 
     private suspend fun fetchModelEntries(
         provider: ProviderConfig,
@@ -271,6 +276,9 @@ object LlmApi {
             if (entry.contextTokens > 0) {
                 SettingsManager.setContextWindow(provider.id, entry.id, entry.contextTokens)
             }
+            if (entry.reasoning != null) {
+                SettingsManager.setReasoningOptions(provider.id, entry.id, entry.reasoning)
+            }
         }
     }
 
@@ -287,7 +295,11 @@ object LlmApi {
             val item = data.optJSONObject(i) ?: continue
             val id = item.optString("id").trim()
             if (id.isEmpty()) continue
-            out += ModelEntry(id, ContextWindow.parseHint(item) ?: 0)
+            out += ModelEntry(
+                id,
+                ContextWindow.parseHint(item) ?: 0,
+                ReasoningOptions.parseModel(item),
+            )
         }
         return out
     }
@@ -306,7 +318,11 @@ object LlmApi {
             val item = data.optJSONObject(i) ?: continue
             val id = item.optString("id").trim()
             if (id.isEmpty()) continue
-            out += ModelEntry(id, ContextWindow.parseHint(item) ?: 0)
+            out += ModelEntry(
+                id,
+                ContextWindow.parseHint(item) ?: 0,
+                ReasoningOptions.parseModel(item),
+            )
         }
         return out
     }
@@ -323,7 +339,11 @@ object LlmApi {
             val canGenerate = methods == null ||
                 (0 until methods.length()).any { methods.optString(it) == "generateContent" }
             if (name.isNotEmpty() && canGenerate) {
-                out += ModelEntry(name, ContextWindow.parseHint(item) ?: 0)
+                out += ModelEntry(
+                    name,
+                    ContextWindow.parseHint(item) ?: 0,
+                    ReasoningOptions.parseModel(item),
+                )
             }
             if (out.size >= 200) break
         }
@@ -805,25 +825,18 @@ object LlmApi {
                             "thinking",
                             JSONObject().put(
                                 "type",
-                                if (reasoning == ReasoningLevel.OFF) "disabled" else "enabled",
+                                if (reasoning.isOff) "disabled" else "enabled",
                             ),
                         )
-                        if (reasoning != ReasoningLevel.OFF) {
-                            put(
-                                "reasoning_effort",
-                                if (reasoning == ReasoningLevel.LOW) "low" else "high",
-                            )
+                        if (!reasoning.isOff) {
+                            put("reasoning_effort", reasoning.effortValue)
                         }
                     }
-                    ProviderKind.NVIDIA -> if (reasoning != ReasoningLevel.OFF) {
-                        // Часть NIM-моделей не принимает medium.
-                        put(
-                            "reasoning_effort",
-                            if (reasoning == ReasoningLevel.MEDIUM) "high" else reasoning.id,
-                        )
+                    ProviderKind.NVIDIA -> if (!reasoning.isOff) {
+                        put("reasoning_effort", reasoning.effortValue)
                     }
-                    else -> if (reasoning != ReasoningLevel.OFF) {
-                        put("reasoning_effort", reasoning.id)
+                    else -> if (!reasoning.isOff) {
+                        put("reasoning_effort", reasoning.effortValue)
                     }
                 }
             }
@@ -868,11 +881,13 @@ object LlmApi {
         val normalized = ensureUserEdges(chat)
         val body = JSONObject().apply {
             put("model", model)
-            val budget = when (reasoning) {
-                ReasoningLevel.LOW -> 1024
-                ReasoningLevel.MEDIUM -> 4096
-                ReasoningLevel.HIGH -> 8192
-                else -> 0
+            val budget = when (reasoning?.rank ?: 0) {
+                0 -> 0
+                1, 2 -> 1024
+                3 -> 4096
+                4 -> 8192
+                5 -> 16384
+                else -> 32768
             }
             val id = model.lowercase()
             val adaptive = id.contains("4-7") || id.contains("4-8") ||
@@ -972,16 +987,19 @@ object LlmApi {
                         val thinking = JSONObject()
                         when {
                             isGemini3 -> {
-                                if (reasoning != ReasoningLevel.OFF) {
-                                    thinking.put("thinkingLevel", reasoning.id)
+                                if (!reasoning.isOff) {
+                                    thinking.put(
+                                        "thinkingLevel",
+                                        if (reasoning.id == "on") "medium" else reasoning.id,
+                                    )
                                     extra = 4096
                                 }
                             }
                             is25Pro -> {
-                                if (reasoning != ReasoningLevel.OFF) {
-                                    val budget = when (reasoning) {
-                                        ReasoningLevel.LOW -> 1024
-                                        ReasoningLevel.MEDIUM -> 8192
+                                if (!reasoning.isOff) {
+                                    val budget = when {
+                                        reasoning.rank <= 2 -> 1024
+                                        reasoning.rank == 3 -> 8192
                                         else -> 32768
                                     }
                                     thinking.put("thinkingBudget", budget)
@@ -989,10 +1007,10 @@ object LlmApi {
                                 }
                             }
                             else -> {
-                                val budget = when (reasoning) {
-                                    ReasoningLevel.OFF -> 0
-                                    ReasoningLevel.LOW -> 1024
-                                    ReasoningLevel.MEDIUM -> 8192
+                                val budget = when (reasoning.rank) {
+                                    0 -> 0
+                                    1, 2 -> 1024
+                                    3 -> 8192
                                     else -> 24576
                                 }
                                 thinking.put("thinkingBudget", budget)
@@ -1000,7 +1018,7 @@ object LlmApi {
                             }
                         }
                         if (thinking.length() > 0) {
-                            if (reasoning != ReasoningLevel.OFF) {
+                            if (!reasoning.isOff) {
                                 thinking.put("includeThoughts", true)
                             }
                             put("thinkingConfig", thinking)

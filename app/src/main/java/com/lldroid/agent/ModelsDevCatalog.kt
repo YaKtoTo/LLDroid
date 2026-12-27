@@ -28,12 +28,15 @@ internal object ModelsDevCatalog {
     private const val TAG = "LLDroid"
     private const val ASSET_NAME = "models_dev_contexts.json"
     private const val CACHE_FILE = "models_dev_contexts.json"
+    private const val REASONING_ASSET = "models_dev_reasoning.json"
+    private const val REASONING_CACHE_FILE = "models_dev_reasoning.json"
     private const val CACHE_AT_FILE = "models_dev_contexts.at"
     private const val CATALOG_URL = "https://models.dev/api.json"
     private const val REFRESH_TTL_MS = 24 * 60 * 60 * 1000L
     private const val RETRY_MIN_MS = 2 * 60 * 1000L
 
     @Volatile private var contexts: Map<String, Int> = emptyMap()
+    @Volatile private var reasoning: Map<String, ReasoningOptions> = emptyMap()
     @Volatile private var loaded = false
     @Volatile private var appContext: Context? = null
     @Volatile private var refreshing = false
@@ -52,6 +55,7 @@ internal object ModelsDevCatalog {
             synchronized(this) {
                 if (!loaded) {
                     contexts = loadBundled(ctx)
+                    reasoning = loadBundledReasoning(ctx)
                     loaded = true
                 }
             }
@@ -65,11 +69,23 @@ internal object ModelsDevCatalog {
         } catch (e: Exception) {
             Log.w(TAG, "models.dev cache load failed: ${e.message}")
         }
+        try {
+            val cache = File(ctx.filesDir, REASONING_CACHE_FILE)
+            if (cache.exists() && cache.length() > 0) {
+                val parsed = parseReasoningMap(cache.readText())
+                if (parsed.isNotEmpty()) reasoning = parsed
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "models.dev reasoning cache load failed: ${e.message}")
+        }
         refreshIfStale()
     }
 
     fun contextFor(provider: ProviderConfig, model: String): Int? =
         lookup(contexts, provider, model)
+
+    fun reasoningFor(provider: ProviderConfig, model: String): ReasoningOptions? =
+        lookupReasoning(reasoning, provider, model)
 
     /** Поиск окна в компактной карте `provider|model -> context`. */
     internal fun lookup(
@@ -105,6 +121,38 @@ internal object ModelsDevCatalog {
 
     private fun direct(map: Map<String, Int>, pid: String, model: String): Int? =
         map["$pid|$model"] ?: map["$pid|${model.removePrefix("models/")}"]
+
+    /** Поиск reasoning-опций по тем же правилам, что и окно контекста. */
+    internal fun lookupReasoning(
+        map: Map<String, ReasoningOptions>,
+        provider: ProviderConfig,
+        model: String,
+    ): ReasoningOptions? {
+        val m = model.trim()
+        if (m.isEmpty() || map.isEmpty()) return null
+        val pid = catalogProviderId(provider)
+        map["$pid|$m"]?.let { return it }
+        map["$pid|${m.removePrefix("models/")}"]?.let { return it }
+        if (!m.contains('/')) {
+            val matches = map.entries
+                .filter { (k, _) ->
+                    k.startsWith("$pid|") &&
+                        k.substringAfter('|').substringAfterLast('/').equals(m, ignoreCase = true)
+                }
+                .map { it.value }
+                .distinct()
+            if (matches.size == 1) return matches.single()
+        }
+        if (provider.kind == ProviderKind.CUSTOM_OPENAI) {
+            val matches = map.entries
+                .filter { (k, _) -> k.substringAfter('|') == m }
+                .map { it.value }
+                .distinct()
+            if (matches.size == 1) return matches.single()
+            map["nvidia|$m"]?.let { return it }
+        }
+        return null
+    }
 
     internal fun catalogProviderId(provider: ProviderConfig): String = when (provider.kind) {
         ProviderKind.GEMINI -> "google"
@@ -160,6 +208,51 @@ internal object ModelsDevCatalog {
         return out
     }
 
+    /** Разбор reasoning-уровней (`reasoning_options`) из models.dev `/api.json`. */
+    internal fun parseModelsDevReasoning(json: String): Map<String, ReasoningOptions> {
+        val root = try {
+            JSONObject(json)
+        } catch (_: Exception) {
+            return emptyMap()
+        }
+        val out = HashMap<String, ReasoningOptions>(12_000)
+        val providers = root.keys()
+        while (providers.hasNext()) {
+            val pid = providers.next()
+            val provider = root.optJSONObject(pid) ?: continue
+            val models = provider.optJSONObject("models") ?: continue
+            val modelKeys = models.keys()
+            while (modelKeys.hasNext()) {
+                val mid = modelKeys.next()
+                val model = models.optJSONObject(mid) ?: continue
+                val options = ReasoningOptions.parseModel(model) ?: continue
+                out["$pid|$mid"] = options
+            }
+        }
+        return out
+    }
+
+    internal fun parseReasoningMap(text: String): Map<String, ReasoningOptions> {
+        val obj = try {
+            JSONObject(text)
+        } catch (_: Exception) {
+            return emptyMap()
+        }
+        val out = HashMap<String, ReasoningOptions>(obj.length().coerceAtLeast(16))
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = obj.optJSONObject(key) ?: continue
+            ReasoningOptions.fromCompactJson(value)?.let { out[key] = it }
+        }
+        return out
+    }
+
+    private fun reasoningToCompact(map: Map<String, ReasoningOptions>): JSONObject =
+        JSONObject().apply {
+            map.forEach { (key, value) -> put(key, value.toCompactJson()) }
+        }
+
     fun refreshIfStale(force: Boolean = false) {
         val ctx = appContext ?: return
         val now = System.currentTimeMillis()
@@ -188,6 +281,7 @@ internal object ModelsDevCatalog {
                     response.body?.string() ?: ""
                 }
                 val parsed = parseModelsDevApi(body)
+                val parsedReasoning = parseModelsDevReasoning(body)
                 if (parsed.isNotEmpty()) {
                     val compact = JSONObject()
                     parsed.forEach { (key, value) -> compact.put(key, value) }
@@ -198,9 +292,22 @@ internal object ModelsDevCatalog {
                         target.writeText(compact.toString())
                         tmp.delete()
                     }
+                    val reasoningText = reasoningToCompact(parsedReasoning).toString()
+                    val rtmp = File(ctx.filesDir, "$REASONING_CACHE_FILE.tmp")
+                    rtmp.writeText(reasoningText)
+                    val rtarget = File(ctx.filesDir, REASONING_CACHE_FILE)
+                    if (!rtmp.renameTo(rtarget)) {
+                        rtarget.writeText(reasoningText)
+                        rtmp.delete()
+                    }
                     File(ctx.filesDir, CACHE_AT_FILE).writeText(now.toString())
                     contexts = parsed
-                    Log.d(TAG, "models.dev catalog updated: ${parsed.size} entries")
+                    if (parsedReasoning.isNotEmpty()) reasoning = parsedReasoning
+                    Log.d(
+                        TAG,
+                        "models.dev catalog updated: ${parsed.size} contexts, " +
+                            "${parsedReasoning.size} reasoning entries",
+                    )
                     Handler(Looper.getMainLooper()).post {
                         try {
                             AgentSession.refreshContextUsage()
@@ -220,6 +327,13 @@ internal object ModelsDevCatalog {
         ctx.assets.open(ASSET_NAME).bufferedReader().use { parseContextMap(it.readText()) }
     } catch (e: Exception) {
         Log.w(TAG, "models.dev bundled catalog load failed: ${e.message}")
+        emptyMap()
+    }
+
+    private fun loadBundledReasoning(ctx: Context): Map<String, ReasoningOptions> = try {
+        ctx.assets.open(REASONING_ASSET).bufferedReader().use { parseReasoningMap(it.readText()) }
+    } catch (e: Exception) {
+        Log.w(TAG, "models.dev bundled reasoning load failed: ${e.message}")
         emptyMap()
     }
 }

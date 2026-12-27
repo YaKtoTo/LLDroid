@@ -371,7 +371,7 @@ fun V4ChatScreen(
                         SettingsManager.setModel(target, id)
                         provider = target
                         model = id
-                        reasoning = SettingsManager.reasoningLevel
+                        reasoning = SettingsManager.normalizeReasoningLevel(target, id)
                         AgentSession.refreshContextUsage()
                         Toast.makeText(ctx, "${target.label} · $id", Toast.LENGTH_SHORT).show()
                     }
@@ -887,6 +887,7 @@ fun V4ChatScreen(
                         onSelectModel = { id ->
                             SettingsManager.setModel(provider, id)
                             model = id
+                            reasoning = SettingsManager.normalizeReasoningLevel(provider, id)
                             AgentSession.refreshContextUsage()
                             activeSheet = null
                         },
@@ -895,7 +896,7 @@ fun V4ChatScreen(
                             SettingsManager.setModel(nextProvider, id)
                             provider = nextProvider
                             model = id
-                            reasoning = SettingsManager.reasoningLevel
+                            reasoning = SettingsManager.normalizeReasoningLevel(nextProvider, id)
                             AgentSession.refreshContextUsage()
                             activeSheet = null
                         },

@@ -82,6 +82,9 @@ fun V4ModelSheetContent(
         SettingsManager.providers().filter { it.id != provider.id }
     }
     var currentModels by remember(provider.id) { mutableStateOf(SettingsManager.models(provider.id)) }
+    var reasoningOptions by remember(provider.id, model) {
+        mutableStateOf(SettingsManager.reasoningOptions(provider, model))
+    }
     var loadingCurrent by remember(provider.id) { mutableStateOf(false) }
     var currentError by remember(provider.id) { mutableStateOf("") }
     var otherModels by remember(provider.id) {
@@ -113,6 +116,7 @@ fun V4ModelSheetContent(
                 } else {
                     SettingsManager.setModels(provider.id, list)
                     currentModels = SettingsManager.models(provider.id)
+                    reasoningOptions = SettingsManager.reasoningOptions(provider, model)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -339,14 +343,23 @@ fun V4ModelSheetContent(
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             V4SectionLabel(AppText.t("Рассуждения"))
-            if (ModelSupport.supportsReasoning(provider, model)) {
-                V4Segment(
-                    options = ReasoningLevel.entries.map { AppText.t(it.label) },
-                    selectedIndex = ReasoningLevel.entries.indexOf(reasoning).coerceAtLeast(0),
-                    onSelect = { index ->
-                        ReasoningLevel.entries.getOrNull(index)?.let(onReasoningChange)
-                    },
-                )
+            if (reasoningOptions.supported) {
+                val levels = reasoningOptions.levels
+                val active = reasoningOptions.normalize(reasoning)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    levels.forEach { level ->
+                        V4ModelChip(
+                            title = AppText.t(level.label),
+                            selected = level.id == active.id ||
+                                (level.isOff && active.isOff),
+                            onClick = { onReasoningChange(level) },
+                        )
+                    }
+                }
             } else {
                 V4Caption(AppText.t("Модель не поддерживает рассуждения"))
             }

@@ -281,10 +281,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 // Сеть/провайдер недоступны — остаётся семейная эвристика.
             }
             contextLimitTokens = ContextWindow.resolve(runProvider, runModel)
-            compactOutputReserve = when (SettingsManager.reasoningLevel) {
-                ReasoningLevel.OFF, ReasoningLevel.LOW -> 4096
-                ReasoningLevel.MEDIUM -> 8192
-                ReasoningLevel.HIGH -> 12288
+            compactOutputReserve = when (SettingsManager.reasoningLevel.rank) {
+                0, 1, 2 -> 4096
+                3 -> 8192
+                else -> 12288
             }
             compactTriggerTokens = TokenBudget.compactTrigger(
                 contextLimitTokens,
@@ -3595,11 +3595,11 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 AppText.t("Модель не выбрана. Откройте Настройки → API и выберите модель."),
             )
         }
-        val effectiveMaxTokens = when (reasoningLevel) {
-            ReasoningLevel.OFF -> maxTokens
-            ReasoningLevel.LOW -> maxOf(maxTokens, 4096)
-            ReasoningLevel.MEDIUM -> maxOf(maxTokens, 8192)
-            ReasoningLevel.HIGH -> maxOf(maxTokens, 12288)
+        val effectiveMaxTokens = when (reasoningLevel.rank) {
+            0 -> maxTokens
+            1, 2 -> maxOf(maxTokens, 4096)
+            3 -> maxOf(maxTokens, 8192)
+            else -> maxOf(maxTokens, 12288)
         }
         val requestMessages = if (image != null && VisionTools.nativeImageSupported()) {
             val base64 = android.util.Base64.encodeToString(

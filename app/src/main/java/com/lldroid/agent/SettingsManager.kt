@@ -33,6 +33,7 @@ object SettingsManager {
     private const val KEY_MEMORY_ENABLED = "memory_enabled"
     private const val KEY_ALLOW_LOCAL_WEB = "allow_local_web"
     private const val KEY_REASONING_LEVEL = "reasoning_level"
+    private const val KEY_REASONING_OPTIONS_PREFIX = "reasoning_options_"
     private const val KEY_MCP_SERVERS_JSON = "mcp_servers_json"
 
     const val MIN_ACTION_LIMIT = 10
@@ -134,6 +135,62 @@ object SettingsManager {
         set(value) {
             if (isInitialized) prefs.edit().putString(KEY_REASONING_LEVEL, value.id).apply()
         }
+
+    private fun reasoningOptionsKey(providerId: String, model: String): String =
+        KEY_REASONING_OPTIONS_PREFIX + providerId + "|" + model
+
+    /** Сохраняет reasoning-опции, полученные из API провайдера (/models). */
+    fun setReasoningOptions(providerId: String, model: String, options: ReasoningOptions?) {
+        if (!isInitialized || model.isBlank()) return
+        val key = reasoningOptionsKey(providerId, model)
+        val editor = prefs.edit()
+        if (options == null) {
+            editor.remove(key)
+        } else {
+            editor.putString(key, options.toCompactJson().toString())
+        }
+        editor.apply()
+    }
+
+    fun savedReasoningOptions(providerId: String, model: String): ReasoningOptions? {
+        if (!isInitialized || model.isBlank()) return null
+        return try {
+            ReasoningOptions.parseSaved(
+                prefs.getString(reasoningOptionsKey(providerId, model), null),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Уровни рассуждений конкретной модели: из `/models` провайдера, затем из
+     * models.dev, затем семейная эвристика. Для не поддерживающих моделей —
+     * только [ReasoningLevel.OFF].
+     */
+    fun reasoningOptions(provider: ProviderConfig, model: String): ReasoningOptions {
+        if (model.isBlank()) return ReasoningOptions.UNSUPPORTED
+        savedReasoningOptions(provider.id, model)?.let { return it }
+        ModelsDevCatalog.reasoningFor(provider, model)?.let { return it }
+        return if (ModelSupport.supportsReasoning(provider, model)) {
+            ReasoningOptions.DEFAULT
+        } else {
+            ReasoningOptions.UNSUPPORTED
+        }
+    }
+
+    /** Приводит выбранный уровень к допустимому для модели и сохраняет при изменении. */
+    fun normalizeReasoningLevel(provider: ProviderConfig, model: String): ReasoningLevel {
+        val options = reasoningOptions(provider, model)
+        val current = reasoningLevel
+        val normalized = if (!options.supported) {
+            ReasoningLevel.OFF
+        } else {
+            options.normalize(current)
+        }
+        if (normalized.id != current.id) reasoningLevel = normalized
+        return normalized
+    }
 
     /** JSON-конфиг MCP-серверов клиента (см. McpConfigCodec). */
     var mcpServersJson: String
@@ -383,7 +440,10 @@ object SettingsManager {
             .remove(KEY_MODELS_PREFIX + id)
             .remove(KEY_MODELS_FETCHED_PREFIX + id)
         prefs.all.keys
-            .filter { it.startsWith(KEY_CONTEXT_PREFIX + id + "|") }
+            .filter {
+                it.startsWith(KEY_CONTEXT_PREFIX + id + "|") ||
+                    it.startsWith(KEY_REASONING_OPTIONS_PREFIX + id + "|")
+            }
             .forEach { editor.remove(it) }
         if (providerId == id) {
             editor.putString(KEY_LLM_PROVIDER, LlmProvider.DEEPSEEK.id)

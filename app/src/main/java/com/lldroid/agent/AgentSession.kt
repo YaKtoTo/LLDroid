@@ -207,10 +207,10 @@ object AgentSession {
         val provider = SettingsManager.activeProvider()
         val model = SettingsManager.model(provider)
         val limit = ContextWindow.resolve(provider, model)
-        val reserve = when (SettingsManager.reasoningLevel) {
-            ReasoningLevel.OFF, ReasoningLevel.LOW -> 4096
-            ReasoningLevel.MEDIUM -> 8192
-            ReasoningLevel.HIGH -> 12288
+        val reserve = when (SettingsManager.reasoningLevel.rank) {
+            0, 1, 2 -> 4096
+            3 -> 8192
+            else -> 12288
         }
         val trigger = TokenBudget.compactTrigger(limit, reserve)
         val history = historyForLlm()
