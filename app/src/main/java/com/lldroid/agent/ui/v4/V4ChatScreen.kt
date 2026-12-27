@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -485,6 +486,12 @@ fun V4ChatScreen(
     val imeBottom = WindowInsets.ime.getBottom(density)
     val navBottom = WindowInsets.navigationBars.getBottom(density)
     val bottomInset = with(density) { maxOf(imeBottom, navBottom).toDp() }
+    val topInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+    val listTopPad = topInset + 86.dp +
+        (if (!serviceReady) 82.dp else 0.dp) +
+        (if (searchOpen) 60.dp else 0.dp) +
+        (if (selectionMode) 60.dp else 0.dp)
+    val listBottomPad = bottomInset + 104.dp
     val pendingCheckpoint = RunCheckpointStore.pending
     val activeAgent = if (isRunning) {
         visibleMessages.lastOrNull { it.role == ChatRole.AGENT && it.status == MessageStatus.RUNNING }
@@ -507,141 +514,7 @@ fun V4ChatScreen(
                     .v4Background(),
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = bottomInset),
-                ) {
-                    // Лента заканчивается над композером (64dp + 22dp), а не уходит
-                    // под него: композер и капсула лежат в этом же Box.
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = 86.dp),
-                    ) {
-                Spacer(Modifier.statusBarsPadding().height(78.dp))
-                if (searchOpen) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        V4SearchBox(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = AppText.t("Поиск…"),
-                            trailing = {
-                                if (searchTerm.isNotEmpty()) {
-                                    Text(
-                                        text = if (searchHits.isEmpty()) {
-                                            AppText.t("Нет совпадений")
-                                        } else {
-                                            "${hitPosition + 1}/${searchHits.size}"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = V4Colors.OnFaint,
-                                        modifier = Modifier.padding(horizontal = 4.dp),
-                                    )
-                                }
-                                SearchNavButton(
-                                    label = "↑",
-                                    enabled = searchHits.isNotEmpty(),
-                                    description = AppText.t("Навигация по совпадениям"),
-                                    onClick = { stepSearch(-1) },
-                                )
-                                SearchNavButton(
-                                    label = "↓",
-                                    enabled = searchHits.isNotEmpty(),
-                                    description = AppText.t("Навигация по совпадениям"),
-                                    onClick = { stepSearch(1) },
-                                )
-                                V4IconButton(
-                                    icon = V4Icons.Close,
-                                    contentDescription = AppText.t("Закрыть"),
-                                    onClick = {
-                                        searchOpen = false
-                                        searchQuery = ""
-                                    },
-                                    tint = V4Colors.OnFaint,
-                                    size = 36.dp,
-                                    iconSize = 16.dp,
-                                )
-                            },
-                        )
-                    }
-                }
-                if (selectionMode) {
-                    val barShape = RoundedCornerShape(20.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
-                            .clip(barShape)
-                            .background(accent.primary.copy(alpha = 0.10f))
-                            .border(1.dp, accent.primary.copy(alpha = 0.22f), barShape)
-                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = AppText.f("Выбрано: {0}", selectedIds.size),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = V4Colors.On,
-                            modifier = Modifier.weight(1f),
-                        )
-                        SelectionAction(
-                            text = AppText.t("Копировать"),
-                            enabled = selectedIds.isNotEmpty(),
-                            onClick = {
-                                val text = AgentSession.messages
-                                    .filter { it.id in selectedIds }
-                                    .map { it.plainText() }
-                                    .filter { it.isNotBlank() }
-                                    .joinToString("\n\n---\n\n")
-                                if (text.isNotBlank()) {
-                                    val clipboard = ctx.getSystemService(
-                                        Context.CLIPBOARD_SERVICE,
-                                    ) as ClipboardManager
-                                    clipboard.setPrimaryClip(
-                                        ClipData.newPlainText("LLDroid", text),
-                                    )
-                                    Toast.makeText(
-                                        ctx,
-                                        AppText.t("Скопировано"),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                        )
-                        SelectionAction(
-                            text = AppText.t("Удалить"),
-                            enabled = selectedIds.isNotEmpty() && !isRunning,
-                            color = V4Colors.Error,
-                            onClick = { confirmDeleteSelection = true },
-                        )
-                        SelectionAction(
-                            text = AppText.t("Отмена"),
-                            enabled = true,
-                            onClick = {
-                                selectionMode = false
-                                selectedIds.clear()
-                            },
-                        )
-                    }
-                }
-                if (!serviceReady) {
-                    V4InlineBanner(
-                        icon = V4Icons.Access,
-                        title = AppText.t("Включить сервис доступности"),
-                        subtitle = AppText.t("Служба специальных возможностей не запущена"),
-                        onClick = onEnableAccessibility,
-                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     AnimatedContent(
                         targetState = isEmpty,
@@ -668,9 +541,10 @@ fun V4ChatScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     state = listState,
                                     contentPadding = PaddingValues(
-                                        start = 20.dp,
-                                        end = 20.dp,
-                                        bottom = 16.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = listTopPad,
+                                        bottom = listBottomPad,
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(16.dp),
                                 ) {
@@ -808,7 +682,7 @@ fun V4ChatScreen(
                                         },
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
-                                            .padding(end = 20.dp, bottom = 4.dp),
+                                            .padding(end = 16.dp, bottom = bottomInset + 98.dp),
                                     )
                                 }
                             }
@@ -816,8 +690,6 @@ fun V4ChatScreen(
                     }
                 }
             }
-            }
-        }
 
         // Стеклянные слои поверх захваченного фона.
         Box(
@@ -838,15 +710,143 @@ fun V4ChatScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 4.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp),
             )
 
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 72.dp),
+            ) {
+                if (searchOpen) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        V4SearchBox(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = AppText.t("Поиск…"),
+                            trailing = {
+                                if (searchTerm.isNotEmpty()) {
+                                    Text(
+                                        text = if (searchHits.isEmpty()) {
+                                            AppText.t("Нет совпадений")
+                                        } else {
+                                            "${hitPosition + 1}/${searchHits.size}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = V4Colors.OnFaint,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    )
+                                }
+                                SearchNavButton(
+                                    label = "↑",
+                                    enabled = searchHits.isNotEmpty(),
+                                    description = AppText.t("Навигация по совпадениям"),
+                                    onClick = { stepSearch(-1) },
+                                )
+                                SearchNavButton(
+                                    label = "↓",
+                                    enabled = searchHits.isNotEmpty(),
+                                    description = AppText.t("Навигация по совпадениям"),
+                                    onClick = { stepSearch(1) },
+                                )
+                                V4IconButton(
+                                    icon = V4Icons.Close,
+                                    contentDescription = AppText.t("Закрыть"),
+                                    onClick = {
+                                        searchOpen = false
+                                        searchQuery = ""
+                                    },
+                                    tint = V4Colors.OnFaint,
+                                    size = 36.dp,
+                                    iconSize = 16.dp,
+                                )
+                            },
+                        )
+                    }
+                }
+                if (selectionMode) {
+                    val barShape = RoundedCornerShape(20.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                            .clip(barShape)
+                            .background(accent.primary.copy(alpha = 0.10f))
+                            .border(1.dp, accent.primary.copy(alpha = 0.22f), barShape)
+                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = AppText.f("Выбрано: {0}", selectedIds.size),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = V4Colors.On,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SelectionAction(
+                            text = AppText.t("Копировать"),
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = {
+                                val text = AgentSession.messages
+                                    .filter { it.id in selectedIds }
+                                    .map { it.plainText() }
+                                    .filter { it.isNotBlank() }
+                                    .joinToString("\n\n---\n\n")
+                                if (text.isNotBlank()) {
+                                    val clipboard = ctx.getSystemService(
+                                        Context.CLIPBOARD_SERVICE,
+                                    ) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("LLDroid", text),
+                                    )
+                                    Toast.makeText(
+                                        ctx,
+                                        AppText.t("Скопировано"),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                        SelectionAction(
+                            text = AppText.t("Удалить"),
+                            enabled = selectedIds.isNotEmpty() && !isRunning,
+                            color = V4Colors.Error,
+                            onClick = { confirmDeleteSelection = true },
+                        )
+                        SelectionAction(
+                            text = AppText.t("Отмена"),
+                            enabled = true,
+                            onClick = {
+                                selectionMode = false
+                                selectedIds.clear()
+                            },
+                        )
+                    }
+                }
+                if (!serviceReady) {
+                    V4InlineBanner(
+                        icon = V4Icons.Access,
+                        title = AppText.t("Включить сервис доступности"),
+                        subtitle = AppText.t("Служба специальных возможностей не запущена"),
+                        onClick = onEnableAccessibility,
+                        glass = true,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
+            }
             // Композер с матовым стеклом.
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 22.dp),
             ) {
                 if (pendingAttachments.isNotEmpty() && !isRunning) {
                     V4PendingAttachmentsRow(
@@ -1103,8 +1103,7 @@ private fun V4Capsule(
                 modifier = Modifier
                     .height(48.dp)
                     .clip(clusterShape)
-                    .background(accent.primary.copy(alpha = 0.12f))
-                    .border(1.dp, accent.primary.copy(alpha = 0.20f), clusterShape),
+                    .background(accent.primary.copy(alpha = 0.10f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
@@ -1139,7 +1138,7 @@ private fun V4Capsule(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(48.dp)
+                        .height(24.dp)
                         .background(accent.primary.copy(alpha = 0.16f)),
                 )
                 Box(
@@ -1179,7 +1178,7 @@ private fun V4EmptyChat(
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = 120.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 104.dp, bottom = 120.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -1552,15 +1551,23 @@ private fun V4InlineBanner(
     subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    glass: Boolean = false,
 ) {
     val accent = LocalV4Accent.current
     val shape = RoundedCornerShape(V4Radius.Card)
-    Row(
-        modifier = modifier
+    val surface = if (glass) {
+        modifier
+            .fillMaxWidth()
+            .v4Glass(radius = V4Radius.Card)
+    } else {
+        modifier
             .fillMaxWidth()
             .clip(shape)
             .background(accent.primary.copy(alpha = 0.07f))
             .border(1.dp, accent.primary.copy(alpha = 0.20f), shape)
+    }
+    Row(
+        modifier = surface
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

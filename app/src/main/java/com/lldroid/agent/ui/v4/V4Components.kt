@@ -1158,14 +1158,14 @@ fun V4Page(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 content = content,
             )
             if (footer != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 22.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 22.dp),
                 ) {
                     footer()
                 }

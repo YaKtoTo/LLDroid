@@ -3,6 +3,8 @@ package com.lldroid.agent.ui.v4
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.ContentObserver
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -426,7 +429,7 @@ fun rememberV4Backdrop(): V4Backdrop {
 fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val blurPx = with(density) { 20.dp.toPx() }
+    val blurPx = with(density) { 7.dp.toPx() }
     return this
         .onGloballyPositioned { coords ->
             backdrop.positionInRoot = coords.positionInRoot()
@@ -456,9 +459,67 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
 }
 
 /**
- * Настоящее «жидкое стекло» v4: размытый backdrop (Android 12+ RenderEffect),
- * затем тонировка, блики, акцентная подсветка, внутренняя обводка и верхний
- * specular. На старых API и без захваченного фона — плотная матовая база.
+ * AGSL-шейдер «жидкого стекла» в духе Apple Liquid Glass: преломляет фон у
+ * кромки (линза), даёт хроматическое расщепление, лёгкое усиление насыщенности,
+ * внутреннее затемнение и яркий specular-ободок по контуру.
+ */
+private const val LIQUID_GLASS_AGSL = """
+uniform shader content;
+uniform float2 resolution;
+uniform float2 elementOrigin;
+uniform float2 elementSize;
+uniform float cornerRadius;
+uniform float edgeBand;
+uniform float refraction;
+uniform float chromatic;
+uniform float rimStrength;
+
+half4 main(float2 fragCoord) {
+    float2 center = elementOrigin + elementSize * 0.5;
+    float2 halfSize = elementSize * 0.5;
+    float2 q = abs(fragCoord - center) - (halfSize - float2(cornerRadius, cornerRadius));
+    float sdf = length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - cornerRadius;
+    float inside = max(-sdf, 0.0);
+    float band = 1.0 - smoothstep(0.0, edgeBand, inside);
+    float strength = band * band * band;
+
+    float2 n;
+    if (q.x > 0.0 || q.y > 0.0) {
+        float2 m = max(q, float2(0.0, 0.0));
+        n = (m / max(length(m), 0.0001)) * sign(fragCoord - center);
+    } else if (q.x > q.y) {
+        n = float2(sign(fragCoord.x - center.x), 0.0);
+    } else {
+        n = float2(0.0, sign(fragCoord.y - center.y));
+    }
+
+    // Капля-линза: лёгкое увеличение по всей площади + сильное преломление у кромки,
+    // чтобы прямоугольники и текст под стеклом заметно искажались.
+    float2 uv = center + (fragCoord - center) * 0.91;
+    uv = uv - n * (strength * edgeBand * refraction);
+    float2 clamped = clamp(uv, float2(0.0, 0.0), resolution);
+    float ca = chromatic * band * band;
+    half4 cr = content.eval(clamped + n * ca);
+    half4 cg = content.eval(clamped);
+    half4 cb = content.eval(clamped - n * ca);
+    float3 rgb = float3(cr.r, cg.g, cb.b);
+    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    rgb = mix(float3(luma, luma, luma), rgb, 1.18);
+
+    float rim = 1.0 - smoothstep(0.0, edgeBand * 0.22, inside);
+    float topness = 1.0 - clamp((fragCoord.y - (center.y - halfSize.y)) / max(elementSize.y, 1.0), 0.0, 1.0);
+    rgb += rim * rimStrength * (0.35 + 0.65 * topness);
+    float inner = smoothstep(edgeBand * 0.06, edgeBand * 0.22, inside)
+        * (1.0 - smoothstep(edgeBand * 0.22, edgeBand * 0.5, inside));
+    rgb *= 1.0 - inner * 0.12;
+    return half4(rgb, 1.0);
+}
+"""
+
+/**
+ * «Жидкое стекло» v4: размытый и преломлённый фон (AGSL RuntimeShader на
+ * Android 13+, RenderEffect blur на Android 12+), лёгкая тонировка и одна
+ * тонкая скруглённая обводка без прямых «двойных» линий.
  */
 @Composable
 fun Modifier.v4Glass(
@@ -469,82 +530,109 @@ fun Modifier.v4Glass(
     val backdrop = LocalV4Backdrop.current
     val shape = RoundedCornerShape(radius)
     var position by remember { mutableStateOf(Offset.Zero) }
+    val gfx = LocalGraphicsContext.current
+    val glassLayer = remember(gfx) { gfx.createGraphicsLayer() }
+    DisposableEffect(gfx, glassLayer) {
+        onDispose { gfx.releaseGraphicsLayer(glassLayer) }
+    }
+    val lensShader = remember {
+        if (Build.VERSION.SDK_INT >= 33) {
+            runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val marginPx = with(density) { 32.dp.toPx() }
+    val edgeBandPx = with(density) { 28.dp.toPx() }
+    val radiusPx = with(density) { radius.toPx() }
     return this
         .onGloballyPositioned { coords -> position = coords.positionInRoot() }
         .shadow(
-            elevation = 18.dp,
+            elevation = 14.dp,
             shape = shape,
             clip = false,
-            ambientColor = Color.Black.copy(alpha = 0.42f),
-            spotColor = Color.Black.copy(alpha = 0.42f),
+            ambientColor = Color.Black.copy(alpha = 0.32f),
+            spotColor = Color.Black.copy(alpha = 0.32f),
         )
         .clip(shape)
         .drawBehind {
-            val corner = CornerRadius(radius.toPx(), radius.toPx())
+            val corner = CornerRadius(radiusPx, radiusPx)
             var liquid = false
             if (backdrop != null && Build.VERSION.SDK_INT >= 31) {
-                liquid = try {
-                    if (backdrop.layer.size.width <= 0) {
-                        false
-                    } else {
-                        translate(
-                            left = backdrop.positionInRoot.x - position.x,
-                            top = backdrop.positionInRoot.y - position.y,
-                        ) {
-                            drawLayer(backdrop.blurredLayer)
+                try {
+                    if (backdrop.layer.size.width > 0) {
+                        if (lensShader != null && Build.VERSION.SDK_INT >= 33) {
+                            val w = size.width
+                            val h = size.height
+                            val lw = (w + marginPx * 2f).toInt().coerceAtLeast(1)
+                            val lh = (h + marginPx * 2f).toInt().coerceAtLeast(1)
+                            lensShader.setFloatUniform("resolution", lw.toFloat(), lh.toFloat())
+                            lensShader.setFloatUniform("elementOrigin", marginPx, marginPx)
+                            lensShader.setFloatUniform("elementSize", w, h)
+                            lensShader.setFloatUniform("cornerRadius", radiusPx)
+                            lensShader.setFloatUniform("edgeBand", edgeBandPx)
+                            lensShader.setFloatUniform("refraction", 0.85f)
+                            lensShader.setFloatUniform("chromatic", 2.4f)
+                            lensShader.setFloatUniform("rimStrength", 0.24f)
+                            glassLayer.renderEffect = RenderEffect
+                                .createRuntimeShaderEffect(lensShader, "content")
+                                .asComposeRenderEffect()
+                            glassLayer.record(density, layoutDirection, IntSize(lw, lh)) {
+                                translate(
+                                    left = backdrop.positionInRoot.x - position.x - marginPx,
+                                    top = backdrop.positionInRoot.y - position.y - marginPx,
+                                ) {
+                                    drawLayer(backdrop.blurredLayer)
+                                }
+                            }
+                            translate(left = -marginPx, top = -marginPx) {
+                                drawLayer(glassLayer)
+                            }
+                            liquid = true
+                        } else {
+                            translate(
+                                left = backdrop.positionInRoot.x - position.x,
+                                top = backdrop.positionInRoot.y - position.y,
+                            ) {
+                                drawLayer(backdrop.blurredLayer)
+                            }
+                            liquid = true
                         }
-                        true
                     }
                 } catch (_: Throwable) {
-                    false
+                    liquid = false
                 }
             }
-            // С размытым фоном база полупрозрачнее (стекло видно), без него —
-            // почти непрозрачная, чтобы текст чата не просвечивал сквозь шторки.
+            // Лёгкая тонировка, чтобы текст под стеклом читался, но просвечивал.
             drawRoundRect(
-                color = if (liquid) Color(17, 21, 28, 150) else Color(17, 21, 28, 252),
+                color = if (liquid) Color(17, 21, 28, 72) else Color(17, 21, 28, 244),
                 cornerRadius = corner,
             )
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.11f),
-                    0.42f to Color.White.copy(alpha = 0.04f),
-                    1f to Color.White.copy(alpha = 0.02f),
+                    0f to Color.White.copy(alpha = 0.065f),
+                    0.45f to Color.White.copy(alpha = 0.02f),
+                    1f to Color.White.copy(alpha = 0.008f),
                 ),
                 cornerRadius = corner,
             )
+            // Цвет стекла: акцентная тонировка, как у цветного «жидкого стекла».
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     listOf(
-                        accent.primary.copy(alpha = 0.10f),
-                        accent.primary.copy(alpha = 0.05f),
+                        accent.primary.copy(alpha = 0.16f),
+                        accent.primary.copy(alpha = 0.08f),
                     ),
                 ),
                 cornerRadius = corner,
             )
             if (focused) {
                 drawRoundRect(
-                    color = accent.primary.copy(alpha = 0.62f),
-                    cornerRadius = corner,
-                    style = Stroke(width = 1.5.dp.toPx()),
-                )
-            } else {
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.14f),
+                    color = accent.primary.copy(alpha = 0.38f),
                     cornerRadius = corner,
                     style = Stroke(width = 1.dp.toPx()),
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(radius.toPx(), 0.75.dp.toPx()),
-                    end = Offset(size.width - radius.toPx(), 0.75.dp.toPx()),
-                    strokeWidth = 1.dp.toPx(),
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.06f),
-                    start = Offset(radius.toPx(), size.height - 0.75.dp.toPx()),
-                    end = Offset(size.width - radius.toPx(), size.height - 0.75.dp.toPx()),
-                    strokeWidth = 1.dp.toPx(),
                 )
             }
         }

@@ -7,12 +7,6 @@ import androidx.compose.runtime.setValue
 enum class AppLanguage(val code: String, val nativeLabel: String) {
     RU("ru", "Русский"),
     EN("en", "English"),
-    ES("es", "Español"),
-    FR("fr", "Français"),
-    DE("de", "Deutsch"),
-    PT("pt", "Português"),
-    ZH("zh", "中文"),
-    JA("ja", "日本語"),
     ;
 
     companion object {
@@ -1590,12 +1584,6 @@ object AppText {
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(
         AppLanguage.EN to EN,
-        AppLanguage.ES to ES,
-        AppLanguage.FR to FR,
-        AppLanguage.DE to DE,
-        AppLanguage.PT to PT,
-        AppLanguage.ZH to ZH,
-        AppLanguage.JA to JA,
     )
 }
 
