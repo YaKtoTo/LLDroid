@@ -483,9 +483,16 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                             shader.setFloatUniform("elementOrigin", margin, margin)
                             shader.setFloatUniform("elementSize", sw.toFloat(), sh.toFloat())
                             shader.setFloatUniform("cornerRadius", slot.radiusPx)
-                            shader.setFloatUniform("edgeBand", slot.edgeBandPx)
-                            shader.setFloatUniform("refraction", 0.20f)
-                            shader.setFloatUniform("rimStrength", 0.05f)
+                            // Фаска не должна перекрывать весь элемент: для
+                            // компактной капсулы берём ~30% её меньшей стороны.
+                            val band = minOf(
+                                slot.edgeBandPx,
+                                minOf(sw.toFloat(), sh.toFloat()) * 0.30f,
+                            )
+                            shader.setFloatUniform("edgeBand", band)
+                            shader.setFloatUniform("refraction", 0.44f)
+                            shader.setFloatUniform("chromatic", 0.7f)
+                            shader.setFloatUniform("rimStrength", 0.08f)
                             shader.setFloatUniform("blurRadius", slot.blurPx)
                             layer.record(IntSize(lw, lh)) {
                                 translate(
@@ -531,6 +538,7 @@ uniform float2 elementSize;
 uniform float cornerRadius;
 uniform float edgeBand;
 uniform float refraction;
+uniform float chromatic;
 uniform float rimStrength;
 uniform float blurRadius;
 
@@ -578,26 +586,34 @@ half4 main(float2 fragCoord) {
 
     // Линза: заметное увеличение по всей площади + сильное преломление на
     // фаске у кромки, чтобы содержимое под стеклом изгибалось по контуру.
-    // Плоское стекло в центре не искажает фон; к кромке пиксели плавно
-    // уходят к центру по нормали. refraction < 0.5, чтобы отображение
-    // оставалось монотонным и буквы не двоились/не заворачивались.
+    // Центр стекла не искажает фон (как в эталонной капле); к самой кромке
+    // пиксели уходят к центру по нормали. refraction < 0.5, поэтому
+    // отображение монотонное — буквы сжимаются/изгибаются у края, но не
+    // дублируются и не заворачиваются.
     float2 uv = fragCoord - n * (slope * bevel * refraction);
     float2 clamped = clamp(uv, float2(0.0, 0.0), resolution);
     half4 base = blurSample(clamped);
-    float3 rgb = float3(float(base.r), float(base.g), float(base.b));
+    float fringe = clamp(slope * slope * slope, 0.0, 1.0) * 0.65;
+    half4 cr = content.eval(clamp(clamped + n * chromatic, float2(0.0, 0.0), resolution));
+    half4 cb = content.eval(clamp(clamped - n * chromatic, float2(0.0, 0.0), resolution));
+    float3 rgb = float3(
+        mix(float(base.r), float(cr.r), fringe),
+        float(base.g),
+        mix(float(base.b), float(cb.b), fringe)
+    );
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    rgb = mix(float3(luma, luma, luma), rgb, 1.06);
+    rgb = mix(float3(luma, luma, luma), rgb, 1.05);
 
     // Деликатный specular: едва заметный ободок, чуть ярче сверху.
     float2 lightDir = normalize(float2(-0.45, -0.9));
     float lit = 0.5 + 0.5 * dot(n, lightDir);
     float rim = 1.0 - smoothstep(0.0, bevel * 0.10, inside);
     float rimSharp = 1.0 - smoothstep(0.0, bevel * 0.035, inside);
-    float spec = rim * rimStrength * (0.18 + 0.82 * lit) + rimSharp * 0.05 * lit;
+    float spec = rim * rimStrength * (0.18 + 0.82 * lit) + rimSharp * 0.04 * lit;
     rgb = rgb + float3(spec, spec, spec);
     float inner = smoothstep(0.0, bevel * 0.35, inside)
         * (1.0 - smoothstep(bevel * 0.35, bevel, inside));
-    float innerAdd = inner * 0.012;
+    float innerAdd = inner * 0.01;
     rgb = rgb + float3(innerAdd, innerAdd, innerAdd);
     return half4(rgb, 1.0);
 }
@@ -630,9 +646,9 @@ fun Modifier.v4Glass(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val marginPx = with(density) { 48.dp.toPx() }
-    val edgeBandPx = with(density) { 14.dp.toPx() }
+    val edgeBandPx = with(density) { 24.dp.toPx() }
     val radiusPx = with(density) { radius.toPx() }
-    val blurPx = with(density) { 8.dp.toPx() }
+    val blurPx = with(density) { 3.5.dp.toPx() }
     val bd = backdrop
     DisposableEffect(gfx, glassLayer, bd) {
         slot.layer = glassLayer
@@ -698,7 +714,7 @@ fun Modifier.v4Glass(
             // Тёмная база: интерфейс остаётся таким же тёмным, стекло лишь
             // слегка подсвечивается цветом акцента («перчинка»).
             drawRoundRect(
-                color = if (liquid) Color(15, 18, 24, 96) else Color(15, 18, 24, 244),
+                color = if (liquid) Color(15, 18, 24, 104) else Color(15, 18, 24, 244),
                 cornerRadius = corner,
             )
             drawRoundRect(
@@ -712,8 +728,8 @@ fun Modifier.v4Glass(
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     listOf(
-                        accent.primary.copy(alpha = 0.06f),
-                        accent.primary.copy(alpha = 0.02f),
+                        accent.primary.copy(alpha = 0.05f),
+                        accent.primary.copy(alpha = 0.015f),
                     ),
                 ),
                 cornerRadius = corner,
