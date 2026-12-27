@@ -79,7 +79,6 @@ private fun lastLine(text: String): String =
 
 private fun buildRunSteps(
     activeMsg: ChatMessage?,
-    queue: List<QueuedMessage>,
     taskHint: String,
 ): List<V4RunStep> {
     data class Entry(
@@ -135,48 +134,21 @@ private fun buildRunSteps(
         )
     }
 
-    val steps = ArrayList<V4RunStep>()
-    val lastIndex = entries.lastIndex
-    val lastIsTool = entries.lastOrNull()?.isTool == true
-    entries.forEachIndexed { idx, entry ->
-        val state = when {
-            idx < lastIndex -> V4StepState.DONE
-            // Последний инструмент уже выполнен, а run продолжается — ждём
-            // следующего шага модели и показываем его активным.
-            lastIsTool && idx == lastIndex -> V4StepState.DONE
-            else -> V4StepState.ACTIVE
-        }
-        steps += V4RunStep(
+    // Это не план модели, а просто хронологическая компоновка уже
+    // полученных мыслей и действий; новые записи лишь дописываются в конец.
+    return entries.mapIndexed { idx, entry ->
+        V4RunStep(
             title = entry.title,
             sub = entry.sub,
-            state = state,
+            state = if (idx == entries.lastIndex) {
+                V4StepState.ACTIVE
+            } else {
+                V4StepState.DONE
+            },
             detail = entry.detail,
             terminalId = entry.terminalId,
         )
     }
-    if (lastIsTool) {
-        steps += V4RunStep(
-            title = AppText.t("Обдумываю результат"),
-            sub = AppText.t("Следующий шаг"),
-            state = V4StepState.ACTIVE,
-        )
-    }
-    queue.forEach { item ->
-        steps += V4RunStep(
-            title = item.text.replace('\n', ' ').trim().take(80),
-            sub = AppText.t("Ожидает"),
-            state = V4StepState.WAITING,
-        )
-    }
-    // Если все уже DONE (не должно случаться во время run), активным оставляем шаг ожидания.
-    if (steps.none { it.state == V4StepState.ACTIVE }) {
-        steps += V4RunStep(
-            title = AppText.t("Продолжаю"),
-            sub = AppText.t("Следующий шаг"),
-            state = V4StepState.ACTIVE,
-        )
-    }
-    return steps
 }
 
 private fun formatElapsed(seconds: Long): String {
@@ -194,28 +166,16 @@ fun V4RunCard(
 ) {
     val accent = LocalV4Accent.current
     val reduced = LocalV4ReducedMotion.current
-    val queue = AgentSession.queue
-    val steps = remember(activeMsg?.id, activeMsg?.parts, queue.toList(), taskHint, AppText.language) {
-        buildRunSteps(activeMsg, queue.toList(), taskHint)
+    val steps = remember(activeMsg?.id, activeMsg?.parts, taskHint, AppText.language) {
+        buildRunSteps(activeMsg, taskHint)
     }
     var expandedStep by remember(activeMsg?.id) { mutableIntStateOf(-1) }
-    val doneCount = steps.count { it.state == V4StepState.DONE }
-    val activeIndex = steps.indexOfFirst { it.state == V4StepState.ACTIVE }
-    val total = steps.size.coerceAtLeast(1)
-    val stepNo = (if (activeIndex >= 0) activeIndex + 1 else doneCount + 1).coerceIn(1, total)
-    val targetProgress = ((doneCount + if (activeIndex >= 0) 0.5f else 0f) / total)
-        .coerceIn(0f, 1f)
-    val progress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = v4Tween(350, reduced),
-        label = "runProgress",
-    )
     val runKey = activeMsg?.id ?: -1L
     val startedAt = remember(runKey) { System.currentTimeMillis() }
     val elapsed by produceState(initialValue = 0L, key1 = runKey) {
         while (true) {
             value = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L)
-            delay(500)
+            delay(1000)
         }
     }
 
@@ -235,15 +195,14 @@ fun V4RunCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = AppText.t("Выполняю задачу"),
+                    text = AppText.t("Мысли и действия"),
                     style = MaterialTheme.typography.titleMedium,
                     color = V4Colors.On,
                 )
                 Text(
                     text = AppText.f(
-                        "Шаг {0} из {1} · {2}",
-                        stepNo,
-                        total,
+                        "Записей: {0} · {1}",
+                        steps.size,
                         formatElapsed(elapsed),
                     ),
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -273,24 +232,6 @@ fun V4RunCard(
             }
         }
         Spacer(Modifier.height(12.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .background(Color.White.copy(alpha = 0.09f)),
-        ) {
-            if (progress > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(accent.primary),
-                )
-            }
-        }
-        Spacer(Modifier.height(14.dp))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             steps.forEachIndexed { index, step ->
                 val expanded = expandedStep == index

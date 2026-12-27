@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -174,9 +175,13 @@ fun V4ChatScreen(
 
     val agentManager = remember(ctx) { AgentManager(ctx) }
     val listState = rememberLazyListState()
+    val isListDragged by listState.interactionSource.collectIsDraggedAsState()
     var stickToBottom by remember { mutableStateOf(true) }
     var unread by remember { mutableIntStateOf(0) }
     var lastSeen by remember { mutableIntStateOf(messages.size) }
+    var lastScrollVisible by remember {
+        mutableIntStateOf(messages.count { it.id != 0L })
+    }
 
     val visibleMessages = messages.filter { it.id != 0L }
     val searchTerm = searchQuery.trim()
@@ -243,17 +248,20 @@ fun V4ChatScreen(
         }
     }
 
+    // Автопрокрутка больше не переключает «прилипание»: только жест пользователя.
+    LaunchedEffect(isListDragged) {
+        if (!isListDragged) {
+            stickToBottom = !listState.canScrollForward
+        }
+    }
+
     LaunchedEffect(AgentSession.currentId) {
         stickToBottom = true
         unread = 0
-        lastSeen = messages.size
+        lastSeen = messages.count { it.id != 0L }
+        lastScrollVisible = lastSeen
         scrollToBottom(animate = false)
         coroutineScope {
-            launch {
-                snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-                    if (!scrolling) stickToBottom = !listState.canScrollForward
-                }
-            }
             launch {
                 snapshotFlow {
                     val last = AgentSession.messages.lastOrNull()
@@ -273,9 +281,20 @@ fun V4ChatScreen(
                 }.conflate().collect {
                     val visibleCount = AgentSession.messages.count { it.id != 0L }
                     if (stickToBottom) {
+                        val grew = visibleCount != lastScrollVisible
+                        lastScrollVisible = visibleCount
                         lastSeen = visibleCount
                         unread = 0
-                        if (visibleCount > 0) scrollToBottom(animate = false)
+                        if (visibleCount > 0) {
+                            if (grew) {
+                                scrollToBottom(animate = false)
+                            } else {
+                                // Тот же последний элемент растёт во время стрима:
+                                // не прыгаем к его началу, а просто дотягиваемся до низа.
+                                androidx.compose.runtime.withFrameNanos { }
+                                listState.scrollBy(100_000f)
+                            }
+                        }
                     } else {
                         unread = (visibleCount - lastSeen).coerceAtLeast(0)
                     }
@@ -395,6 +414,7 @@ fun V4ChatScreen(
             executeSlash(slash)
             return
         }
+        stickToBottom = true
         if (AgentSession.isRunning && pendingAttachments.isNotEmpty()) {
             Toast.makeText(
                 ctx,
@@ -484,7 +504,13 @@ fun V4ChatScreen(
                 .fillMaxSize()
                 .padding(bottom = bottomInset),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            // Лента заканчивается над композером (64dp + 22dp), а не уходит
+            // под него: композер и капсула лежат в этом же Box.
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 86.dp),
+            ) {
                 Spacer(Modifier.statusBarsPadding().height(78.dp))
                 if (searchOpen) {
                     Row(
@@ -637,7 +663,7 @@ fun V4ChatScreen(
                                     contentPadding = PaddingValues(
                                         start = 20.dp,
                                         end = 20.dp,
-                                        bottom = 116.dp,
+                                        bottom = 16.dp,
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(16.dp),
                                 ) {

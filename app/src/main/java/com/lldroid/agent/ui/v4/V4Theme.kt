@@ -401,7 +401,10 @@ fun Modifier.v4Glass(
         .drawBehind {
             val corner = CornerRadius(radius.toPx(), radius.toPx())
             drawRoundRect(
-                color = Color(19, 23, 30, 153),
+                // Без настоящего blur полупрозрачность 60% пропускала текст чата
+                // сквозь шторки и композер; почти непрозрачная база + блик дают
+                // читаемое «матовое стекло».
+                color = Color(17, 21, 28, 252),
                 cornerRadius = corner,
             )
             drawRoundRect(

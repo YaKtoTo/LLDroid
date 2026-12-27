@@ -1196,7 +1196,7 @@ fun V4SheetHost(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(4, 6, 10).copy(alpha = 0.56f))
+                    .background(Color(4, 6, 10).copy(alpha = 0.68f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
