@@ -473,6 +473,27 @@ uniform float edgeBand;
 uniform float refraction;
 uniform float chromatic;
 uniform float rimStrength;
+uniform float blurRadius;
+
+half4 blurSample(float2 p) {
+    float2 c = clamp(p, float2(0.0, 0.0), resolution);
+    float r = blurRadius;
+    float d = r * 0.7071;
+    half4 acc = content.eval(c) * 0.20;
+    acc += content.eval(clamp(c + float2(r, 0.0), float2(0.0, 0.0), resolution)) * 0.08;
+    acc += content.eval(clamp(c - float2(r, 0.0), float2(0.0, 0.0), resolution)) * 0.08;
+    acc += content.eval(clamp(c + float2(0.0, r), float2(0.0, 0.0), resolution)) * 0.08;
+    acc += content.eval(clamp(c - float2(0.0, r), float2(0.0, 0.0), resolution)) * 0.08;
+    acc += content.eval(clamp(c + float2(d, d), float2(0.0, 0.0), resolution)) * 0.06;
+    acc += content.eval(clamp(c + float2(-d, d), float2(0.0, 0.0), resolution)) * 0.06;
+    acc += content.eval(clamp(c + float2(d, -d), float2(0.0, 0.0), resolution)) * 0.06;
+    acc += content.eval(clamp(c + float2(-d, -d), float2(0.0, 0.0), resolution)) * 0.06;
+    acc += content.eval(clamp(c + float2(r * 0.45, 0.0), float2(0.0, 0.0), resolution)) * 0.06;
+    acc += content.eval(clamp(c - float2(r * 0.45, 0.0), float2(0.0, 0.0), resolution)) * 0.06;
+    acc += content.eval(clamp(c + float2(0.0, r * 0.45), float2(0.0, 0.0), resolution)) * 0.06;
+    acc += content.eval(clamp(c - float2(0.0, r * 0.45), float2(0.0, 0.0), resolution)) * 0.06;
+    return acc;
+}
 
 half4 main(float2 fragCoord) {
     float2 center = elementOrigin + elementSize * 0.5;
@@ -499,10 +520,15 @@ half4 main(float2 fragCoord) {
     uv = uv - n * (strength * edgeBand * refraction);
     float2 clamped = clamp(uv, float2(0.0, 0.0), resolution);
     float ca = chromatic * band * band;
-    half4 cr = content.eval(clamped + n * ca);
-    half4 cg = content.eval(clamped);
-    half4 cb = content.eval(clamped - n * ca);
-    float3 rgb = float3(cr.r, cg.g, cb.b);
+    half4 base = blurSample(clamped);
+    half4 cr = content.eval(clamp(clamped + n * ca, float2(0.0, 0.0), resolution));
+    half4 cb = content.eval(clamp(clamped - n * ca, float2(0.0, 0.0), resolution));
+    float edgeMix = 0.55 * band * band;
+    float3 rgb = float3(
+        mix(base.r, cr.r, edgeMix),
+        base.g,
+        mix(base.b, cb.b, edgeMix),
+    );
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     rgb = mix(float3(luma, luma, luma), rgb, 1.18);
 
@@ -576,6 +602,10 @@ fun Modifier.v4Glass(
                             lensShader.setFloatUniform("refraction", 0.85f)
                             lensShader.setFloatUniform("chromatic", 2.4f)
                             lensShader.setFloatUniform("rimStrength", 0.24f)
+                            lensShader.setFloatUniform(
+                                "blurRadius",
+                                with(density) { 12.dp.toPx() },
+                            )
                             glassLayer.renderEffect = RenderEffect
                                 .createRuntimeShaderEffect(lensShader, "content")
                                 .asComposeRenderEffect()
@@ -584,7 +614,7 @@ fun Modifier.v4Glass(
                                     left = backdrop.positionInRoot.x - position.x - marginPx,
                                     top = backdrop.positionInRoot.y - position.y - marginPx,
                                 ) {
-                                    drawLayer(backdrop.blurredLayer)
+                                    drawLayer(backdrop.layer)
                                 }
                             }
                             translate(left = -marginPx, top = -marginPx) {
@@ -607,7 +637,7 @@ fun Modifier.v4Glass(
             }
             // Лёгкая тонировка, чтобы текст под стеклом читался, но просвечивал.
             drawRoundRect(
-                color = if (liquid) Color(17, 21, 28, 72) else Color(17, 21, 28, 244),
+                color = if (liquid) Color(17, 21, 28, 96) else Color(17, 21, 28, 244),
                 cornerRadius = corner,
             )
             drawRoundRect(
