@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.database.ContentObserver
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -491,9 +492,8 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                             )
                             shader.setFloatUniform("edgeBand", band)
                             shader.setFloatUniform("refraction", 0.44f)
-                            shader.setFloatUniform("chromatic", 0.7f)
+                            shader.setFloatUniform("chromatic", 0.6f)
                             shader.setFloatUniform("rimStrength", 0.08f)
-                            shader.setFloatUniform("blurRadius", slot.blurPx)
                             layer.record(IntSize(lw, lh)) {
                                 translate(
                                     left = backdrop.positionInRoot.x + margin - slot.position.x,
@@ -502,8 +502,19 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                                     this@drawWithContent.drawContent()
                                 }
                             }
+                            // Сначала линза-шейдер, затем гладкое GPU-размытие:
+                            // сумма 13 сдвинутых копий давала грязные «двойники».
+                            val lensEffect = RenderEffect.createRuntimeShaderEffect(
+                                shader,
+                                "content",
+                            )
+                            val blurEffect = RenderEffect.createBlurEffect(
+                                slot.blurPx,
+                                slot.blurPx,
+                                Shader.TileMode.CLAMP,
+                            )
                             layer.renderEffect = RenderEffect
-                                .createRuntimeShaderEffect(shader, "content")
+                                .createChainEffect(blurEffect, lensEffect)
                                 .asComposeRenderEffect()
                             slot.recorded = true
                         } catch (_: Throwable) {
@@ -540,27 +551,6 @@ uniform float edgeBand;
 uniform float refraction;
 uniform float chromatic;
 uniform float rimStrength;
-uniform float blurRadius;
-
-half4 blurSample(float2 p) {
-    float2 c = clamp(p, float2(0.0, 0.0), resolution);
-    float r = blurRadius;
-    float d = r * 0.7071;
-    half4 acc = content.eval(c) * 0.20;
-    acc += content.eval(clamp(c + float2(r, 0.0), float2(0.0, 0.0), resolution)) * 0.08;
-    acc += content.eval(clamp(c - float2(r, 0.0), float2(0.0, 0.0), resolution)) * 0.08;
-    acc += content.eval(clamp(c + float2(0.0, r), float2(0.0, 0.0), resolution)) * 0.08;
-    acc += content.eval(clamp(c - float2(0.0, r), float2(0.0, 0.0), resolution)) * 0.08;
-    acc += content.eval(clamp(c + float2(d, d), float2(0.0, 0.0), resolution)) * 0.06;
-    acc += content.eval(clamp(c + float2(-d, d), float2(0.0, 0.0), resolution)) * 0.06;
-    acc += content.eval(clamp(c + float2(d, -d), float2(0.0, 0.0), resolution)) * 0.06;
-    acc += content.eval(clamp(c + float2(-d, -d), float2(0.0, 0.0), resolution)) * 0.06;
-    acc += content.eval(clamp(c + float2(r * 0.45, 0.0), float2(0.0, 0.0), resolution)) * 0.06;
-    acc += content.eval(clamp(c - float2(r * 0.45, 0.0), float2(0.0, 0.0), resolution)) * 0.06;
-    acc += content.eval(clamp(c + float2(0.0, r * 0.45), float2(0.0, 0.0), resolution)) * 0.06;
-    acc += content.eval(clamp(c - float2(0.0, r * 0.45), float2(0.0, 0.0), resolution)) * 0.06;
-    return acc;
-}
 
 half4 main(float2 fragCoord) {
     float2 center = elementOrigin + elementSize * 0.5;
@@ -592,7 +582,9 @@ half4 main(float2 fragCoord) {
     // дублируются и не заворачиваются.
     float2 uv = fragCoord - n * (slope * bevel * refraction);
     float2 clamped = clamp(uv, float2(0.0, 0.0), resolution);
-    half4 base = blurSample(clamped);
+    // Один точечный семпл: размытие делает штатный GPU BlurEffect в цепочке
+    // RenderEffect, поэтому нет 13-точечных «призраков» букв.
+    half4 base = content.eval(clamped);
     float fringe = clamp(slope * slope * slope, 0.0, 1.0) * 0.65;
     half4 cr = content.eval(clamp(clamped + n * chromatic, float2(0.0, 0.0), resolution));
     half4 cb = content.eval(clamp(clamped - n * chromatic, float2(0.0, 0.0), resolution));
@@ -648,7 +640,7 @@ fun Modifier.v4Glass(
     val marginPx = with(density) { 48.dp.toPx() }
     val edgeBandPx = with(density) { 24.dp.toPx() }
     val radiusPx = with(density) { radius.toPx() }
-    val blurPx = with(density) { 3.5.dp.toPx() }
+    val blurPx = with(density) { 3.dp.toPx() }
     val bd = backdrop
     DisposableEffect(gfx, glassLayer, bd) {
         slot.layer = glassLayer
