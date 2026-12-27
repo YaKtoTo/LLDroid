@@ -685,8 +685,11 @@ fun V4ChatScreen(
                                             scope.launch { scrollToBottom(animate = true) }
                                         },
                                         modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(end = 16.dp, bottom = bottomInset + 98.dp),
+                                            // Кнопка «вниз» — на центральной оси экрана,
+                                            // над композером, чтобы не спорить с осью
+                                            // кнопки отправки.
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = bottomInset + 98.dp),
                                     )
                                 }
                             }
