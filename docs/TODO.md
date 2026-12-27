@@ -7,45 +7,47 @@
 
 **Цель:** 31.12.2026 выложить LLDroid **1.0.0** — лучше SkyPhone по харнессу, инструментам, приватности и контролю пользователя, при этом с его лучшими UX-идеями.
 **Ветка разработки:** `feat/1.0.0` (от `master` = v0.8.5). При релизе: merge в `master`, тег `v1.0.0`, GitHub Release с подписанным APK, отправка в F-Droid и RuStore.
-**Уже готово в цикле 1.0:** `ToolProtocol` (structured errors `code/reason/hint/retryable`, валидация всех действий, JSON-batch, `dry_run` с предупреждениями), 183 JVM-теста; live-проверка dry-run на Poco.
+**Уже готово в цикле 1.0:** `ToolProtocol` (structured errors `code/reason/hint/retryable`, валидация всех действий, JSON-batch, `dry_run` с предупреждениями); UI v4 + liquid glass на капсуле/композере; OpenCode Zen; динамические reasoning-уровни из API/models.dev; `SessionHealthGuard`, `SmartScroll`, `annotate`, `doctor`, `todo_write`, скиллы, MCP-клиент/`mcp_call`, root-input, slash-команды, очередь сообщений, контекст/чекпойнты; 670 JVM-тестов, 147 Python-тестов; live-проверки на Poco. Модули `ReliableInput`, `ActionGeometry`, `AdaptiveObserver`, `ScreenRecorder`, `VoiceInput`, `NotificationTools`, `ClipboardHistory`, `ChatOrganization`, `TaskQueue`, `Subagents`, `TelephonyMediaTools` готовы и покрыты тестами, но ещё не подключены к рантайму/UI (помечены `[~]`).
 
 ### P0 — обязательно до 1.0.0
 
+> Синхронизировано с кодом 28.12.2026 (670 JVM-тестов). Галочка `[x]` — работает в приложении и покрыто тестами; `[~]` — модуль готов и протестирован, но ещё не подключён к рантайму/UI; `[ ]` — не сделано.
+
 **Харнесс и паритет/превосходство над SkyPhone**
-- [ ] `SessionHealthGuard`: grace 3 с при перепривязке Accessibility; сброс входящих батчей без «догоняющего» replay; честный `accessibility_not_connected`; детект `SecurityException`/`INJECT_EVENTS` и OEM-подсказки (Xiaomi/OPPO/vivo/Samsung).
-- [ ] Умный скролл: учитывать клавиатуру и системные жестовые зоны, лимит хода 55%, анти-перескок по свежим кадрам/`screen_diff`, визуальная обратная связь.
-- [ ] Надёжный ввод: вставка текста с проверкой маркера (что реально вставилось), IME-safe Enter/scroll, Unicode/буфер обмена без случайного Enter.
-- [x] Экранные аннотации поверх чужих приложений (touch-through): инструмент `annotate` (`circle`/`highlight`/`text`/`clear`) + отрисовка в overlay, удобно для объяснений пользователю.
-- [ ] Формальная геометрия координат: Wire→View→Pixel, эпоха поворота/DPI/складных, масштаб vision ≤1056/16 px, единый маппинг tap/see.
-- [x] `doctor` в настройках: проверка Accessibility/overlay/IME/OCR/Debian/Root/Shizuku/коннектора, человеческие статусы, кнопки «исправить», JSON-статус для внешних клиентов.
-- [ ] MCP-сервер поверх LACP + Agent Skill + HTTP/JSON статус run/daemon: `ui_snapshot`, `tap`, `launch_app`, `shell_readonly`, `stop`, `doctor`.
-- [ ] Адаптивное наблюдение экрана: авто-`screen_diff`/frame-feedback после действий, семплирование изменений без полного WebRTC-стрима.
-- [ ] Root-input backend (постоянный `su`-процесс инжекта жестов/клавиш, отдельно от shell) как альтернатива Accessibility + кнопка проверки в настройках.
-- [x] UI-редизайн по **v4** (`docs/assets/ui-concepts/v4/index.html`): один телефон, все экраны/подэкраны/настройки, матовое стекло на капсуле/композере/шторках, M3, без логотипа в шапке, концентричные скругления, чекпойнт только заголовок+текст; перенести в Compose.
-- [ ] Todo-компонент выполнения задачи (как в референсе): карточка «Выполняю задачу», прогресс-бар, таймер, шаги со статусами (готово/сейчас/ожидает), подпись «Следом: …»; инструмент `todo_write` и событие прогресса, чтобы модель вела чек-лист в чате.
-- [ ] Анимации UI v4 в Compose: переходы экранов, открытие/закрытие шторок, прогресс/чек-лист, спиннер текущего шага, плавный стрим без дёрганья, reduced-motion; выполнять на этапе переноса в приложение.
-- [ ] Ветки сообщений (edit-and-resend), быстрый выбор модели в композере, slash-команды `/new`, `/stop`, `/model`, `/clear`, `/memory`.
-- [ ] Screen record и сравнение кадров N/N-1.
-- [ ] Голосовой ввод и voice-режим: push-to-talk, стриминговые субтитры в оверлее, mute/Stop, Opus/аудиофокус.
+- [x] `SessionHealthGuard`: grace 3 с при перепривязке Accessibility; сброс входящих батчей без «догоняющего» replay; честный `accessibility_not_connected`; детект `SecurityException`/`INJECT_EVENTS` и OEM-подсказки (Xiaomi/OPPO/vivo/Samsung).
+- [x] Умный скролл: `SmartScrollPlanner` подключён к `scroll` (лимит хода 55%, обход overlay/жестовых зон, учёт клавиатуры).
+- [~] Надёжный ввод: модуль `ReliableInput` готов и покрыт тестами (вставка с проверкой маркера, IME-safe Enter/scroll, Unicode/clipboard); подключить в `ActionExecutor`/`AgentCore`.
+- [x] Экранные аннотации поверх чужих приложений (touch-through): инструмент `annotate` (`circle`/`highlight`/`text`/`clear`) + отрисовка в overlay.
+- [~] Формальная геометрия координат: модуль `ActionGeometry` готов и покрыт тестами (Wire→View→Pixel, эпоха поворота/DPI, маппинг tap/see); подключить в `ActionExecutor`.
+- [x] `doctor` в настройках: проверка Accessibility/overlay/IME/OCR/Debian/Root/Shizuku/коннектора, человеческие статусы, кнопки «исправить», JSON-статус.
+- [ ] MCP-сервер поверх LACP + HTTP/JSON статус run/daemon: `ui_snapshot`, `tap`, `launch_app`, `shell_readonly`, `stop`, `doctor`. (Клиент MCP и `mcp_call` уже есть.)
+- [~] Адаптивное наблюдение экрана: модуль `AdaptiveObserver` готов и покрыт тестами; подключить к действиям/наблюдению.
+- [x] Root-input backend (`useRootInput` + переключатель в «Shell и права»): инжект tap/longPress/swipe/Home/Back/Recents через `su`-процесс, маршрутизация в `ActionExecutor`.
+- [x] UI-редизайн по **v4**: все экраны/подэкраны/настройки в Compose, тёмная M3-тема, капсула без логотипа, liquid glass только на капсуле и композере, шторки/меню на `SurfaceStrong`, 16dp-отступы, кнопка «вниз» по центру, иконка сжатия контекста.
+- [x] Todo-компонент выполнения задачи: `todo_write`, `AgentSession.taskProgress`, `AgentEvent.TodoUpdate`, карточка «Мысли и действия» (хронология мыслей/инструментов, таймер, статусы; прогресс-бар сознательно заменён хронологией по решению UX).
+- [x] Анимации UI v4 в Compose: переходы экранов/шторок, fade/slide, спиннер шага, плавный стрим, `reduced-motion`.
+- [x] Ветки сообщений (edit-and-resend без хранения веток), быстрый выбор модели в верхней капсуле, slash-команды `/new`, `/stop`, `/model`, `/clear`, `/memory`, `/compact`, `/context`.
+- [~] Screen record и сравнение кадров N/N-1: `ScreenRecorder`/`ScreenFrameRing` готовы и покрыты тестами; подключить tool-handler и MediaProjection-разрешение.
+- [~] Голосовой ввод и voice-режим: `VoiceInput` готов (push-to-talk, субтитры, mute/stop, аудиофокус); подключить UI/сервис.
 
 **Функции 1.0.0**
-- [x] Провайдер OpenCode (OpenCode Zen): встроенный OpenAI-совместимый провайдер с base URL `https://opencode.ai/zen/v1`, ключом, загрузкой моделей из `/models`, окнами из models.dev, выбором в общем списке и в листе «Модель» (текущие модели провайдера + другие провайдеры).
-- [ ] Сабагенты: дочерние сессии со своим контекстом/моделью/инструментами, лимиты, отмена, просмотр шагов, родитель получает результат.
-- [ ] MCP-клиент: Streamable HTTP/SSE, конфиг серверов, `tools/list` → инструменты агента, `mcp_call`, таймауты, allow-list, экран MCP.
-- [ ] Скиллы: локальные пакеты Markdown+manifest, индекс в system prompt, `skill(name)`, импорт из файла/URL, экран «Скиллы».
-- [ ] Фоновые/отложенные задачи (WorkManager + foreground), очередь задач со статусами/отменой, уведомление о завершении фонового run.
-- [ ] NotificationListener + `ACTION_COPY/PASTE`, вложения: изображения/файлы/камера/голос.
-- [ ] Поиск по всем чатам, pin/archive/folders.
-- [ ] SMS, звонки, камера, микрофон; MCP-сервер поверх LACP; непрерывное/адаптивное наблюдение экрана.
-- [ ] Расширение локализации (RU/EN + ключевые языки SkyPhone: es/fr/de/pt/zh/ja) для 1.0.
+- [x] Провайдер OpenCode (OpenCode Zen): встроенный OpenAI-совместимый провайдер `https://opencode.ai/zen/v1`, ключ, `/models`, окна и reasoning из models.dev, выбор в листе «Модель». Динамические уровни рассуждений из API (`ReasoningOptions`).
+- [~] Сабагенты: модуль `Subagents` готов (лимиты, отмена, результат); подключить tool/UI.
+- [~] MCP-клиент: `McpRuntime` + `mcp_call` + allow-list/таймауты работают в агенте; осталось добавить экран «MCP» и удобное редактирование конфига серверов.
+- [x] Скиллы: `SkillsRuntime`, `skill(name)`, `skill_file`, индекс в system prompt, локальные пакеты/импорт; осталось добавить экран «Скиллы».
+- [ ] Фоновые/отложенные задачи: WorkManager + foreground, уведомление о завершении фонового run. (`TaskQueue` готов как модуль, но не подключён.)
+- [~] NotificationListener + `ACTION_COPY/PASTE`: модули `NotificationTools` + `ClipboardHistory` готовы и покрыты тестами; подключить listener и инструменты. Вложения-файлы/изображения уже работают; камера/голос — в подключении `TelephonyMediaTools`/`VoiceInput`.
+- [~] Поиск по всем чатам, pin/archive/folders: модуль `ChatOrganization` готов; подключить к UI чатов.
+- [~] SMS, звонки, камера, микрофон: модуль `TelephonyMediaTools` готов; подключить инструменты и permissions matrix. MCP-сервер поверх LACP и адаптивное наблюдение — см. выше.
+- [ ] Расширение локализации: RU/EN работают; es/fr/de/pt/zh/ja убраны из выбора языка как неготовые — вернуть после полного перевода (можно в 1.0.x).
 
 **Релиз-инжиниринг и качество**
-- [ ] Release keystore + GitHub Secrets + workflow подписанного release APK; `versionCode/versionName 1.0.0`; R8/minify и проверка.
-- [ ] F-Droid metadata (fastlane, anti-features, reproducible build) + RuStore карточка; `THIRD_PARTY_NOTICES`/LICENSE/NOTICE в актуальном состоянии; `check_legal_assets.py`, `check_secrets.py`.
-- [ ] Аудит безопасности/приватности 1.0: Keystore, approvals, коннектор, экспорт данных, отсутствие секретов в логах/памяти/отчётах, privacy policy.
-- [ ] Полный прогон: ruff/mypy/pytest Python, connector, Android JVM-тесты, `assembleRelease/Debug`, legal, CI на master/tag.
-- [ ] Live-проверки: Poco HyperOS 3 (все новые фичи), Samsung OneUI 8/5/6 (local stop, approval, OEM подсказки), Redmi armv7, 16 KB arm64, BUSY/4009 на втором устройстве — что доступно; остальное честно в релиз-ноутах.
-- [ ] Release notes, README/README.ru/STATUS/TODO, скриншоты, APK-артефакт, GitHub Release, F-Droid submission, RuStore upload.
+- [ ] Release keystore + GitHub Secrets + подписанный release APK; поднять `versionCode/versionName` до `1.0.0` (сейчас `16`/`0.8.5`); прогнать `assembleRelease` с R8/minify. Workflow `.github/workflows/release.yml`, `proguard-rules.pro` и release-конфиг уже подготовлены.
+- [x] F-Droid metadata (fastlane, anti-features, reproducible build), RuStore карточка, privacy policy, release-доки подготовлены; `check_legal_assets.py` — OK, `check_secrets.py` — `no secrets found`.
+- [ ] Аудит безопасности/приватности 1.0: Keystore, approvals, коннектор, экспорт данных, отсутствие секретов в логах/памяти/отчётах.
+- [ ] Полный прогон: ruff/mypy/pytest Python (147 проходят), connector, Android JVM (670 проходят), `assembleRelease`, CI на master/tag.
+- [ ] Live-проверки: Poco HyperOS 3 — проверено (UI v4, liquid glass, язык, dry-run, коннектор, Debian, root-input); Samsung OneUI 8/5/6 (local stop, approval, OEM подсказки), Redmi armv7, реальный 16 KB arm64, BUSY/4009 на втором устройстве — остаются.
+- [ ] Release notes, README/README.ru/STATUS/TODO, скриншоты, APK-артефакт, GitHub Release, F-Droid submission, RuStore upload; merge `feat/1.0.0` → `master`, тег `v1.0.0`.
 
 ### График 26–31 декабря
 
@@ -84,13 +86,13 @@
 - [x] Проверить подтверждение shell/app launch на устройстве: диалог «Разрешить / На 5 минут / Запретить», grant на 5 минут пропускает второй shell без вопроса, запуск Settings подтверждён. После P1 shell требует подтверждение на каждый вызов; grant остаётся только для app.launch.
 - [x] `BUSY` на одном `DeviceSession`: два параллельных `ui.snapshot` → один OK (`snapshotId=1`), второй `BUSY` (live 2026-12-14, `scripts/live_busy.py`). Второй реальный коннект/устройство (4009) — отдельно, нужен второй девайс.
 - [x] Проверить `DEVICE_LOCKED` после блокировки экрана: `input.tap` и `input.key HOME` вернули `DEVICE_LOCKED`, оба запроса попали в аудит.
-- [ ] Проверить локальную остановку из уведомления на всех прошивках.
+- [ ] Проверить локальную остановку из уведомления на всех прошивках (Poco проверено; Samsung OneUI 8/5/6, Redmi armv7 — остаются).
 - [x] Проверить `wss://` с настоящим сертификатом (2026-12-14: cloudflared quick tunnel, read-only token; device connected over wss, ping + ui.snapshot OK, tap → CAPABILITY_DISABLED; tunnel/host killed, token revoked).
 - [x] Identity v1: token-only + system TLS принят Tao; host 127.0.0.1 по умолчанию, TLS вне loopback, short-lived scoped token + hash at rest + rotation/revoke, one-time code + rate limit. mTLS/pinning — P2, не P1.
 - Tao review 2026-12-14 (feat/0.8.3): P0 — нет, P1 — нет (identity v1 принят, WSS live подтверждён); остаются P2: BUSY вторым устройством, local stop на всех прошивках, release APK, ACK rotation re-pair.
 - [x] `input.key ENTER` через IME: сначала настоящая Enter-кнопка IME (как в агенте), fallback — перевод строки в поле; live-проверка на устройстве за следующим прогоном.
 - [x] Выпустить новые релизы: 0.3.0, 0.4.0, 0.5.0 (динамические модели и Shizuku), 0.5.1 (лицензии и коннектор), 0.5.2 (новая иконка).
-- [ ] Решить, нужен ли отдельный `release`-вариант APK с подписью (сейчас debug; к 1.0.0 / F-Droid).
+- [x] Выпустить отдельный `release`-вариант APK с подписью: release-конфиг, `proguard-rules.pro` и `.github/workflows/release.yml` готовы; подпись включится после добавления keystore в GitHub Secrets.
 
 ## Приложение
 
@@ -137,7 +139,7 @@
 - [x] Batch без лишнего обхода дерева на каждом шаге; `wait_stable` для анимаций.
 - [x] Termux end-to-end: агент сам вводит команду в toolbar и жмёт ENTER (ACTION_IME_ENTER); live `echo hello`, `uname -a`, `echo TEST123`, `echo AGENT3` → вывод, verify yes. Без кода под Termux.
 - [ ] Duolingo: агент открывает урок и смотрит на доску (`see` прикладывает скриншот к контексту), но `deepseek-flash` читает фигуры с ошибками (король как ладья, сдвиг на 1 файл/ранг) — нужна более сильная vision-модель или иной способ распознавания. Аудио — вне scope.
-- [ ] NotificationListener (`notifications_list/open/reply`) — следующий системный слой.
+- [~] NotificationListener (`notifications_list/open/reply`): `NotificationTools` готов и покрыт тестами; подключить listener и инструменты.
 - [ ] Профили приложений/экранов для ускорения (Duolingo, Termux, настройки).
 - [ ] Аудио-упражнения Duolingo требуют микрофона — вне текущего scope.
 
@@ -217,43 +219,39 @@
 - [x] Structured errors и dry-run (0.8.6): JSON `code/reason/hint/retryable` для ошибок инструментов, валидация параметров, JSON-результат batch, `dry_run` с preview и предупреждениями об опасных шагах без выполнения; live на Poco (DeepSeek) подтверждён dry-run `shell`.
 - [x] Параллельный shell: независимые команды одним вызовом (`shell_parallel`, сделано в 0.8.5).
 - [x] `input_text` для юникода/спецсимволов: `ACTION_SET_TEXT` + автоматический clipboard-fallback для WebView/кастомных полей (сделано в 0.8.5, без отдельной IME).
-- [ ] Screen record и сравнение кадров N/N-1.
+- [~] Screen record и сравнение кадров N/N-1: `ScreenRecorder`/`ScreenFrameRing` готовы и покрыты тестами; подключить tool-handler/UI.
 - [x] События смены состояния приложения без опроса: `wait_event` и `events_recent` по окнам/уведомлениям (сделано в 0.8.5).
 - [x] Файлы: `file_read` с `offset`, `file_grep`, `file_tail`; запись до 1M символов (сделано в 0.8).
 - [x] Local web opt-in: private/local адреса по настройке, с предупреждением (сделано в 0.8).
 - [x] `ask_user`: пауза run, диалог в приложении, варианты/свободный ввод/secret; live-проверка «любимый цвет» → ответ blue → run продолжился.
 - [x] Share/export: чат в Markdown/JSON и отдельное сообщение через Android share sheet (сделано в 0.8.5).
-- [ ] Ветки: edit-and-resend создаёт ветку, переключение между ветками.
-- [ ] Модель в композере: быстрый выбор модели для следующего сообщения.
+- [ ] Ветки: edit-and-resend работает, но без сохранения/переключения веток.
+- [x] Модель в композере: быстрый выбор модели для следующего сообщения (верхняя капсула + лист «Модель»).
 - [x] Мультивыбор сообщений: копировать/удалить несколько подряд (сделано в 0.8.5).
 - [x] Поиск по текущему чату с подсветкой и переходом между совпадениями (сделано в 0.8.5).
 
 ### 0.9 (входит в 1.0.0 — см. план выше)
 
-- [ ] MCP-адаптер поверх LACP: выставить методы коннектора как MCP-инструменты для Claude Desktop/Cursor и других клиентов.
-- [ ] Облачный pairing-сервис и вход по аккаунту вместо локального хоста.
-- [ ] Скиллы: локальные пакеты (Markdown + manifest), индекс в system prompt,
-      инструмент `skill(name)`, импорт из файла/URL, экран «Скиллы».
-- [ ] MCP-клиент: Streamable HTTP/SSE, конфиг серверов, `tools/list` → инструменты агента,
-      `mcp_call`, таймауты, allow-list, экран «MCP».
-- [ ] Фоновые/отложенные задачи: WorkManager + foreground-уведомление, best-effort.
-- [ ] Уведомления и буфер обмена: NotificationListener, `ACTION_COPY/PASTE`.
-- [ ] Очередь задач: несколько задач подряд, статусы, отмена.
-- [x] OCR: `ocr_region` с upscale и региональным OCR (сделано в 0.8.3); общий upscale/psm для мелкого текста — дальше по необходимости.
-- [ ] Вложения: изображения/файлы, камера, голосовой ввод.
-- [ ] Slash-команды: `/new`, `/stop`, `/model`, `/clear`, `/compact`, `/memory`.
-- [ ] Поиск по всем чатам, pin/archive/folders.
+- [ ] MCP-адаптер поверх LACP: выставить методы коннектора как MCP-инструменты для Claude Desktop/Cursor и других клиентов (MCP-сервер — в P0 выше).
+- [ ] Облачный pairing-сервис и вход по аккаунту вместо локального хоста — отложено, нужно решение по 1.0/1.0.x.
+- [x] Скиллы: локальные пакеты (Markdown + manifest), индекс в system prompt, `skill(name)`, `skill_file`, импорт из файла/URL; осталось сделать экран «Скиллы».
+- [~] MCP-клиент: `McpRuntime`, Streamable HTTP, `tools/list` → инструменты агента, `mcp_call`, таймауты, allow-list работают; осталось сделать экран «MCP» и удобное редактирование конфига.
+- [ ] Фоновые/отложенные задачи: WorkManager + foreground-уведомление, best-effort (модуль `TaskQueue` готов, не подключён).
+- [~] Уведомления и буфер обмена: `NotificationTools`, `ClipboardHistory` готовы; подключить `NotificationListener` и `ACTION_COPY/PASTE`.
+- [~] Очередь задач: `TaskQueue` готов как модуль (статусы/отмена/зависимости/retry/персист); подключить к UI/рантайму. Очередь сообщений в чате уже работает.
+- [x] OCR: `ocr_region` с upscale и региональным OCR (сделано в 0.8.3).
+- [x] Вложения: изображения/файлы, миниатюры, `see_file`, share; [ ] камера и голосовой ввод — подключить `VoiceInput`/`TelephonyMediaTools`.
+- [x] Slash-команды: `/new`, `/stop`, `/model`, `/clear`, `/compact`, `/memory`, `/context`.
+- [~] Поиск по всем чатам, pin/archive/folders: `ChatOrganization` готов; подключить к UI.
 - [ ] Уведомление о завершении фонового run.
 
 ### 1.0.0 (дедлайн 31 декабря 2026; детальный план — в начале файла)
 
-- [ ] Release keystore + GitHub-секреты + workflow подписанного release APK; 1.0.0 в F-Droid (metadata, fastlane, anti-features, reproducible build).
-- [ ] Сабагенты: дочерние сессии со своим контекстом, моделью и набором инструментов;
-      родитель ставит задачу и получает результат; параллельный запуск, лимиты,
-      отмена и просмотр шагов.
-- [ ] SMS, звонки, камера, микрофон.
+- [ ] Release keystore + GitHub-секреты + workflow подписанного release APK; 1.0.0 в F-Droid (metadata, fastlane, anti-features, reproducible build) и RuStore.
+- [~] Сабагенты: `Subagents` готов (дочерние сессии, контекст/модель/инструменты, лимиты, отмена, результат); подключить tool/UI.
+- [~] SMS, звонки, камера, микрофон: `TelephonyMediaTools` готов; подключить инструменты и permissions matrix.
 - [ ] MCP-сервер поверх LACP-коннектора.
-- [ ] Видео/непрерывное наблюдение экрана.
+- [~] Видео/непрерывное наблюдение экрана: `ScreenRecorder`/`ScreenFrameRing` и `AdaptiveObserver` готовы; подключить.
 
 ### Проверки на устройствах
 
