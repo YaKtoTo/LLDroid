@@ -118,8 +118,61 @@ class ToolCallParserTest {
     }
 
     @Test
+    fun repairsLiteralNewlinesAndTabsInsideStrings() {
+        val raw = "{\"thinking\":\"line1\nline2\tindent\",\"action\":\"reply\"," +
+            "\"params\":{\"text\":\"hello\nworld\"}}"
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("reply", action.optString("action"))
+        assertEquals("hello\nworld", action.optJSONObject("params")!!.optString("text"))
+    }
+
+    @Test
+    fun repairsTrailingCommasAndComments() {
+        val raw = """
+            {
+              // plan
+              "action": "tap",
+              "params": {"x": 10, "y": 20,},
+            }
+        """.trimIndent()
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("tap", action.optString("action"))
+        assertEquals(20, action.optJSONObject("params")!!.optInt("y"))
+    }
+
+    @Test
+    fun repairsMissingClosingBracesOutsideString() {
+        val raw = """{"action":"tap","params":{"x":10,"y":20}"""
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("tap", action.optString("action"))
+        assertEquals(10, action.optJSONObject("params")!!.optInt("x"))
+    }
+
+    @Test
+    fun doesNotGuessTruncatedValueInsideString() {
+        assertNull(ToolCallParser.parse("""{"action":"shell","params":{"cmd":"rm -rf /sdc"""))
+    }
+
+    @Test
+    fun repairsInvalidBackslashEscape() {
+        val raw = """{"action":"reply","params":{"text":"C:\Users\proj"}}"""
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("C:\\Users\\proj", action.optJSONObject("params")!!.optString("text"))
+    }
+
+    @Test
+    fun ignoresToolCardHistoryNotationButFindsRealAction() {
+        val card = "[launch_app(com.android.settings)] (OK)"
+        assertNull(ToolCallParser.parse(card))
+        val raw = "Earlier: $card\nNow: {\"action\":\"shell\",\"params\":{\"cmd\":\"echo hi\"}}"
+        val action = ToolCallParser.parse(raw)!!
+        assertEquals("shell", action.optString("action"))
+    }
+
+    @Test
     fun garbageReturnsNull() {
         assertNull(ToolCallParser.parse("I think the answer is 42"))
         assertNull(ToolCallParser.parse("<not-a-tool-call/>"))
+        assertNull(ToolCallParser.parse("[launch_app(com.android.settings)] (OK)"))
     }
 }

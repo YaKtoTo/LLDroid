@@ -847,8 +847,9 @@ object AgentSession {
                     is ChatPart.Thinking ->
                         part.text.trim().take(1500).takeIf { it.isNotEmpty() }?.let { "thinking: $it" }
                     is ChatPart.Tool ->
-                        "[${part.card.title.take(160)}] ${part.card.detail.take(1000)} " +
-                            "(${if (part.card.ok) "OK" else "FAIL"})"
+                        "history tool trace (context only, not a reply format): " +
+                            "${part.card.title.take(160)} -> ${part.card.detail.take(1000)} " +
+                            "[${if (part.card.ok) "OK" else "FAIL"}]"
                     is ChatPart.AttachmentPart ->
                         "[attachment: ${part.attachment.name}] ${part.attachment.path}"
                 }

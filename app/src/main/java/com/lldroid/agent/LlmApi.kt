@@ -708,6 +708,7 @@ object LlmApi {
                         }
                     }
                     var promptTokens = 0
+                    var finishReason = ""
                     var sawDone = false
                     fun processEvent(data: String): Boolean {
                         val trimmed = data.trim()
@@ -724,10 +725,11 @@ object LlmApi {
                                 usage.optInt("input_tokens", promptTokens),
                             )
                         }
-                        val delta = json.optJSONArray("choices")
-                            ?.optJSONObject(0)
-                            ?.optJSONObject("delta")
+                        val choice = json.optJSONArray("choices")?.optJSONObject(0)
                             ?: return false
+                        val finish = choice.optString("finish_reason", "")
+                        if (finish.isNotBlank() && finish != "null") finishReason = finish
+                        val delta = choice.optJSONObject("delta") ?: return false
                         val deltaReasoning = deltaText(delta.opt("reasoning_content"))
                             .ifEmpty { deltaText(delta.opt("reasoning")) }
                         if (deltaReasoning.isNotEmpty()) {
@@ -812,7 +814,7 @@ object LlmApi {
                     val allReasoning = listOf(reasoning.toString(), tagReasoning)
                         .filter { it.isNotBlank() }
                         .joinToString("\n\n")
-                    StreamOutcome.Done(LlmReplyText(clean, allReasoning, promptTokens))
+                    StreamOutcome.Done(LlmReplyText(clean, allReasoning, promptTokens, finishReason))
                 }
             } catch (e: IOException) {
                 if (attempt >= MAX_RETRIES) throw e

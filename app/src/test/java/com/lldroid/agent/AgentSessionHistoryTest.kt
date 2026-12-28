@@ -59,6 +59,8 @@ class AgentSessionHistoryTest {
         assertTrue(errored.contains("shell(\"ls\")"))
         assertTrue(errored.contains("tap(\"Mods\")"))
         assertTrue(errored.contains("Ошибка: пустой ответ модели"))
+        assertFalse(errored.contains("[tap(\"Mods\")] (OK)"))
+        assertTrue(errored.contains("history tool trace"))
         assertFalse(history.any { it.text.contains("LLDroid готов.") })
     }
 

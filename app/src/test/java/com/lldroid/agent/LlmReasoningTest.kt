@@ -125,6 +125,26 @@ class LlmReasoningTest {
     }
 
     @Test
+    fun exposesFinishReasonForTruncationDetection() {
+        val openAi = LlmReasoning.openAi(
+            """{"choices":[{"finish_reason":"length","message":{"content":"{\"action\":"}}]}""",
+        )
+        assertTrue(openAi.isTruncated)
+        val claude = LlmReasoning.claude(
+            """{"stop_reason":"max_tokens","content":[{"type":"text","text":"{"}]}""",
+        )
+        assertTrue(claude.isTruncated)
+        val gemini = LlmReasoning.gemini(
+            """{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"{"}]}}]}""",
+        )
+        assertTrue(gemini.isTruncated)
+        val normal = LlmReasoning.openAi(
+            """{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}""",
+        )
+        assertTrue(!normal.isTruncated)
+    }
+
+    @Test
     fun parsesGeminiThoughtParts() {
         val reply = LlmReasoning.gemini(
             """

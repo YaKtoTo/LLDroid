@@ -9,7 +9,14 @@ data class LlmReplyText(
     val reasoning: String,
     /** prompt_tokens/input_tokens из usage, 0 — провайдер не сообщил. */
     val promptTokens: Int = 0,
-)
+    /** finish_reason/stop_reason провайдера (length/max_tokens = ответ обрезан). */
+    val finishReason: String = "",
+) {
+    val isTruncated: Boolean
+        get() = finishReason.equals("length", ignoreCase = true) ||
+            finishReason.equals("max_tokens", ignoreCase = true) ||
+            finishReason.equals("MAX_TOKENS", ignoreCase = true)
+}
 
 /**
  * Разбор рассуждений из ответов разных провайдеров.
@@ -104,8 +111,12 @@ object LlmReasoning {
         val choices = root.optJSONArray("choices")
             ?: return LlmReplyText("", "", promptTokens)
         if (choices.length() == 0) return LlmReplyText("", "", promptTokens)
-        val message = choices.getJSONObject(0).optJSONObject("message")
+        val choice = choices.optJSONObject(0)
             ?: return LlmReplyText("", "", promptTokens)
+        val finishRaw = choice.optString("finish_reason", "")
+        val finishReason = if (finishRaw == "null") "" else finishRaw
+        val message = choice.optJSONObject("message")
+            ?: return LlmReplyText("", "", promptTokens, finishReason)
         val content = when (val value = message.opt("content")) {
             is String -> value
             is JSONArray -> buildList {
@@ -125,14 +136,15 @@ object LlmReasoning {
         val reasoning = listOf(messageReasoning(message), tagReasoning)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
-        return LlmReplyText(clean, reasoning, promptTokens)
+        return LlmReplyText(clean, reasoning, promptTokens, finishReason)
     }
 
     fun claude(body: String): LlmReplyText {
         val root = JSONObject(body)
         val promptTokens = root.optJSONObject("usage")?.optInt("input_tokens", 0) ?: 0
+        val finishReason = root.optString("stop_reason", "")
         val blocks = root.optJSONArray("content")
-            ?: return LlmReplyText("", "", promptTokens)
+            ?: return LlmReplyText("", "", promptTokens, finishReason)
         val content = ArrayList<String>()
         val reasoning = StringBuilder()
         for (i in 0 until blocks.length()) {
@@ -152,6 +164,7 @@ object LlmReasoning {
             content.joinToString("\n").trim(),
             reasoning.toString().trim(),
             promptTokens,
+            finishReason,
         )
     }
 
@@ -162,10 +175,13 @@ object LlmReasoning {
         val candidates = root.optJSONArray("candidates")
             ?: return LlmReplyText("", "", promptTokens)
         if (candidates.length() == 0) return LlmReplyText("", "", promptTokens)
-        val parts = candidates.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
+        val candidate = candidates.optJSONObject(0)
             ?: return LlmReplyText("", "", promptTokens)
+        val finishReason = candidate.optString("finishReason", "")
+        val parts = candidate
+            .optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: return LlmReplyText("", "", promptTokens, finishReason)
         val content = ArrayList<String>()
         val reasoning = StringBuilder()
         for (i in 0 until parts.length()) {
@@ -182,6 +198,7 @@ object LlmReasoning {
             content.joinToString("\n").trim(),
             reasoning.toString().trim(),
             promptTokens,
+            finishReason,
         )
     }
 }

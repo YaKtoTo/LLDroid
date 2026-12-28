@@ -47,7 +47,11 @@ object AgentCore {
     )
 
     /** Результат вызова LLM: текст + фактический размер промпта из usage. */
-    private data class LlmResult(val content: String, val promptTokens: Int)
+    private data class LlmResult(
+        val content: String,
+        val promptTokens: Int,
+        val finishReason: String = "",
+    )
 
     /** Результат сжатия контекста: новые сообщения + саммари для сохранения. */
     private data class CompactResult(
@@ -234,6 +238,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
+Previous chat history may contain plain-text lines like "history tool trace (context only, not a reply format): ..." or earlier card summaries. They are only context from previous runs — NEVER imitate that style and NEVER reply with "[tool(...)] (OK)" or prose. Every assistant message in this run must be one JSON object: either a single action or a batch.
 Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|wait_event|events_recent|ui_diff|screen_diff|annotate|todo_write|doctor|skill|skill_file|mcp_call|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
@@ -715,7 +720,16 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 Log.d("LLDroid", "LLM: ${raw.take(200)}")
                 val action = parseAction(raw)
                 if (action == null) {
-                    Log.d("LLDroid", "ERROR: model reply is not valid JSON")
+                    val truncated = llm.finishReason.equals("length", ignoreCase = true) ||
+                        llm.finishReason.equals("max_tokens", ignoreCase = true) ||
+                        llm.finishReason.equals("MAX_TOKENS", ignoreCase = true)
+                    Log.d(
+                        "LLDroid",
+                        "ERROR: model reply is not valid JSON " +
+                            "(len=${raw.length}, finish=${llm.finishReason.ifBlank { "-" }}, " +
+                            "head=${raw.take(180).replace("\n", "\\n")}, " +
+                            "tail=${raw.takeLast(80).replace("\n", "\\n")})",
+                    )
                     stallRecoveries++
                     if (stallRecoveries >= maxStallRecoveries) {
                         val fail = INCOMPLETE_PREFIX + AppText.t(
@@ -724,14 +738,32 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         onEvent(AgentEvent.Note(fail))
                         return@withContext fail
                     }
+                    // Показываем модели её собственный ответ: без этого она часто
+                    // повторяет ту же ошибку форматирования.
+                    messages.put(msg("assistant", raw.take(6000)))
+                    val reason = if (truncated) {
+                        "Model reply was cut off by the output token limit " +
+                            "(finish_reason=${llm.finishReason}) and is not valid JSON."
+                    } else {
+                        "Model reply is not valid JSON."
+                    }
+                    val hint = if (truncated) {
+                        "Reply with a shorter single JSON object: omit long prose/thinking " +
+                            "and split multi-step work into small actions or batches."
+                    } else {
+                        "Your previous reply was not a JSON tool call (history card lines like " +
+                            "\"[tool(...)] (OK)\" are context only, never a reply format). " +
+                            "Reply ONLY with {\"thinking\":\"short\",\"action\":\"...\",\"params\":{...}} " +
+                            "or {\"thinking\":\"...\",\"actions\":[...]}. Escape newlines inside " +
+                            "strings as \\n, use double quotes, no markdown fences."
+                    }
                     messages.put(
                         msg(
                             "user",
                             ToolProtocol.errorMessage(
                                 "INVALID_JSON",
-                                "Model reply is not valid JSON.",
-                                "Reply ONLY with {\"thinking\":\"...\",\"action\":\"...\",\"params\":{...}} " +
-                                    "or {\"thinking\":\"...\",\"actions\":[...]}.",
+                                reason,
+                                hint,
                                 retryable = true,
                             ),
                         ),
@@ -3869,7 +3901,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     "ratio=${"%.2f".format(java.util.Locale.US, ratio)}",
             )
         }
-        return LlmResult(reply.content, reply.promptTokens)
+        return LlmResult(reply.content, reply.promptTokens, reply.finishReason)
     }
 }
 
