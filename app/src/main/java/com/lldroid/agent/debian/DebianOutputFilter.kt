@@ -34,6 +34,11 @@ class DebianOutputFilter(
             start = end + 1
         }
         pending.delete(0, start)
+        if (pending.length > MAX_PENDING_LINE) {
+            val overflow = pending.toString()
+            pending.setLength(0)
+            if (!isNoise(overflow)) out.append(overflow)
+        }
         return out.toString()
     }
 
@@ -43,8 +48,9 @@ class DebianOutputFilter(
         val tail = pending.toString()
         pending.setLength(0)
         if (tail.isEmpty() || isNoise(tail)) return ""
-        // Drop a partial warning line: it cannot be displayed anymore anyway.
-        if (noise.any { it.startsWith(tail) }) return ""
+        // Drop a long partial warning line, but keep short ordinary output
+        // such as "failed" that merely happens to be a prefix of noise.
+        if (tail.length >= MIN_NOISE_PREFIX && noise.any { it.startsWith(tail) }) return ""
         return tail
     }
 
@@ -63,6 +69,8 @@ class DebianOutputFilter(
     }
 
     companion object {
+        private const val MAX_PENDING_LINE = 64 * 1024
+        private const val MIN_NOISE_PREFIX = 24
         private val DEFAULT_NOISE = listOf(
             "failed to find generated linker configuration",
         )

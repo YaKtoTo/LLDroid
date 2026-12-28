@@ -12,10 +12,19 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 if TYPE_CHECKING:
     from .config import Config
 
 logger = logging.getLogger(__name__)
+
+LLM_TIMEOUT_SECONDS = 30.0
+LLM_CONNECT_TIMEOUT_SECONDS = 10.0
+
+
+def llm_timeout() -> httpx.Timeout:
+    return httpx.Timeout(LLM_TIMEOUT_SECONDS, connect=LLM_CONNECT_TIMEOUT_SECONDS)
 
 
 @dataclass
@@ -39,11 +48,56 @@ class LLMClient(ABC):
         self, messages: list[dict[str, object]], model: str | None = None
     ) -> LLMResponse: ...
 
+    async def aclose(self) -> None:  # noqa: B027
+        """Release any underlying network resources."""
+
+    async def close(self) -> None:
+        await self.aclose()
+
 
 def parse_json_safe(text: str) -> dict[str, object] | None:
     with contextlib.suppress(json.JSONDecodeError, TypeError):
-        return json.loads(text)  # type: ignore[no-any-return]
+        result = json.loads(text)
+        if isinstance(result, dict):
+            return result
     return None
+
+
+def _status_code(exc: BaseException) -> int | None:
+    for attr in ("status_code", "http_status"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int):
+            return value
+    response = getattr(exc, "response", None)
+    if response is not None:
+        value = getattr(response, "status_code", None)
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def is_retryable_llm_error(exc: BaseException) -> bool:
+    status = _status_code(exc)
+    if status is not None:
+        return status in {408, 409, 429} or status >= 500
+    if isinstance(exc, (ValueError, TypeError, KeyError, AttributeError, LookupError)):
+        return False
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError, ConnectionError, httpx.TransportError)):
+        return True
+    name = type(exc).__name__.lower()
+    transient_markers = (
+        "timeout",
+        "connection",
+        "network",
+        "ratelimit",
+        "rate_limit",
+        "internalserver",
+        "servererror",
+        "serviceunavailable",
+        "overloaded",
+        "apiconnection",
+    )
+    return any(marker in name for marker in transient_markers)
 
 
 def with_retry(
@@ -60,7 +114,7 @@ def with_retry(
                     return await func(*args, **kwargs)
                 except Exception as e:
                     last_exception = e
-                    if attempt == max_retries - 1:
+                    if attempt == max_retries - 1 or not is_retryable_llm_error(e):
                         raise
                     delay = min(base_delay * (2 ** attempt), max_delay)
                     logger.warning(
@@ -77,7 +131,7 @@ def with_retry(
 
 
 def create_llm_client(config: Config) -> LLMClient:
-    model = config.llm_model
+    model = (config.llm_model or "").strip().lower()
 
     if model == "gemini":
         from .llm_gemini import GeminiClient

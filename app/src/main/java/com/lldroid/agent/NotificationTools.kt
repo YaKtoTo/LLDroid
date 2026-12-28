@@ -174,13 +174,15 @@ object NotificationSanitizer {
         val actions = item.actions.map { action ->
             action.copy(title = SecretRedactor.redact(action.title).take(120))
         }
+        val actionsRedacted = actions.indices.any { actions[it].title != item.actions[it].title.take(120) }
         return item.copy(
             title = redactedTitle.take(maxTitleLength),
             text = redactedText.take(maxTextLength),
             actions = actions,
             redacted = item.redacted ||
                 redactedTitle != item.title ||
-                redactedText != item.text,
+                redactedText != item.text ||
+                actionsRedacted,
         )
     }
 }

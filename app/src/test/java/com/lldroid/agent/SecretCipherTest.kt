@@ -21,4 +21,12 @@ class SecretCipherTest {
         assertEquals("legacy-plain", SecretCipher.readSecret("legacy-plain"))
         assertNull(SecretCipher.decrypt("legacy-plain"))
     }
+
+    @Test
+    fun detectsCorruptedEncryptedSecret() {
+        assertTrue(SecretCipher.isCorrupted("enc1:AAAA"))
+        assertFalse(SecretCipher.isCorrupted("legacy-plain"))
+        assertFalse(SecretCipher.isCorrupted(""))
+        assertFalse(SecretCipher.isCorrupted(null))
+    }
 }

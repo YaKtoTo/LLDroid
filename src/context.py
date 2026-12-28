@@ -76,6 +76,7 @@ class Context:
     current_screen: Screen | None = None
     current_screenshot: bytes | None = None
     step_number: int = 0
+    max_steps: int = 30
 
     def add_step(self, record: StepRecord) -> None:
         self.steps.append(record)
@@ -93,7 +94,7 @@ class Context:
         ]
 
         task_content = f"TASK: {self.task}\n"
-        task_content += f"Step {self._next_step()}/{self._next_step() + 5}\n\n"
+        task_content += f"Step {self._next_step()}/{self.max_steps}\n\n"
 
         if self.current_screen:
             screen_text = ui_parser.to_llm_context(
@@ -108,11 +109,16 @@ class Context:
         messages.append({"role": "user", "content": task_content})
         return messages
 
-    def to_llm_messages_with_vision(self, ui_parser: UIParser) -> list[dict[str, object]]:
+    def to_llm_messages_with_vision(
+        self,
+        ui_parser: UIParser,
+        screenshot: bytes | None = None,
+    ) -> list[dict[str, object]]:
         messages = self.to_llm_messages(ui_parser)
+        image_data = screenshot if screenshot is not None else self.current_screenshot
 
-        if self.current_screenshot:
-            screenshot_b64 = base64.b64encode(self.current_screenshot).decode("ascii")
+        if image_data:
+            screenshot_b64 = base64.b64encode(image_data).decode("ascii")
             last_msg = messages[-1]
             if isinstance(last_msg.get("content"), str):
                 last_msg["content"] = [

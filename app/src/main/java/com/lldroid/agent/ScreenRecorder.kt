@@ -506,6 +506,8 @@ class MediaProjectionScreenRecordBackend(
     private var virtualDisplay: VirtualDisplay? = null
     private var inputSurface: Surface? = null
     private var request: ScreenRecordRequest? = null
+    @Volatile
+    private var autoStopped: Boolean = false
 
     @Suppress("DEPRECATION")
     override fun start(request: ScreenRecordRequest) {
@@ -515,7 +517,15 @@ class MediaProjectionScreenRecordBackend(
         } else {
             MediaRecorder()
         }
+        autoStopped = false
         try {
+            mr.setOnInfoListener { _, what, _ ->
+                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
+                    what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED
+                ) {
+                    autoStopped = true
+                }
+            }
             mr.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
@@ -553,11 +563,20 @@ class MediaProjectionScreenRecordBackend(
     override fun stop(): Long {
         val mr = recorder
         val req = request
+        var failure: Throwable? = null
         try {
-            mr?.stop()
+            if (mr != null && !autoStopped) {
+                try {
+                    mr.stop()
+                } catch (t: Throwable) {
+                    // MediaRecorder may have already stopped itself at a limit.
+                    if (outputLength(req) <= 0L) failure = t
+                }
+            }
         } finally {
             releaseAll()
         }
+        failure?.let { throw it }
         return outputLength(req)
     }
 

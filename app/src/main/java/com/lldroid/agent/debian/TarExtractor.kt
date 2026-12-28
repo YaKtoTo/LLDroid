@@ -25,7 +25,7 @@ object TarExtractor {
     private const val BUFFER = 64 * 1024
 
     private data class DeferredDir(val file: File, val mode: Int)
-    private data class DeferredHardlink(val file: File, val source: File)
+    private data class DeferredHardlink(val file: File, val source: File, val mode: Int)
 
     fun extract(
         archive: File,
@@ -60,7 +60,7 @@ object TarExtractor {
                         entry.isLink -> {
                             val source = safeTarget(destRoot, entry.linkName)
                             if (source != null) {
-                                hardlinks += DeferredHardlink(target, source)
+                                hardlinks += DeferredHardlink(target, source, entry.mode and 0x1FF)
                             }
                         }
                         entry.isFile -> {
@@ -93,6 +93,8 @@ object TarExtractor {
                 link.file.parentFile?.mkdirs()
                 link.file.delete()
                 link.source.copyTo(link.file, overwrite = true)
+                chmod(link.file, link.mode)
+                link.source.lastModified().takeIf { it > 0L }?.let { link.file.setLastModified(it) }
             } catch (e: IOException) {
                 Log.w("LLDroid", "tar hardlink ${link.file.name}: ${e.message}")
             }

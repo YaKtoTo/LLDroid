@@ -36,6 +36,39 @@ internal fun v4FormatBytes(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+internal fun v4CountLabel(
+    count: Int,
+    ruOne: String,
+    ruFew: String,
+    ruMany: String,
+    enOne: String,
+    enMany: String,
+): String = if (AppText.isRu) {
+    "$count " + AppText.pluralRu(count, ruOne, ruFew, ruMany)
+} else {
+    "$count " + if (count == 1) enOne else enMany
+}
+
+internal fun v4ReasoningLabel(level: com.lldroid.agent.ReasoningLevel): String {
+    if (AppText.isRu) return level.label
+    return when (level.id.lowercase(java.util.Locale.ROOT)) {
+        "off", "none", "disabled" -> "Off"
+        "on", "enabled" -> "On"
+        "minimal" -> "Minimal"
+        "low" -> "Low"
+        "medium" -> "Medium"
+        "high" -> "High"
+        "xhigh" -> "Very high"
+        "max" -> "Max"
+        "fast" -> "Fast"
+        "long" -> "Long"
+        "short" -> "Short"
+        else -> level.label.replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase(java.util.Locale.ROOT) else ch.toString()
+        }
+    }
+}
+
 internal fun v4ContextKindLabel(kind: String): String = when (kind) {
     "system" -> AppText.t("Системный промпт")
     "memory" -> AppText.t("Память")

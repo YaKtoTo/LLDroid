@@ -8,12 +8,13 @@ object ConnectorProtocol {
     const val MAX_FRAME_BYTES = 4 * 1024 * 1024
 
     /**
-     * Входящие команды маленькие; 4 МиБ нужны только нашим исходящим
-     * снапшотам. Ограничиваем входящие отдельно, чтобы хост не мог прислать
-     * гигантский JSON. OkHttp 4.12 всё равно аллоцирует фрейм до этой проверки —
-     * это остаточный риск, см. TODO (переход на стек с maxFrameSize).
+     * Симметричный лимит кадра: анонсируется хосту как `limits.maxFrameBytes`
+     * и принимается на входящих фреймах. Раньше анонсировался 1 МиБ, а
+     * исходящие снапшоты могли быть до 4 МиБ — хост отрезал валидные ответы.
+     * OkHttp 4.12 всё равно аллоцирует фрейм до этой проверки — остаточный
+     * риск, см. TODO (переход на стек с maxFrameSize).
      */
-    const val MAX_INCOMING_FRAME_BYTES = 1 * 1024 * 1024
+    const val MAX_INCOMING_FRAME_BYTES = MAX_FRAME_BYTES
     const val MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
     const val MAX_INLINE_SCREENSHOT_BYTES = 1 * 1024 * 1024
     const val MAX_ARTIFACT_CHUNK = 1024 * 1024
@@ -44,6 +45,8 @@ object ConnectorErrors {
     const val INTERNAL = "INTERNAL"
     const val INVALID_PARAMS = "INVALID_PARAMS"
     const val METHOD_NOT_FOUND = "METHOD_NOT_FOUND"
+    const val PARSE_ERROR = "PARSE_ERROR"
+    const val INVALID_REQUEST = "INVALID_REQUEST"
 
     private fun numericCode(code: String): Int = when (code) {
         UNAUTHORIZED -> -32001
@@ -61,6 +64,8 @@ object ConnectorErrors {
         UNSUPPORTED -> -32013
         INVALID_PARAMS -> -32602
         METHOD_NOT_FOUND -> -32601
+        PARSE_ERROR -> -32700
+        INVALID_REQUEST -> -32600
         else -> -32603
     }
 

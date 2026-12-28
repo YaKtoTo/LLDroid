@@ -12,14 +12,17 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.random.Random
@@ -40,6 +43,9 @@ object LlmApi {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
+        // Общий таймаут на весь вызов: защищает от drip-feed серверов,
+        // которые бесконечно шлют заголовки/байты, не закрывая соединение.
+        .callTimeout(300, TimeUnit.SECONDS)
         .build()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -305,47 +311,75 @@ object LlmApi {
     }
 
     private suspend fun modelsClaude(apiKey: String): List<ModelEntry> {
-        val json = getJson(
-            "https://api.anthropic.com/v1/models?limit=100",
-            mapOf(
-                "x-api-key" to apiKey,
-                "anthropic-version" to "2023-06-01",
-            ),
+        val headers = mapOf(
+            "x-api-key" to apiKey,
+            "anthropic-version" to "2023-06-01",
         )
-        val data = json.optJSONArray("data") ?: return emptyList()
         val out = ArrayList<ModelEntry>()
-        for (i in 0 until data.length()) {
-            val item = data.optJSONObject(i) ?: continue
-            val id = item.optString("id").trim()
-            if (id.isEmpty()) continue
-            out += ModelEntry(
-                id,
-                ContextWindow.parseHint(item) ?: 0,
-                ReasoningOptions.parseModel(item),
-            )
+        val seenCursors = HashSet<String>()
+        var afterId: String? = null
+        for (page in 0 until 30) {
+            val url = "https://api.anthropic.com/v1/models?limit=100".toHttpUrl()
+                .newBuilder()
+                .apply { if (!afterId.isNullOrBlank()) addQueryParameter("after_id", afterId) }
+                .build()
+            val json = getJson(url.toString(), headers)
+            val data = json.optJSONArray("data") ?: break
+            for (i in 0 until data.length()) {
+                val item = data.optJSONObject(i) ?: continue
+                val id = item.optString("id").trim()
+                if (id.isEmpty()) continue
+                out += ModelEntry(
+                    id,
+                    ContextWindow.parseHint(item) ?: 0,
+                    ReasoningOptions.parseModel(item),
+                )
+            }
+            val lastId = json.optString("last_id").trim()
+            if (!json.optBoolean("has_more", false) || lastId.isEmpty() ||
+                !seenCursors.add(lastId)
+            ) {
+                break
+            }
+            afterId = lastId
         }
         return out
     }
 
     private suspend fun modelsGemini(apiKey: String): List<ModelEntry> {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models" +
-            "?pageSize=1000&key=" + URLEncoder.encode(apiKey, "UTF-8")
-        val models = getJson(url, emptyMap()).optJSONArray("models") ?: return emptyList()
+        // Ключ передаём заголовком, а не query-параметром: URL не должен
+        // светиться с ключом в логах/ошибках/истории.
+        val headers = mapOf("x-goog-api-key" to apiKey)
         val out = ArrayList<ModelEntry>()
-        for (i in 0 until models.length()) {
-            val item = models.optJSONObject(i) ?: continue
-            val name = item.optString("name").removePrefix("models/").trim()
-            val methods = item.optJSONArray("supportedGenerationMethods")
-            val canGenerate = methods == null ||
-                (0 until methods.length()).any { methods.optString(it) == "generateContent" }
-            if (name.isNotEmpty() && canGenerate) {
-                out += ModelEntry(
-                    name,
-                    ContextWindow.parseHint(item) ?: 0,
-                    ReasoningOptions.parseModel(item),
-                )
+        val seenTokens = HashSet<String>()
+        var pageToken: String? = null
+        for (page in 0 until 50) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models".toHttpUrl()
+                .newBuilder()
+                .addQueryParameter("pageSize", "1000")
+                .apply {
+                    if (!pageToken.isNullOrBlank()) addQueryParameter("pageToken", pageToken)
+                }
+                .build()
+            val json = getJson(url.toString(), headers)
+            val models = json.optJSONArray("models") ?: break
+            for (i in 0 until models.length()) {
+                val item = models.optJSONObject(i) ?: continue
+                val name = item.optString("name").removePrefix("models/").trim()
+                val methods = item.optJSONArray("supportedGenerationMethods")
+                val canGenerate = methods == null ||
+                    (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                if (name.isNotEmpty() && canGenerate) {
+                    out += ModelEntry(
+                        name,
+                        ContextWindow.parseHint(item) ?: 0,
+                        ReasoningOptions.parseModel(item),
+                    )
+                }
             }
-            if (out.size >= 200) break
+            val next = json.optString("nextPageToken").trim()
+            if (next.isEmpty() || !seenTokens.add(next)) break
+            pageToken = next
         }
         return out
     }
@@ -358,6 +392,9 @@ object LlmApi {
             ?: throw IllegalArgumentException("Invalid URL")
         if (parsed.scheme != "http" && parsed.scheme != "https") {
             throw IllegalArgumentException("Only http/https URLs are allowed")
+        }
+        if (parsed.scheme == "http" && !isPrivateOrLoopbackHost(parsed.host)) {
+            throw IllegalArgumentException(httpBlockedMessage())
         }
         val builder = Request.Builder()
             .url(parsed)
@@ -380,23 +417,88 @@ object LlmApi {
         else -> error("Provider is not OpenAI-compatible")
     }
 
-    private fun normalizeChatUrl(baseUrl: String): String {
-        val base = baseUrl.trim().trimEnd('/')
+    internal fun normalizeChatUrl(baseUrl: String): String {
+        val base = validateCustomBase(baseUrl)
         return when {
             base.endsWith("/chat/completions") -> base
-            base.endsWith("/v1") -> "$base/chat/completions"
+            // Готовый префикс API: /v1, /v2, /api/v3 и т.п. Не дописываем
+            // повторно /v1 — иначе получается .../v2/v1/chat/completions.
+            hasApiPath(base) -> "$base/chat/completions"
             else -> "$base/v1/chat/completions"
         }
     }
 
-    private fun modelsUrl(baseUrl: String): String {
-        val base = baseUrl.trim().trimEnd('/')
+    internal fun modelsUrl(baseUrl: String): String {
+        val base = validateCustomBase(baseUrl)
         return when {
             base.endsWith("/chat/completions") ->
                 base.removeSuffix("/chat/completions") + "/models"
-            base.endsWith("/v1") -> "$base/models"
+            hasApiPath(base) -> "$base/models"
             else -> "$base/v1/models"
         }
+    }
+
+    private fun hasApiPath(base: String): Boolean {
+        val parsed = base.toHttpUrlOrNull() ?: return false
+        return parsed.encodedPath.trim('/').isNotEmpty()
+    }
+
+    private fun validateCustomBase(baseUrl: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+        val parsed = base.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException(
+                if (AppText.isRu) "Некорректный Base URL" else "Invalid base URL",
+            )
+        if (parsed.scheme != "http" && parsed.scheme != "https") {
+            throw IllegalArgumentException(httpBlockedMessage())
+        }
+        if (parsed.scheme == "http" && !isPrivateOrLoopbackHost(parsed.host)) {
+            throw IllegalArgumentException(httpBlockedMessage())
+        }
+        return base
+    }
+
+    /** HTTP без TLS допустим только для localhost/частных сетей. */
+    internal fun isAllowedHttpBaseUrl(baseUrl: String): Boolean {
+        val parsed = baseUrl.trim().toHttpUrlOrNull() ?: return false
+        return parsed.scheme == "https" ||
+            (parsed.scheme == "http" && isPrivateOrLoopbackHost(parsed.host))
+    }
+
+    internal fun isPrivateOrLoopbackHost(host: String): Boolean {
+        val h = host.trim().lowercase(Locale.ROOT).trim('[', ']')
+        if (h.isEmpty()) return false
+        if (h == "localhost" || h == "::1" || h == "0:0:0:0:0:0:0:1") return true
+        if (h.endsWith(".localhost") || h.endsWith(".local")) return true
+        // IPv6 loopback/link-local/ULA (fc00::/7, fe80::/10).
+        if (h.contains(':')) {
+            return h.startsWith("fc") || h.startsWith("fd") ||
+                h.startsWith("fe8") || h.startsWith("fe9") ||
+                h.startsWith("fea") || h.startsWith("feb")
+        }
+        val parts = h.split('.')
+        if (parts.size == 4) {
+            val nums = parts.map { it.toIntOrNull() ?: return false }
+            if (nums.any { it !in 0..255 }) return false
+            val a = nums[0]
+            val b = nums[1]
+            return when {
+                a == 127 || a == 10 || a == 0 -> true
+                a == 172 && b in 16..31 -> true
+                a == 192 && b == 168 -> true
+                a == 169 && b == 254 -> true
+                a == 100 && b in 64..127 -> true
+                else -> false
+            }
+        }
+        // Односоставное имя (myserver) — локальный/intranet хост.
+        return !h.contains('.')
+    }
+
+    private fun httpBlockedMessage(): String = if (AppText.isRu) {
+        "HTTP разрешён только для localhost или частной сети; используйте HTTPS"
+    } else {
+        "HTTP is allowed only for localhost or private networks; use HTTPS"
     }
 
     private suspend fun sendReply(
@@ -420,17 +522,32 @@ object LlmApi {
                 continue
             }
             if (code in 200..299) {
-                val reply = when (provider.kind) {
-                    ProviderKind.OPENAI,
-                    ProviderKind.DEEPSEEK,
-                    ProviderKind.NVIDIA,
-                    ProviderKind.CUSTOM_OPENAI,
-                    -> LlmReasoning.openAi(body)
-                    ProviderKind.CLAUDE -> LlmReasoning.claude(body)
-                    ProviderKind.GEMINI -> geminiReply(body)
+                val reply = try {
+                    when (provider.kind) {
+                        ProviderKind.OPENAI,
+                        ProviderKind.DEEPSEEK,
+                        ProviderKind.NVIDIA,
+                        ProviderKind.CUSTOM_OPENAI,
+                        -> LlmReasoning.openAi(body)
+                        ProviderKind.CLAUDE -> LlmReasoning.claude(body)
+                        ProviderKind.GEMINI -> geminiReply(body)
+                    }
+                } catch (e: JSONException) {
+                    // Не-JSON тело при HTTP 200 (captive portal, обрезанный
+                    // ответ, SSE с Content-Type: application/json) — ретраим
+                    // в общем цикле, а не падаем сырым org.json в UI.
+                    if (attempt < maxRetries) {
+                        val wait = backoffMs(attempt)
+                        Log.w("LLDroid", "LLM invalid JSON, retry ${attempt + 1}")
+                        onRetry?.invoke(attempt + 1, wait, "invalid response")
+                        delay(wait)
+                        attempt++
+                        continue
+                    }
+                    throw Exception(invalidResponseMessage(), e)
                 }
                 if (reply.content.isBlank()) {
-                    Log.d("LLDroid", "LLM empty body: ${body.take(1200)}")
+                    Log.d("LLDroid", "LLM empty body, length=${body.length}")
                     if (attempt < maxRetries) {
                         val wait = backoffMs(attempt)
                         Log.w("LLDroid", "LLM empty response, retry ${attempt + 1}")
@@ -482,6 +599,28 @@ object LlmApi {
      * SSE-стрим OpenAI-совместимого API: reasoning-дельты отдаём сразу,
      * контент копим до конца. Если шлюз ответил обычным JSON — парсим его.
      */
+    private fun invalidResponseMessage(): String = if (AppText.isRu) {
+        "Некорректный ответ сервера"
+    } else {
+        "Invalid server response"
+    }
+
+    private fun deltaText(value: Any?): String = when (value) {
+        is String -> value
+        is JSONArray -> buildString {
+            for (i in 0 until value.length()) {
+                when (val item = value.opt(i)) {
+                    is String -> append(item)
+                    is JSONObject -> {
+                        val text = item.optString("text")
+                        if (text.isNotEmpty()) append(text)
+                    }
+                }
+            }
+        }
+        else -> ""
+    }
+
     private suspend fun streamOpenAi(
         request: Request,
         onRetry: ((Int, Long, String) -> Unit)?,
@@ -522,7 +661,19 @@ object LlmApi {
                     val contentType = response.header("Content-Type").orEmpty()
                     if (!contentType.contains("text/event-stream", ignoreCase = true)) {
                         val body = response.body?.string().orEmpty()
-                        val reply = LlmReasoning.openAi(body)
+                        val reply = try {
+                            LlmReasoning.openAi(body)
+                        } catch (e: JSONException) {
+                            if (attempt < MAX_RETRIES) {
+                                val wait = backoffMs(attempt)
+                                onRetry?.invoke(attempt + 1, wait, "invalid response")
+                                delay(wait)
+                                attempt++
+                                if (emitted) muted = true
+                                return@use StreamOutcome.Retry
+                            }
+                            throw Exception(invalidResponseMessage(), e)
+                        }
                         if (reply.reasoning.isNotBlank()) {
                             emitted = true
                             if (!muted) onReasoning.invoke(reply.reasoning)
@@ -557,20 +708,15 @@ object LlmApi {
                         }
                     }
                     var promptTokens = 0
-                    while (true) {
-                        if (!currentCoroutineContext().isActive) {
-                            call.cancel()
-                            throw kotlinx.coroutines.CancellationException()
-                        }
-                        val line = source.readUtf8Line() ?: break
-                        if (line.isEmpty() || line.startsWith(":")) continue
-                        if (!line.startsWith("data:")) continue
-                        val data = line.substring(5).trim()
-                        if (data == "[DONE]") break
+                    var sawDone = false
+                    fun processEvent(data: String): Boolean {
+                        val trimmed = data.trim()
+                        if (trimmed.isEmpty()) return false
+                        if (trimmed == "[DONE]") return true
                         val json = try {
-                            JSONObject(data)
+                            JSONObject(trimmed)
                         } catch (_: Exception) {
-                            continue
+                            return false
                         }
                         json.optJSONObject("usage")?.let { usage ->
                             promptTokens = usage.optInt(
@@ -581,26 +727,85 @@ object LlmApi {
                         val delta = json.optJSONArray("choices")
                             ?.optJSONObject(0)
                             ?.optJSONObject("delta")
-                            ?: continue
-                        val deltaReasoning = (delta.opt("reasoning_content") as? String)
-                            ?: (delta.opt("reasoning") as? String)
-                            ?: ""
+                            ?: return false
+                        val deltaReasoning = deltaText(delta.opt("reasoning_content"))
+                            .ifEmpty { deltaText(delta.opt("reasoning")) }
                         if (deltaReasoning.isNotEmpty()) {
                             reasoning.append(deltaReasoning)
+                            // Любой показанный дельта-пакет запрещает повторно
+                            // стримить его в UI после ретрая.
                             emitted = true
                             if (!muted) {
                                 pendingReasoning.append(deltaReasoning)
                                 flushPending(false)
                             }
                         }
-                        val deltaContent = delta.opt("content") as? String ?: ""
+                        val deltaContent = deltaText(delta.opt("content"))
                         if (deltaContent.isNotEmpty()) {
                             content.append(deltaContent)
+                            emitted = true
                             if (!muted) {
                                 pendingContent.append(deltaContent)
                                 flushPending(false)
                             }
                         }
+                        return false
+                    }
+                    val dataLines = ArrayList<String>()
+                    while (true) {
+                        if (!currentCoroutineContext().isActive) {
+                            call.cancel()
+                            throw kotlinx.coroutines.CancellationException()
+                        }
+                        val line = source.readUtf8Line() ?: break
+                        if (line.isEmpty()) {
+                            // Событие SSE завершается пустой строкой; несколько
+                            // строк data: склеиваются через перевод строки.
+                            if (dataLines.isNotEmpty()) {
+                                val lines = dataLines.toList()
+                                dataLines.clear()
+                                val event = lines.joinToString("\n")
+                                if (processEvent(event)) {
+                                    sawDone = true
+                                    break
+                                }
+                                // Нестандартный шлюз может писать несколько data: без
+                                // пустой строки между ними; разбираем построчно.
+                                if (lines.size > 1) {
+                                    for (line in lines) {
+                                        if (processEvent(line)) {
+                                            sawDone = true
+                                            break
+                                        }
+                                    }
+                                    if (sawDone) break
+                                }
+                            }
+                            continue
+                        }
+                        if (line.startsWith(":")) continue
+                        if (!line.startsWith("data:")) continue
+                        val value = line.substring(5).removePrefix(" ")
+                        dataLines += value
+                    }
+                    if (!sawDone && dataLines.isNotEmpty()) {
+                        val lines = dataLines.toList()
+                        dataLines.clear()
+                        if (processEvent(lines.joinToString("\n"))) {
+                            sawDone = true
+                        } else if (lines.size > 1) {
+                            for (line in lines) {
+                                if (processEvent(line)) {
+                                    sawDone = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if (!sawDone) {
+                        // Обрыв SSE без [DONE] — неполный ответ; уходим в общий
+                        // retry-цикл вместо тихого принятия обрезанного контента.
+                        throw IOException("SSE stream ended without [DONE]")
                     }
                     flushPending(true)
                     val (clean, tagReasoning) = LlmReasoning.splitThinkTags(content.toString())
@@ -878,7 +1083,9 @@ object LlmApi {
         if (chat.length() == 0) {
             chat.put(JSONObject().put("role", "user").put("content", "Continue."))
         }
-        val normalized = ensureUserEdges(chat)
+        val normalized = ensureUserEdges(chat) {
+            JSONObject().put("role", "user").put("content", "Continue.")
+        }
         val body = JSONObject().apply {
             put("model", model)
             val budget = when (reasoning?.rank ?: 0) {
@@ -964,7 +1171,13 @@ object LlmApi {
                 },
             )
         }
-        val normalized = ensureUserEdges(contents)
+        val normalized = ensureUserEdges(contents) {
+            // Gemini accepts only `parts`, not OpenAI-style `content`.
+            JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", "Continue.")))
+            }
+        }
         val body = JSONObject().apply {
             put("contents", normalized)
             if (system.isNotEmpty()) {
@@ -1046,16 +1259,19 @@ object LlmApi {
      * сообщением пользователя. История из чата может начинаться с ответа
      * агента — добавляем служебную реплику.
      */
-    private fun ensureUserEdges(messages: JSONArray): JSONArray {
+    internal fun ensureUserEdges(
+        messages: JSONArray,
+        synthetic: () -> JSONObject,
+    ): JSONArray {
         val out = JSONArray()
         if (messages.length() == 0 || messages.getJSONObject(0).optString("role") != "user") {
-            out.put(JSONObject().put("role", "user").put("content", "Continue."))
+            out.put(synthetic())
         }
         for (i in 0 until messages.length()) {
             out.put(messages.getJSONObject(i))
         }
         if (out.length() == 0 || out.getJSONObject(out.length() - 1).optString("role") != "user") {
-            out.put(JSONObject().put("role", "user").put("content", "Continue."))
+            out.put(synthetic())
         }
         return out
     }

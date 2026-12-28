@@ -60,9 +60,16 @@ internal object ModelsDevCatalog {
                 }
             }
         }
+        val appUpdatedAt = try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        } catch (_: Exception) {
+            0L
+        }
         try {
             val cache = File(ctx.filesDir, CACHE_FILE)
-            if (cache.exists() && cache.length() > 0) {
+            if (cache.exists() && cache.length() > 0 &&
+                shouldUseCache(cache.lastModified(), appUpdatedAt)
+            ) {
                 val parsed = parseContextMap(cache.readText())
                 if (parsed.isNotEmpty()) contexts = parsed
             }
@@ -71,7 +78,9 @@ internal object ModelsDevCatalog {
         }
         try {
             val cache = File(ctx.filesDir, REASONING_CACHE_FILE)
-            if (cache.exists() && cache.length() > 0) {
+            if (cache.exists() && cache.length() > 0 &&
+                shouldUseCache(cache.lastModified(), appUpdatedAt)
+            ) {
                 val parsed = parseReasoningMap(cache.readText())
                 if (parsed.isNotEmpty()) reasoning = parsed
             }
@@ -80,6 +89,10 @@ internal object ModelsDevCatalog {
         }
         refreshIfStale()
     }
+
+    /** Кэш старше установленного APK отбрасываем: встроенный каталог новее. */
+    internal fun shouldUseCache(cacheModifiedMs: Long, appUpdatedMs: Long): Boolean =
+        appUpdatedMs <= 0L || cacheModifiedMs >= appUpdatedMs
 
     fun contextFor(provider: ProviderConfig, model: String): Int? =
         lookup(contexts, provider, model)
@@ -265,11 +278,13 @@ internal object ModelsDevCatalog {
         } catch (_: Exception) {
             0L
         }
-        if (!force && cacheAt > 0 && now - cacheAt < REFRESH_TTL_MS) return
-        if (!force && now - lastAttemptAt < RETRY_MIN_MS) return
-        if (refreshing) return
-        refreshing = true
-        lastAttemptAt = now
+        synchronized(this) {
+            if (!force && cacheAt > 0 && now - cacheAt < REFRESH_TTL_MS) return
+            if (!force && now - lastAttemptAt < RETRY_MIN_MS) return
+            if (refreshing) return
+            refreshing = true
+            lastAttemptAt = now
+        }
         scope.launch {
             try {
                 val request = Request.Builder()
@@ -285,20 +300,32 @@ internal object ModelsDevCatalog {
                 if (parsed.isNotEmpty()) {
                     val compact = JSONObject()
                     parsed.forEach { (key, value) -> compact.put(key, value) }
-                    val tmp = File(ctx.filesDir, "$CACHE_FILE.tmp")
-                    tmp.writeText(compact.toString())
-                    val target = File(ctx.filesDir, CACHE_FILE)
-                    if (!tmp.renameTo(target)) {
-                        target.writeText(compact.toString())
-                        tmp.delete()
+                    val tmp = File.createTempFile(CACHE_FILE + ".", ".tmp", ctx.filesDir)
+                    try {
+                        tmp.writeText(compact.toString())
+                        val target = File(ctx.filesDir, CACHE_FILE)
+                        if (!tmp.renameTo(target)) {
+                            target.writeText(compact.toString())
+                            tmp.delete()
+                        }
+                    } finally {
+                        if (tmp.exists()) tmp.delete()
                     }
                     val reasoningText = reasoningToCompact(parsedReasoning).toString()
-                    val rtmp = File(ctx.filesDir, "$REASONING_CACHE_FILE.tmp")
-                    rtmp.writeText(reasoningText)
-                    val rtarget = File(ctx.filesDir, REASONING_CACHE_FILE)
-                    if (!rtmp.renameTo(rtarget)) {
-                        rtarget.writeText(reasoningText)
-                        rtmp.delete()
+                    val rtmp = File.createTempFile(
+                        REASONING_CACHE_FILE + ".",
+                        ".tmp",
+                        ctx.filesDir,
+                    )
+                    try {
+                        rtmp.writeText(reasoningText)
+                        val rtarget = File(ctx.filesDir, REASONING_CACHE_FILE)
+                        if (!rtmp.renameTo(rtarget)) {
+                            rtarget.writeText(reasoningText)
+                            rtmp.delete()
+                        }
+                    } finally {
+                        if (rtmp.exists()) rtmp.delete()
                     }
                     File(ctx.filesDir, CACHE_AT_FILE).writeText(now.toString())
                     contexts = parsed
@@ -318,7 +345,9 @@ internal object ModelsDevCatalog {
             } catch (e: Exception) {
                 Log.w(TAG, "models.dev refresh failed: ${e.message}")
             } finally {
-                refreshing = false
+                synchronized(this@ModelsDevCatalog) {
+                    refreshing = false
+                }
             }
         }
     }

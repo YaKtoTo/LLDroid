@@ -58,8 +58,34 @@ class LlmReasoningTest {
             """.trimIndent(),
         )
         assertEquals("ok", reply.content)
-        assertTrue(reply.reasoning.contains("first"))
-        assertTrue(reply.reasoning.contains("second"))
+        assertEquals("first\nsecond", reply.reasoning)
+    }
+
+    @Test
+    fun joinsOpenAiContentPartsWithSeparator() {
+        val reply = LlmReasoning.openAi(
+            """
+            {"choices":[{"message":{
+              "content":[
+                {"type":"text","text":"Hello"},
+                {"type":"text","text":"World"}
+              ]
+            }}]}
+            """.trimIndent(),
+        )
+        assertEquals("Hello\nWorld", reply.content)
+    }
+
+    @Test
+    fun joinsClaudeAndGeminiTextBlocksWithSeparator() {
+        val claude = LlmReasoning.claude(
+            """{"content":[{"type":"text","text":"Hello"},{"type":"text","text":"World"}]}""",
+        )
+        assertEquals("Hello\nWorld", claude.content)
+        val gemini = LlmReasoning.gemini(
+            """{"candidates":[{"content":{"parts":[{"text":"Hello"},{"text":"World"}]}}]}""",
+        )
+        assertEquals("Hello\nWorld", gemini.content)
     }
 
     @Test

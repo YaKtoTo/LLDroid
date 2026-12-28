@@ -26,8 +26,11 @@ class ShellService : IShellService.Stub() {
         System.exit(0)
     }
 
+    private fun formatResult(code: Int, out: CharSequence, err: CharSequence): String =
+        "$code\n${out.length}\n$out$err"
+
     override fun exec(command: String, workDir: String?, timeoutMs: Int): String {
-        if (!lock.tryLock()) return "125\n\n<<<ERR>>>\nbusy"
+        if (!lock.tryLock()) return formatResult(125, "", "busy")
         return try {
             val pb = ProcessBuilder("sh", "-c", command)
             if (!workDir.isNullOrBlank()) pb.directory(File(workDir))
@@ -56,16 +59,17 @@ class ShellService : IShellService.Stub() {
             t2.start()
             val ok = proc.waitFor(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             if (!ok) {
+                runCatching { ProcessTree.killTree(proc.pid().toInt()) }
                 proc.destroyForcibly()
                 t1.join(1000)
                 t2.join(1000)
-                return "124\n${out}\n<<<ERR>>>\ntimed out after ${timeoutMs}ms"
+                return formatResult(124, out, "timed out after ${timeoutMs}ms")
             }
             t1.join(1000)
             t2.join(1000)
-            "${proc.exitValue()}\n${out}\n<<<ERR>>>\n${err}"
+            formatResult(proc.exitValue(), out, err)
         } catch (e: Exception) {
-            "1\n\n<<<ERR>>>\n${e.message}"
+            formatResult(1, "", e.message ?: e.javaClass.simpleName)
         } finally {
             current = null
             lock.unlock()
@@ -109,6 +113,7 @@ class ShellService : IShellService.Stub() {
             t2.start()
             val finished = proc.waitFor(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             if (!finished) {
+                runCatching { ProcessTree.killTree(proc.pid().toInt()) }
                 proc.destroyForcibly()
                 t1.join(1000)
                 t2.join(1000)

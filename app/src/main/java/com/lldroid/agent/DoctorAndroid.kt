@@ -52,7 +52,16 @@ object DoctorAndroid {
             ctx.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
         ) ?: ""
-        enabled.split(':').any { it.contains(ctx.packageName) }
+        enabled.split(':').any { entry ->
+            val trimmed = entry.trim()
+            if (trimmed.isEmpty()) return@any false
+            val pkg = trimmed.substringBefore('/')
+            pkg == ctx.packageName ||
+                trimmed == android.content.ComponentName(
+                    ctx,
+                    LldroidAccessibilityService::class.java,
+                ).flattenToString()
+        }
     } catch (_: Throwable) {
         false
     }
@@ -683,7 +692,8 @@ object DoctorAndroid {
         }
         val active = SettingsManager.activeProvider()
         val hasKey = SettingsManager.hasApiKey(active)
-        val model = SettingsManager.model(active.id).ifBlank { "не выбрана" }
+        val selectedModel = SettingsManager.model(active.id).trim()
+        val model = selectedModel.ifBlank { "не выбрана" }
         val configured = SettingsManager.providers().count { SettingsManager.hasApiKey(it) }
         val details = mapOf(
             "provider" to active.id,
@@ -691,17 +701,8 @@ object DoctorAndroid {
             "model" to model,
             "configuredProviders" to configured.toString(),
         )
-        return if (hasKey) {
-            DoctorOutcome(
-                status = DoctorStatus.OK,
-                summary = Localized(
-                    "Ключ для ${active.label} сохранён",
-                    "Key for ${active.label} is saved",
-                ),
-                details = details,
-            )
-        } else {
-            DoctorOutcome(
+        return when {
+            !hasKey -> DoctorOutcome(
                 status = DoctorStatus.WARN,
                 summary = Localized(
                     "API-ключ для ${active.label} не задан",
@@ -712,6 +713,27 @@ object DoctorAndroid {
                     "The agent cannot reply without a key. Settings → API → provider key.",
                 ),
                 fixes = listOf(DoctorFixAction(DoctorFixes.OPEN_API_SETTINGS)),
+                details = details,
+            )
+            selectedModel.isBlank() -> DoctorOutcome(
+                status = DoctorStatus.WARN,
+                summary = Localized(
+                    "Ключ для ${active.label} сохранён, но модель не выбрана",
+                    "Key for ${active.label} is saved but no model is selected",
+                ),
+                hint = Localized(
+                    "Выберите модель в Настройки → API, иначе агент не сможет выполнить ни одного запроса.",
+                    "Select a model in Settings → API, otherwise the agent cannot send requests.",
+                ),
+                fixes = listOf(DoctorFixAction(DoctorFixes.OPEN_API_SETTINGS)),
+                details = details,
+            )
+            else -> DoctorOutcome(
+                status = DoctorStatus.OK,
+                summary = Localized(
+                    "Ключ для ${active.label} сохранён",
+                    "Key for ${active.label} is saved",
+                ),
                 details = details,
             )
         }

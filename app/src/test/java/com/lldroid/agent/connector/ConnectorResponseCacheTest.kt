@@ -43,4 +43,28 @@ class ConnectorResponseCacheTest {
         assertNull(cache.get("a"))
         assertEquals(0, cache.sizeBytes())
     }
+
+    @Test
+    fun getRefreshesLruOrder() {
+        val cache = ConnectorResponseCache(maxBytes = 100, maxEntries = 2)
+        cache.put("a", "1")
+        cache.put("b", "2")
+        assertEquals("1", cache.get("a"))
+        cache.put("c", "3")
+        assertNull(cache.get("b"))
+        assertEquals("1", cache.get("a"))
+        assertEquals("3", cache.get("c"))
+    }
+
+    @Test
+    fun oversizedPutRemovesPreviousEntryForSameKey() {
+        val cache = ConnectorResponseCache(maxBytes = 5, maxEntries = 10)
+        cache.put("a", "123")
+        cache.put("a", "123456")
+        assertNull(cache.get("a"))
+        assertEquals(0, cache.sizeBytes())
+        cache.put("b", "1")
+        cache.remove("b")
+        assertNull(cache.get("b"))
+    }
 }

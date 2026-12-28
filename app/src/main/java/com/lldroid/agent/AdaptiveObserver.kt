@@ -26,12 +26,15 @@ class FrameSample(
     val screenWidth: Int = gridWidth,
     val screenHeight: Int = gridHeight,
 ) {
-    val cells: IntArray = cells.copyOf()
+    private val cellsData: IntArray = cells.copyOf()
+
+    /** Копия, чтобы вызывающий не мог испортить baseline кадра. */
+    val cells: IntArray get() = cellsData.copyOf()
 
     init {
         require(gridWidth > 0 && gridHeight > 0) { "grid size must be positive" }
-        require(this.cells.size == gridWidth * gridHeight) {
-            "cells size ${this.cells.size} != ${gridWidth}x$gridHeight"
+        require(cellsData.size == gridWidth * gridHeight) {
+            "cells size ${cellsData.size} != ${gridWidth}x$gridHeight"
         }
         require(screenWidth >= 0 && screenHeight >= 0) { "screen size must be non-negative" }
     }
@@ -43,11 +46,11 @@ class FrameSample(
             gridHeight == other.gridHeight &&
             screenWidth == other.screenWidth &&
             screenHeight == other.screenHeight &&
-            cells.contentEquals(other.cells)
+            cellsData.contentEquals(other.cellsData)
     }
 
     override fun hashCode(): Int {
-        var result = cells.contentHashCode()
+        var result = cellsData.contentHashCode()
         result = 31 * result + gridWidth
         result = 31 * result + gridHeight
         result = 31 * result + screenWidth
@@ -117,6 +120,7 @@ class ObserverCancellation : CancelSignal {
 
     override fun isCancelled(): Boolean = cancelled
 
+    @Synchronized
     fun cancel() {
         cancelled = true
     }
@@ -249,14 +253,17 @@ class ScreenChangeSampler(
 ) {
     private var previous: FrameSample? = null
 
-    val hasBaseline: Boolean get() = previous != null
+    val hasBaseline: Boolean @Synchronized get() = previous != null
 
+    @Synchronized
     fun currentBaseline(): FrameSample? = previous
 
+    @Synchronized
     fun resetBaseline() {
         previous = null
     }
 
+    @Synchronized
     fun sample(cancel: CancelSignal = CancelSignal.NEVER): SampleResult {
         val startedAt = clock.nowMs()
         if (cancel.isCancelled()) return SampleResult.Cancelled
@@ -493,8 +500,9 @@ class AdaptiveObserver(
     private val recent = mutableListOf<ObserverEvent>()
 
     val events: List<ObserverEvent>
-        get() = recent.toList()
+        @Synchronized get() = recent.toList()
 
+    @Synchronized
     fun start(nowMs: Long): List<ObserverEvent> {
         if (state == ObserverState.SCHEDULED || state == ObserverState.CAPTURING) return emptyList()
         resetState()
@@ -506,6 +514,7 @@ class AdaptiveObserver(
         return emit(ObserverEvent.Started(nowMs, firstAt))
     }
 
+    @Synchronized
     fun stop(nowMs: Long): List<ObserverEvent> {
         lastNowMs = nowMs
         if (state == ObserverState.IDLE || state == ObserverState.STOPPED) return emptyList()
@@ -529,6 +538,7 @@ class AdaptiveObserver(
     }
 
     /** Сообщает о действии агента; несколько действий подряд склеиваются debounce-ом. */
+    @Synchronized
     fun onAction(action: String, nowMs: Long): List<ObserverEvent> {
         lastNowMs = nowMs
         if (state != ObserverState.SCHEDULED && state != ObserverState.CAPTURING) return emptyList()
@@ -548,6 +558,7 @@ class AdaptiveObserver(
      * [ObserverEvent.CaptureRequested] и переводит машину в [ObserverState.CAPTURING].
      * Иначе возвращает пустой список или [ObserverEvent.CaptureSkipped].
      */
+    @Synchronized
     fun onTick(nowMs: Long): List<ObserverEvent> {
         lastNowMs = nowMs
         if (state != ObserverState.SCHEDULED) return emptyList()
@@ -559,6 +570,7 @@ class AdaptiveObserver(
                 budgetExhausted = true
                 nextCaptureAtMs = null
                 nextReason = null
+                state = ObserverState.STOPPED
             } else {
                 nextCaptureAtMs = blocked.retryAtMs
             }
@@ -578,6 +590,7 @@ class AdaptiveObserver(
     }
 
     /** Применяет результат сэмпла и планирует следующий кадр по адаптивной политике. */
+    @Synchronized
     fun onSampleResult(result: SampleResult, nowMs: Long): List<ObserverEvent> {
         lastNowMs = nowMs
         if (state != ObserverState.CAPTURING) return emptyList()
@@ -658,6 +671,7 @@ class AdaptiveObserver(
         return out
     }
 
+    @Synchronized
     fun snapshot(nowMs: Long = lastNowMs): ObserverSnapshot {
         pruneCaptureWindow(nowMs)
         return ObserverSnapshot(
@@ -680,6 +694,7 @@ class AdaptiveObserver(
         )
     }
 
+    @Synchronized
     fun timeUntilNextCaptureMs(nowMs: Long): Long? {
         if (state != ObserverState.SCHEDULED) return null
         val due = nextCaptureAtMs ?: return null

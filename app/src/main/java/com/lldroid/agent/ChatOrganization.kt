@@ -1025,14 +1025,15 @@ object ChatOrganization {
         if (versionValue !is Number || versionValue.toDouble() != versionValue.toLong().toDouble()) {
             parseFail(ChatOrgErrorCode.INVALID_JSON, "Field 'version' must be an integer", "version")
         }
-        val version = versionValue.toLong().toInt()
-        if (version != STATE_VERSION) {
+        val versionLong = versionValue.toLong()
+        if (versionLong != STATE_VERSION.toLong()) {
             parseFail(
                 ChatOrgErrorCode.UNSUPPORTED_VERSION,
-                "Unsupported state version $version (expected $STATE_VERSION)",
+                "Unsupported state version $versionLong (expected $STATE_VERSION)",
                 "version",
             )
         }
+        val version = versionLong.toInt()
         val folders = mutableListOf<ChatFolder>()
         val foldersValue = root.opt("folders")
         if (foldersValue != null && foldersValue != JSONObject.NULL) {

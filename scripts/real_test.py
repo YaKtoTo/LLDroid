@@ -41,6 +41,8 @@ async def main() -> None:
     print("-" * 50)
     result = await planner.run(task)
     print(planner.format_result(result))
+    if not getattr(result, "success", False):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

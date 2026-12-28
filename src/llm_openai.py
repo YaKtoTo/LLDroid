@@ -6,7 +6,14 @@ import logging
 
 from openai import AsyncOpenAI
 
-from .llm_client import LLMClient, LLMResponse, TokenUsage, parse_json_safe, with_retry
+from .llm_client import (
+    LLMClient,
+    LLMResponse,
+    TokenUsage,
+    llm_timeout,
+    parse_json_safe,
+    with_retry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +22,11 @@ DEFAULT_MODEL = "gpt-4o-mini"
 
 class OpenAIClient(LLMClient):
     def __init__(self, api_key: str) -> None:
-        self._client = AsyncOpenAI(api_key=api_key)
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            timeout=llm_timeout(),
+            max_retries=0,
+        )
 
     @with_retry(max_retries=3, base_delay=1.0)
     async def send_message(
@@ -46,3 +57,6 @@ class OpenAIClient(LLMClient):
             usage=usage,
             model=model_name,
         )
+
+    async def aclose(self) -> None:
+        await self._client.close()

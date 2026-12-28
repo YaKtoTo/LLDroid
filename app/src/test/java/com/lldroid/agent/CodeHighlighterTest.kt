@@ -3,6 +3,7 @@ package com.lldroid.agent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class CodeHighlighterTest {
     @Test
@@ -67,6 +68,19 @@ class CodeHighlighterTest {
     @Test
     fun unknownLanguageIsPlain() {
         assertTrue(CodeHighlighter.spans("anything", "brainfuck").isEmpty())
+    }
+
+    @Test
+    fun highlightingWorksInTurkishLocale() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("tr", "TR"))
+            val code = "IF (X) println()"
+            val spans = CodeHighlighter.spans(code, "KOTLIN")
+            assertEquals(listOf("IF"), tokens(code, spans, CodeTokenKind.KEYWORD))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 
     @Test

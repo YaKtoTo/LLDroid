@@ -11,6 +11,8 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import com.lldroid.agent.debian.DebianAbi
@@ -143,7 +145,7 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - scroll_to {"text":str?,"rid":str?,"direction":"down"|"up","max_swipes":int?} — swipe until the element appears.
 - clipboard_get {} — read the clipboard (may be blocked on Android 10+).
 - clipboard_set {"text":str} — copy text to the clipboard.
-- request_permission {"kind":"files"|"accessibility"|"overlay"|"notifications"} — open the right settings screen; the user confirms.
+- request_permission {"kind":"files"|"accessibility"|"overlay"|"notifications"|"write_settings"} - open the right settings screen; the user confirms.
 - check_permission {} — report granted/not for accessibility, overlay, write_settings, notifications and all-files access without guessing from EACCES.
 - ui_dump {} — write the full UI tree XML to /sdcard/Download/lldroid_ui.xml and return the path + size; use file_grep/shell on the file instead of loading XML into context.
 - press_key {"key":"HOME"|"BACK"|"RECENTS"|"ENTER"} — system button or IME Enter
@@ -237,7 +239,38 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
 """.trimIndent()
     }
 
+    private val runMutex = Mutex()
+
+    /**
+     * Запускает run. Глобальное состояние object (eventSink, pendingImage,
+     * contextLimitTokens, lastUiSnapshot) не рассчитано на два параллельных
+     * run — поэтому запуски сериализуются.
+     */
     suspend fun execute(
+        task: String,
+        history: List<ChatTurn> = emptyList(),
+        attachments: List<Attachment> = emptyList(),
+        chatId: String = "",
+        agentId: Long = 0L,
+        resume: RunCheckpoint? = null,
+        userMessageId: Long = 0L,
+        existingCheckpoint: ContextCheckpoint? = null,
+        onEvent: (AgentEvent) -> Unit,
+    ): String = runMutex.withLock {
+        executeInternal(
+            task = task,
+            history = history,
+            attachments = attachments,
+            chatId = chatId,
+            agentId = agentId,
+            resume = resume,
+            userMessageId = userMessageId,
+            existingCheckpoint = existingCheckpoint,
+            onEvent = onEvent,
+        )
+    }
+
+    private suspend fun executeInternal(
         task: String,
         history: List<ChatTurn> = emptyList(),
         attachments: List<Attachment> = emptyList(),
@@ -277,11 +310,14 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     SettingsManager.apiKey(runProvider),
                     runModel,
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Сеть/провайдер недоступны — остаётся семейная эвристика.
             }
             contextLimitTokens = ContextWindow.resolve(runProvider, runModel)
-            compactOutputReserve = when (SettingsManager.reasoningLevel.rank) {
+            val runReasoning = SettingsManager.normalizeReasoningLevel(runProvider, runModel)
+            compactOutputReserve = when (runReasoning.rank) {
                 0, 1, 2 -> 4096
                 3 -> 8192
                 else -> 12288
@@ -357,6 +393,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var webCalls = 0
             var overflowRecoveries = 0
             var emptyRecoveries = 0
+            var stallRecoveries = 0
+            var verifyFailures = 0
+            val maxStallRecoveries = 5
             var persistedCheckpoint: ContextCheckpoint? = existingCheckpoint
             fun persistCompactionCheckpoint(summary: String) {
                 if (userMessageId <= 0L) return
@@ -387,11 +426,19 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             val unlimited = maxIters == SettingsManager.UNLIMITED_ACTION_LIMIT
             val startIter = (resume?.iterations ?: 0) + 1
 
+            val runJob = currentCoroutineContext()[kotlinx.coroutines.Job]
             // Безлимит: Int.MAX_VALUE в 1..maxIters не переполняется и не ограничивает цикл.
             for (iter in startIter..maxIters) {
                 // Отмена (стоп из UI/уведомления/бабла) должна прерывать цикл
                 // до любого следующего действия.
                 currentCoroutineContext().ensureActive()
+                val health = LldroidAccessibilityService.healthGuard.status()
+                if (health.shouldAbortRun) {
+                    val msg = health.userMessage
+                        ?: AppText.t("Служба доступности не запущена. Включите её в настройках.")
+                    onEvent(AgentEvent.Note(msg))
+                    return@withContext INCOMPLETE_PREFIX + msg
+                }
                 var uiSummary = LldroidAccessibilityService.getUiSummary().take(2500)
                 val baseUiSummary = uiSummary
                 val currentApp = LldroidAccessibilityService.instance
@@ -411,7 +458,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "\nOCR fallback failed: ${ocrText.take(200)}"
                     }
                 }
-                lastUiSnapshot = baseUiSummary.lines().filter { it.isNotBlank() }
+                lastUiSnapshot = snapshotLines(baseUiSummary)
                 lastUiSnapshotPkg = currentApp
                 val bubble = LldroidAccessibilityService.overlayRect
                 val bubbleLine = if (bubble != null) {
@@ -669,6 +716,14 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val action = parseAction(raw)
                 if (action == null) {
                     Log.d("LLDroid", "ERROR: model reply is not valid JSON")
+                    stallRecoveries++
+                    if (stallRecoveries >= maxStallRecoveries) {
+                        val fail = INCOMPLETE_PREFIX + AppText.t(
+                            "Модель несколько раз подряд вернула некорректный ответ — задача остановлена.",
+                        )
+                        onEvent(AgentEvent.Note(fail))
+                        return@withContext fail
+                    }
                     messages.put(
                         msg(
                             "user",
@@ -689,6 +744,14 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val topLevelActions = action.optJSONArray("actions")
                 if (actionName.isBlank() && topLevelActions == null) {
                     Log.d("LLDroid", "ERROR: empty action name in model reply")
+                    stallRecoveries++
+                    if (stallRecoveries >= maxStallRecoveries) {
+                        val fail = INCOMPLETE_PREFIX + AppText.t(
+                            "Модель несколько раз подряд не указала действие — задача остановлена.",
+                        )
+                        onEvent(AgentEvent.Note(fail))
+                        return@withContext fail
+                    }
                     messages.put(
                         msg(
                             "user",
@@ -718,7 +781,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val batchActions = topLevelActions
                     ?: if (actionName == "batch") params.optJSONArray("actions") else null
                 if (batchActions != null) {
-                    if (dryRun) {
+                    val anyStepDryRun = (0 until batchActions.length()).any { i ->
+                        val step = batchActions.optJSONObject(i) ?: return@any false
+                        step.optBoolean("dry_run", false) ||
+                            step.optJSONObject("params")?.optBoolean("dry_run", false) == true
+                    }
+                    if (dryRun || anyStepDryRun) {
                         val preview = ToolProtocol.dryRunBatch(batchActions)
                         onEvent(
                             AgentEvent.ToolCall(
@@ -728,8 +796,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ),
                         )
                         messages.put(msg("user", preview.toString()))
+                        stallRecoveries++
+                        if (stallRecoveries >= maxStallRecoveries) {
+                            val fail = INCOMPLETE_PREFIX + AppText.t(
+                                "Модель повторяет только предпросмотр — задача остановлена.",
+                            )
+                            onEvent(AgentEvent.Note(fail))
+                            return@withContext fail
+                        }
                         continue
                     }
+                    stallRecoveries = 0
                     actionsDone = executeBatch(
                         batchActions,
                         messages,
@@ -747,6 +824,14 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val failure = ToolProtocol.validate(actionName, params)
                     if (failure != null) {
                         Log.d("LLDroid", "ERROR: ${failure.code}: ${failure.reason}")
+                        stallRecoveries++
+                        if (stallRecoveries >= maxStallRecoveries) {
+                            val fail = INCOMPLETE_PREFIX + AppText.t(
+                                "Модель несколько раз подряд прислала неверные параметры — задача остановлена.",
+                            )
+                            onEvent(AgentEvent.Note(fail))
+                            return@withContext fail
+                        }
                         messages.put(msg("user", ToolProtocol.errorMessage(failure)))
                         continue
                     }
@@ -760,8 +845,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ),
                         )
                         messages.put(msg("user", preview.toString()))
+                        stallRecoveries++
+                        if (stallRecoveries >= maxStallRecoveries) {
+                            val fail = INCOMPLETE_PREFIX + AppText.t(
+                                "Модель повторяет только предпросмотр — задача остановлена.",
+                            )
+                            onEvent(AgentEvent.Note(fail))
+                            return@withContext fail
+                        }
                         continue
                     }
+                    stallRecoveries = 0
                 }
 
                 if (actionName == "reply") {
@@ -789,10 +883,19 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         evidence.toString().take(3000),
                     )
                     if (verdict == null) {
+                        verifyFailures++
+                        if (verifyFailures >= maxStallRecoveries) {
+                            val fail = INCOMPLETE_PREFIX + AppText.t(
+                                "Не удалось подтвердить результат — задача остановлена.",
+                            )
+                            onEvent(AgentEvent.Note(fail))
+                            return@withContext fail
+                        }
                         messages.put(msg("user", "Verification was inconclusive. Look at the fresh screen and continue, or call done again with evidence."))
                         continue
                     }
                     if (verdict.first) {
+                        verifyFailures = 0
                         RunCheckpointStore.clear()
                         return@withContext AppText.f(
                             "Готово: {0}\n{1}\nДействий выполнено: {2}",
@@ -800,6 +903,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             summary,
                             actionsDone,
                         )
+                    }
+                    verifyFailures++
+                    if (verifyFailures >= maxStallRecoveries) {
+                        val fail = INCOMPLETE_PREFIX + AppText.t("Модель несколько раз подряд вернула некорректный ответ — задача остановлена.")
+                        onEvent(AgentEvent.Note(fail))
+                        return@withContext fail
                     }
                     Log.d("LLDroid", "VERIFY: failed — ${verdict.second}")
                     onEvent(
@@ -1258,40 +1367,58 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         Environment.getExternalStorageDirectory(),
                         "Download/lldroid_ui.xml",
                     )
-                    val written = try {
-                        file.parentFile?.mkdirs()
-                        file.writeText(xml)
-                        true
-                    } catch (e: Exception) {
-                        Log.w("LLDroid", "ui_dump ext failed: ${e.message}")
-                        false
-                    }
-                    val target = if (written) {
-                        file
-                    } else {
-                        val dir = srv?.filesDir
-                        if (dir != null) {
-                            File(dir, "lldroid_ui.xml").apply { writeText(xml) }
-                        } else {
+                    var target: File? = null
+                    if (xml.isNotBlank()) {
+                        target = try {
+                            file.parentFile?.mkdirs()
+                            file.writeText(xml)
                             file
+                        } catch (e: Exception) {
+                            Log.w("LLDroid", "ui_dump ext failed: ${e.message}")
+                            val dir = srv?.filesDir
+                            if (dir != null) {
+                                try {
+                                    File(dir, "lldroid_ui.xml").apply { writeText(xml) }
+                                } catch (e2: Exception) {
+                                    Log.w("LLDroid", "ui_dump int failed: ${e2.message}")
+                                    null
+                                }
+                            } else {
+                                null
+                            }
                         }
                     }
-                    val ok = xml.isNotBlank()
+                    val saved = target
+                    if (saved == null) {
+                        onEvent(AgentEvent.ToolCall("ui_dump", "write failed", false))
+                        messages.put(
+                            msg(
+                                "user",
+                                ToolProtocol.errorMessage(
+                                    "UI_DUMP_FAILED",
+                                    "ui_dump: could not write the UI tree to disk.",
+                                    "Check storage permissions or use ui_tree.",
+                                ),
+                            ),
+                        )
+                        actionsDone++
+                        continue
+                    }
                     onEvent(
                         AgentEvent.ToolCall(
                             "ui_dump",
-                            "${target.absolutePath} (${xml.length} chars)",
-                            ok,
+                            "${saved.absolutePath} (${xml.length} chars)",
+                            true,
                         ),
                     )
                     messages.put(
                         msg(
                             "user",
-                            "UI tree written to ${target.absolutePath} (${xml.length} chars). " +
+                            "UI tree written to ${saved.absolutePath} (${xml.length} chars). " +
                                 "Use file_grep/shell on it instead of loading the XML into context.",
                         ),
                     )
-                    evidence.appendLine("ui_dump: ${target.absolutePath}")
+                    evidence.appendLine("ui_dump: ${saved.absolutePath}")
                     actionsDone++
                     continue
                 }
@@ -1302,14 +1429,17 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val lines = mutableListOf<String>()
                     lines += "accessibility: ${srv != null}"
                     if (ctx != null) {
-                        lines += "overlay: ${Settings.canDrawOverlays(ctx)}"
+                        // Оба оверлея идут через TYPE_ACCESSIBILITY_OVERLAY,
+                        // поэтому overlay доступен ровно при включённой службе.
+                        lines += "overlay: ${srv != null}"
                         lines += "write_settings: ${Settings.System.canWrite(ctx)}"
                         lines += "notifications: " +
                             NotificationManagerCompat.from(ctx).areNotificationsEnabled()
                         val files = if (Build.VERSION.SDK_INT >= 30) {
                             Environment.isExternalStorageManager()
                         } else {
-                            true
+                            ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                                android.content.pm.PackageManager.PERMISSION_GRANTED
                         }
                         lines += "files: $files"
                     }
@@ -1531,11 +1661,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "Use the labeled grid to name exact positions on the screen.",
                     )
                     val step = params.optInt("step", 100).coerceIn(40, 400)
-                    val hasRegion = params.has("w") || params.has("h")
                     val x = params.optInt("x", 0)
                     val y = params.optInt("y", 0)
                     val w = params.optInt("w", 0)
                     val h = params.optInt("h", 0)
+                    val hasRegion = w > 0 && h > 0
                     val full = ActionExecutor.captureScreenshotBitmap()
                     if (full == null) {
                         onEvent(AgentEvent.ToolCall("see_grid", "no screenshot", false))
@@ -1553,7 +1683,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         actionsDone++
                         continue
                     }
-                    val base = if (hasRegion && w > 0 && h > 0) {
+                    val base = if (hasRegion) {
                         val crop = cropAndScale(full, x, y, w, h, 1)
                         full.recycle()
                         crop
@@ -2396,15 +2526,22 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val results = coroutineScope {
                         specs.map { spec ->
                             async {
-                                spec to runCatching {
-                                    ActionExecutor.shell(
-                                        spec.cmd,
-                                        timeoutMs = spec.timeoutMs,
-                                        maxChars = 8000,
-                                        cwd = spec.cwd,
-                                        privileged = spec.privileged,
-                                        requestedBackend = spec.backend,
+                                spec to try {
+                                    Result.success(
+                                        ActionExecutor.shell(
+                                            spec.cmd,
+                                            timeoutMs = spec.timeoutMs,
+                                            maxChars = 8000,
+                                            cwd = spec.cwd,
+                                            privileged = spec.privileged,
+                                            requestedBackend = spec.backend,
+                                            cancelJob = currentCoroutineContext()[kotlinx.coroutines.Job],
+                                        ),
                                     )
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Result.failure(e)
                                 }
                             }
                         }.awaitAll()
@@ -2589,6 +2726,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         requestedBackend = backend,
                         show = show,
                         pty = pty,
+                        cancelJob = runJob,
                     )
                     val ok = res.exitCode == 0
                     fun cap(s: String, n: Int): String =
@@ -2596,25 +2734,28 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     val warnLine = if (cmd.trimStart().startsWith("logcat") && res.backend == "plain") {
                         "\nWARNING: no privilege escalation (Shizuku/root disabled) — this log shows ONLY processes running under LLDroid's own UID. Other apps' logs are NOT visible."
                     } else ""
+                    val safeCmd = SecretRedactor.redact(cmd)
                     val body = "shell cmd: $cmd\nbackend: ${res.backend}\ncwd: ${cwd ?: "app files"}\n" +
                             "timeout: ${timeout}ms\nexit: ${res.exitCode}\n" +
                             "stdout${if (res.stdoutTruncated) " (truncated)" else ""}:\n" +
                             "${cap(res.stdout, 1600).ifBlank { "(empty)" }}\n" +
                             "stderr${if (res.stderrTruncated) " (truncated)" else ""}:\n" +
                             "${cap(res.stderr, 1600).ifBlank { "(empty)" }}" + warnLine
-                    Log.d("LLDroid", "SHELL: $cmd -> ${res.exitCode}")
+                    Log.d("LLDroid", "SHELL exit=${res.exitCode} backend=${res.backend}")
                     onEvent(
                         AgentEvent.ToolCall(
-                            "shell(\"${short(cmd)}\")",
-                            body.take(500),
+                            "shell(\"${short(safeCmd)}\")",
+                            SecretRedactor.redact(body.take(500)),
                             ok,
                             terminalId = res.terminalId,
                         ),
                     )
                     messages.put(msg("user", "Tool result shell:\n$body"))
                     evidence.appendLine(
-                        "shell: exit=${res.exitCode}; out=${res.stdout.take(400)}; " +
-                            "err=${res.stderr.take(200)}",
+                        SecretRedactor.redact(
+                            "shell: exit=${res.exitCode}; out=${res.stdout.take(400)}; " +
+                                "err=${res.stderr.take(200)}",
+                        ),
                     )
                     continue
                 }
@@ -2622,6 +2763,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 var actionException: String? = null
                 val ok = try {
                     executeAction(actionName, params)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     actionException = e.message ?: e.javaClass.simpleName
                     Log.w("LLDroid", "action $actionName threw: ${e.message}")
@@ -2755,22 +2898,30 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         if (olderEnd - olderStart < 2) {
             return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
         }
-        val sourceLimit = maxOf(80_000, (contextLimitTokens * 3).coerceAtMost(1_500_000))
+        // Бюджет исходника — в токенах (с запасом на промпт и ответ саммари),
+        // а не в символах: для кириллицы/смешанного текста 3 символа/токен
+        // занижают оценку и саммари уходит в overflow.
+        val sourceLimitTokens = (contextLimitTokens - 2_048).coerceAtLeast(1_500)
         val chunks = ArrayList<String>()
-        var sourceChars = 0
+        var sourceTokens = 0
         var omitted = false
         for (i in olderEnd - 1 downTo olderStart) {
             if (i == goalIndex) continue
             val m = messages.optJSONObject(i) ?: continue
             val content = m.optString("content")
             val limit = if (content.startsWith("<conversation-checkpoint>")) 16_000 else 2_000
-            val chunk = "${m.optString("role")}: ${content.take(limit)}\n\n"
-            if (sourceChars + chunk.length > sourceLimit) {
+            val safeContent = when {
+                content.startsWith("Secret value:") -> "Secret value: [redacted]"
+                else -> SecretRedactor.redact(content.take(limit))
+            }
+            val chunk = "${m.optString("role")}: $safeContent\n\n"
+            val cost = TokenBudget.estimateText(chunk) + 1
+            if (sourceTokens + cost > sourceLimitTokens) {
                 omitted = true
                 break
             }
             chunks.add(chunk)
-            sourceChars += chunk.length
+            sourceTokens += cost
         }
         if (chunks.isEmpty()) {
             return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
@@ -2797,6 +2948,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             .put(msg("user", source.toString()))
         val summary = try {
             callLLM(prompt, 1200, ReasoningLevel.OFF).content.trim()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w("LLDroid", "compact failed: ${e.message}")
             ""
@@ -2930,10 +3083,21 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         val sy = y.coerceIn(0, (src.height - 1).coerceAtLeast(0))
         val sw = w.coerceIn(1, (src.width - sx).coerceAtLeast(1))
         val sh = h.coerceIn(1, (src.height - sy).coerceAtLeast(1))
-        val crop = try {
+        val raw = try {
             Bitmap.createBitmap(src, sx, sy, sw, sh)
         } catch (_: Exception) {
             return null
+        }
+        // createBitmap возвращает тот же объект для полного прямоугольника —
+        // caller рециклит src, поэтому нужна отдельная копия.
+        val crop = if (raw === src) {
+            try {
+                src.copy(Bitmap.Config.ARGB_8888, false)
+            } catch (_: Exception) {
+                null
+            } ?: return null
+        } else {
+            raw
         }
         if (scale <= 1) return crop
         return try {
@@ -3077,6 +3241,8 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         Log.d("LLDroid", "VERIFY: asking model")
         val raw = try {
             callLLM(JSONArray().put(msg("user", prompt)), 256, ReasoningLevel.OFF).content
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d("LLDroid", "VERIFY: error ${e.message}")
             return null
@@ -3110,17 +3276,36 @@ Is the goal fully achieved, considering both the current screen and the tool evi
     private fun short(s: String, n: Int = 60): String =
         if (s.length <= n) s else s.take(n - 1) + "…"
 
+    /** node может прийти как null от модели; это значит «не задано». */
+    private fun optNode(params: JSONObject): Int? = when {
+        !params.has("node") || params.isNull("node") -> null
+        else -> when (val raw = params.opt("node")) {
+            is Number -> raw.toInt()
+            is String -> raw.trim().toIntOrNull()
+            else -> null
+        }
+    }
+
+    /** Секреты не должны попадать в карточки/логи/историю чата. */
+    private fun redactActionArg(name: String, value: String): String = when (name) {
+        "input_text", "paste_text" -> "<${value.length} chars>"
+        "shell", "shell_parallel", "shell_session_send", "file_write" ->
+            short(value)
+        else -> short(value)
+    }
+
     private fun formatAction(name: String, params: JSONObject): String = when (name) {
         "launch_app" -> "launch_app(${params.optString("package")})"
         "input_text" -> {
             val target = when {
-                params.has("node") -> "[${params.optInt("node")}]"
+                params.has("node") && !params.isNull("node") ->
+                    "[${optNode(params) ?: params.optInt("node")}]"
                 params.optString("label").isNotBlank() ->
                     "(\"${short(params.optString("label"), 24)}\")"
                 params.optString("rid").isNotBlank() -> "(#${params.optString("rid")})"
                 else -> ""
             }
-            "input_text$target(\"${short(params.optString("text"))}\")"
+            "input_text$target"
         }
         "press_key" -> "press_key(${params.optString("key")})"
         "see_region" -> "see_region(${params.optInt("x")},${params.optInt("y")}," +
@@ -3134,7 +3319,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             "bubble(${params.optInt("x")}, ${params.optInt("y")})"
         }
         "tap" -> when {
-            params.has("node") -> "tap[${params.optInt("node")}]"
+            params.has("node") && !params.isNull("node") -> "tap[${optNode(params) ?: 0}]"
             params.optString("text").isNotBlank() ->
                 "tap(\"${short(params.optString("text"), 24)}\")"
             params.optString("rid").isNotBlank() -> "tap(#${params.optString("rid")})"
@@ -3145,7 +3330,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "drag" -> "drag(${params.optInt("x1")},${params.optInt("y1")}->" +
                 "${params.optInt("x2")},${params.optInt("y2")})"
         "long_press" -> "long_press(${params.optInt("x")},${params.optInt("y")})"
-        "paste_text" -> "paste_text(\"${short(params.optString("text"))}\")"
+        "paste_text" -> "paste_text(\"${short(redactActionArg(name, params.optString("text")))}\")"
         "system" -> "system(${params.optString("kind")})"
         "wait_stable" -> "wait_stable(${params.optLong("stable_ms", 500)}ms)"
         "wait_for_change" -> "wait_for_change(${params.optLong("timeout_ms", 5000)}ms)"
@@ -3156,7 +3341,8 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "scroll" -> {
             val dir = if (params.optString("direction").equals("up", true)) "up" else "down"
             val target = when {
-                params.has("node") -> " [${params.optInt("node")}]"
+                params.has("node") && !params.isNull("node") ->
+                    " [${optNode(params) ?: 0}]"
                 params.optString("label").isNotBlank() ->
                     " (\"${short(params.optString("label"), 24)}\")"
                 params.optString("rid").isNotBlank() -> " (#${params.optString("rid")})"
@@ -3165,7 +3351,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             "scroll($dir)$target"
         }
         "wait" -> "wait(${params.optLong("ms")}ms)"
-        "shell" -> "shell(\"${short(params.optString("cmd"))}\")"
+        "shell" -> "shell(\"${short(SecretRedactor.redact(params.optString("cmd")))}\")"
         "shell_logs" -> "shell_logs(${params.optString("id")})"
         "shell_kill" -> "shell_kill(${params.optString("id")})"
         "shell_jobs" -> "shell_jobs"
@@ -3375,7 +3561,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
     private fun executeAction(name: String, params: JSONObject): Boolean {
         return when (name) {
             "tap" -> {
-                val node = if (params.has("node")) params.optInt("node") else null
+                val node = optNode(params)
                 val text = params.optString("text").trim().ifBlank { null }
                 val rid = params.optString("rid").trim().ifBlank { null }
                 if (node != null || text != null || rid != null) {
@@ -3384,21 +3570,27 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     exec { ActionExecutor.tap(params.optInt("x"), params.optInt("y"), it) }
                 }
             }
-            "swipe" -> exec {
+            "swipe" -> exec(
+                timeoutMs = params.optLong("duration_ms", 300).coerceIn(0L, 5000L) + 2500L,
+            ) {
                 ActionExecutor.swipe(
                     params.optInt("x1"), params.optInt("y1"),
                     params.optInt("x2"), params.optInt("y2"),
                     params.optLong("duration_ms", 300), it,
                 )
             }
-            "drag" -> exec {
+            "drag" -> exec(
+                timeoutMs = params.optLong("duration_ms", 800).coerceIn(0L, 5000L) + 2500L,
+            ) {
                 ActionExecutor.drag(
                     params.optInt("x1"), params.optInt("y1"),
                     params.optInt("x2"), params.optInt("y2"),
                     params.optLong("duration_ms", 800), it,
                 )
             }
-            "long_press" -> exec {
+            "long_press" -> exec(
+                timeoutMs = params.optLong("duration_ms", 600).coerceIn(0L, 5000L) + 2500L,
+            ) {
                 ActionExecutor.longPress(
                     params.optInt("x"),
                     params.optInt("y"),
@@ -3409,7 +3601,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             "paste_text" -> exec { ActionExecutor.pasteText(params.optString("text"), it) }
             "input_text" -> {
                 val value = params.optString("text")
-                val node = if (params.has("node")) params.optInt("node") else null
+                val node = optNode(params)
                 val label = params.optString("label").trim().ifBlank { null }
                 val rid = params.optString("rid").trim().ifBlank { null }
                 var ok = if (node != null || label != null || rid != null) {
@@ -3440,7 +3632,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 ok
             }
             "scroll" -> {
-                val node = if (params.has("node")) params.optInt("node") else null
+                val node = optNode(params)
                 val label = params.optString("label").trim().ifBlank { null }
                 val rid = params.optString("rid").trim().ifBlank { null }
                 val forward = !params.optString("direction", "down").equals("up", true)
@@ -3546,12 +3738,21 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         return deferred.complete(answer)
     }
 
-    private fun exec(block: ((Boolean) -> Unit) -> Unit): Boolean {
-        var result = false
+    private fun exec(
+        timeoutMs: Long = 3000L,
+        block: ((Boolean) -> Unit) -> Unit,
+    ): Boolean {
+        val result = java.util.concurrent.atomic.AtomicBoolean(false)
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
         val latch = CountDownLatch(1)
-        block { r -> result = r; latch.countDown() }
-        latch.await(3, TimeUnit.SECONDS)
-        return result
+        block { r ->
+            if (done.compareAndSet(false, true)) {
+                result.set(r)
+                latch.countDown()
+            }
+        }
+        val finished = latch.await(timeoutMs.coerceAtLeast(250L), TimeUnit.MILLISECONDS)
+        return finished && result.get()
     }
 
     /** bubble: угол или центр в экранных пикселях. */
@@ -3595,7 +3796,12 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 AppText.t("Модель не выбрана. Откройте Настройки → API и выберите модель."),
             )
         }
-        val effectiveMaxTokens = when (reasoningLevel.rank) {
+        val resolvedReasoning = if (reasoningLevel == SettingsManager.reasoningLevel) {
+            SettingsManager.normalizeReasoningLevel(provider, model)
+        } else {
+            reasoningLevel
+        }
+        val effectiveMaxTokens = when (resolvedReasoning.rank) {
             0 -> maxTokens
             1, 2 -> maxOf(maxTokens, 4096)
             3 -> maxOf(maxTokens, 8192)
@@ -3643,7 +3849,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     ),
                 )
             },
-            reasoningLevel = reasoningLevel,
+            reasoningLevel = resolvedReasoning,
             onReasoning = onReasoning,
             onContent = onContent,
         )

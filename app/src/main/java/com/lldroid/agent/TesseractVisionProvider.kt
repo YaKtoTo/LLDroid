@@ -53,6 +53,7 @@ object TesseractVisionProvider {
 
     private var api: TessBaseAPI? = null
     private var initJob: Job? = null
+    private var initGeneration: Long = 0L
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -67,27 +68,42 @@ object TesseractVisionProvider {
         if (api != null) return
         if (initJob?.isActive == true) return
         val appContext = context.applicationContext
+        val generation = ++initGeneration
         statusState.value = Status.Downloading
         initJob = scope.launch {
             try {
                 val dir = File(appContext.filesDir, "tessdata")
                 dir.mkdirs()
                 for ((lang, url) in DATA_URLS) {
+                    if (generation != initGeneration) return@launch
                     val f = File(dir, "$lang.traineddata")
-                    if (f.exists() && f.length() > 0L) continue
+                    if (f.exists() && f.length() >= MIN_TRAINEDDATA_BYTES) continue
+                    if (f.exists()) f.delete()
                     if (!copyFromAssets(appContext, lang, f)) {
                         download(url, f)
                     }
                 }
+                if (generation != initGeneration) return@launch
                 val tess = TessBaseAPI()
                 if (!tess.init(appContext.filesDir.absolutePath, LANG)) {
+                    runCatching { tess.recycle() }
                     throw IOException("TessBaseAPI.init failed")
                 }
                 tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
-                api = tess
-                statusState.value = Status.Ready
-                Log.d("LLDroid", "Tesseract: ready (rus+eng)")
+                @Suppress("SENSELESS_COMPARISON")
+                val published = synchronized(this@TesseractVisionProvider) {
+                    if (generation != initGeneration) {
+                        runCatching { tess.recycle() }
+                        false
+                    } else {
+                        api = tess
+                        statusState.value = Status.Ready
+                        true
+                    }
+                }
+                if (published) Log.d("LLDroid", "Tesseract: ready (rus+eng)")
             } catch (e: Exception) {
+                if (generation != initGeneration) return@launch
                 Log.e("LLDroid", "Tesseract init failed: ${e.message}")
                 statusState.value = Status.Failed(e.message ?: "init error")
             }
@@ -135,7 +151,9 @@ object TesseractVisionProvider {
                 val body = resp.body ?: throw IOException("empty body: $url")
                 tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
             }
-            if (tmp.length() == 0L) throw IOException("empty download: $url")
+            if (tmp.length() < MIN_TRAINEDDATA_BYTES) {
+                throw IOException("downloaded ${dest.name} is too small (${tmp.length()} bytes)")
+            }
             if (!tmp.renameTo(dest)) throw IOException("rename failed: ${dest.name}")
         } finally {
             tmp.delete()
@@ -222,6 +240,9 @@ object TesseractVisionProvider {
 
     @Synchronized
     fun close() {
+        // Invalidate any in-flight init coroutine; it checks the generation
+        // before publishing api/Ready and recycles its TessBaseAPI if stale.
+        initGeneration++
         try { initJob?.cancel() } catch (_: Exception) {}
         try { api?.recycle() } catch (_: Exception) {}
         api = null

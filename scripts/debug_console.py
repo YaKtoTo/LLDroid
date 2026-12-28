@@ -38,7 +38,7 @@ async def main() -> None:
         if cmd == "quit":
             break
 
-        parts = cmd.split(maxsplit=2)
+        parts = cmd.split()
 
         if cmd == "ui":
             xml = env.get_ui_dump()
@@ -62,11 +62,9 @@ async def main() -> None:
                 f.write(data)
             print(f"Screenshot saved to {path} ({len(data)} bytes)")
         elif cmd == "home":
-            await executor.press_key("HOME")
             result = await action_result(executor, "press_key", "HOME")
             print(result)
         elif cmd == "back":
-            await executor.press_key("BACK")
             result = await action_result(executor, "press_key", "BACK")
             print(result)
         elif parts[0] == "launch" and len(parts) >= 2:
@@ -81,8 +79,9 @@ async def main() -> None:
             await executor.swipe(x1, y1, x2, y2)
             print(f"Swiped ({x1},{y1}) -> ({x2},{y2})")
         elif parts[0] == "text" and len(parts) >= 2:
-            await executor.input_text(parts[1])
-            print(f"Typed: {parts[1]}")
+            text = cmd[len("text"):].strip()
+            await executor.input_text(text)
+            print(f"Typed: {text}")
         else:
             print("Unknown command. Use: tap/swipe/text/home/back/launch/ui/ss/quit")
 

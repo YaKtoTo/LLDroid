@@ -37,6 +37,12 @@ MARKERS = (
     "GNU GENERAL PUBLIC LICENSE",
     "libtalloc",
     "libandroid-shmem",
+    "libargp",
+    "libpcre2",
+    "argp 1.5.0",
+    "pcre2 10.49",
+    "qemu-user 11.1.4",
+    "PRoot 5.1.107.104",
     "Apache Commons Compress",
 )
 
@@ -86,12 +92,30 @@ def main() -> None:
         for asset in ASSETS:
             if asset not in names:
                 fail(f"{asset} is not packaged in the APK")
+            packaged = archive.read(asset)
+            source = (root / "app" / "src" / "main" / asset).read_bytes()
+            if packaged != source:
+                fail(f"{asset} in APK differs from the source file")
         notices = archive.read("assets/legal/THIRD_PARTY_NOTICES.txt").decode("utf-8")
 
     lowered = notices.lower()
     missing = [marker for marker in MARKERS if marker.lower() not in lowered]
     if missing:
         fail("THIRD_PARTY_NOTICES.txt is missing markers: " + ", ".join(missing))
+
+    # Сверяем версии ключевых runtime-зависимостей с build.gradle.kts и манифестом
+    # Debian runtime, чтобы бамп зависимости без обновления notices не проходил зелёным.
+    gradle = (root / "app" / "build.gradle.kts").read_text(encoding="utf-8", errors="replace")
+    import re
+    for group, artifact, version in re.findall(r'"([\w.\-]+):([\w.\-]+):([^"]+)"', gradle):
+        if group.startswith("androidx") or group == "junit" or group == "org.json":
+            continue
+        if version and version not in notices:
+            fail(f"THIRD_PARTY_NOTICES.txt does not mention {group}:{artifact}:{version}")
+    runtime = (root / "tools" / "debian-runtime.json").read_text(encoding="utf-8", errors="replace")
+    for expected in ("11.1.4", "5.1.107.104", "10.49", "1.5.0"):
+        if expected in runtime and expected not in notices:
+            fail(f"THIRD_PARTY_NOTICES.txt does not mention pinned runtime version {expected}")
 
     print("legal assets OK")
 

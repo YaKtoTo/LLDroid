@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.system.Os
 import java.io.File
+import java.io.IOException
 import java.net.Inet4Address
 import java.nio.charset.StandardCharsets
 
@@ -25,6 +26,9 @@ object ProotCommand {
 
     /** Guest apt configuration used only when the qemu runner is active. */
     private const val APT_QEMU_CONF = "APT::Sandbox::User \"root\";\n"
+
+    /** Serializes staging of shared libraries across concurrent Debian runs. */
+    private val LIBRARY_LOCK = Any()
 
     data class Spec(
         val abi: DebianAbi,
@@ -171,11 +175,13 @@ object ProotCommand {
     }
 
     private fun stageSharedLibraries(nativeDir: File) {
-        copyLibrary(File(nativeDir, "libtalloc.so"), File(DebianPaths.libDir, "libtalloc.so.2"))
-        copyLibrary(
-            File(nativeDir, "libandroid-shmem.so"),
-            File(DebianPaths.libDir, "libandroid-shmem.so"),
-        )
+        synchronized(LIBRARY_LOCK) {
+            copyLibrary(File(nativeDir, "libtalloc.so"), File(DebianPaths.libDir, "libtalloc.so.2"))
+            copyLibrary(
+                File(nativeDir, "libandroid-shmem.so"),
+                File(DebianPaths.libDir, "libandroid-shmem.so"),
+            )
+        }
     }
 
     /** Copies PRoot's shared libraries into an app-owned staging directory. */
@@ -189,14 +195,72 @@ object ProotCommand {
             throw IllegalStateException("Missing native runtime library: ${source.name}")
         }
         target.parentFile?.mkdirs()
-        if (!target.isFile || target.length() != source.length()) {
-            source.copyTo(target, overwrite = true)
+        if (target.isFile && sameContent(source, target)) {
+            applyLibraryPermissions(target)
+            return
         }
-        target.setReadable(true, false)
-        target.setExecutable(true, false)
-        target.setWritable(false, false)
+        val tmp = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")
+        try {
+            source.inputStream().use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (tmp.length() != source.length()) {
+                throw IOException("short copy for ${source.name}")
+            }
+            applyLibraryPermissions(tmp)
+            // Staged libraries are read-only; unlink the old name before rename.
+            if (target.exists() && !target.delete()) {
+                throw IllegalStateException("Cannot replace native runtime library: ${target.name}")
+            }
+            if (!tmp.renameTo(target)) {
+                if (target.exists()) target.delete()
+                source.copyTo(target, overwrite = true)
+                applyLibraryPermissions(target)
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+        applyLibraryPermissions(target)
     }
 
+    private fun sameContent(a: File, b: File): Boolean {
+        if (!b.isFile || a.length() != b.length()) return false
+        return try {
+            var equal = true
+            a.inputStream().buffered().use { ia ->
+                b.inputStream().buffered().use { ib ->
+                    val ba = ByteArray(8192)
+                    val bb = ByteArray(8192)
+                    loop@ while (equal) {
+                        val ra = ia.read(ba)
+                        val rb = ib.read(bb)
+                        if (ra != rb) {
+                            equal = false
+                            break@loop
+                        }
+                        if (ra <= 0) break@loop
+                        for (i in 0 until ra) {
+                            if (ba[i] != bb[i]) {
+                                equal = false
+                                break@loop
+                            }
+                        }
+                    }
+                }
+            }
+            equal
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun applyLibraryPermissions(file: File) {
+        file.setReadable(true, false)
+        file.setExecutable(true, false)
+        file.setWritable(false, false)
+    }
+
+    @Synchronized
     private fun prepareRootfs(context: Context, rootfs: File, abi: DebianAbi) {
         File(rootfs, ".l2s").mkdirs()
         File(rootfs, "tmp").mkdirs()
@@ -226,7 +290,7 @@ object ProotCommand {
         if (abi.qemuUser && QemuRuntime.requiresQemu()) {
             confDir.mkdirs()
             if (!target.isFile || target.readText() != APT_QEMU_CONF) {
-                target.writeText(APT_QEMU_CONF, StandardCharsets.UTF_8)
+                atomicReplace(target, APT_QEMU_CONF.toByteArray(StandardCharsets.UTF_8))
             }
         } else if (target.isFile) {
             target.delete()
@@ -243,10 +307,17 @@ object ProotCommand {
         for ((asset, name) in helpers) {
             val target = File(bin, name)
             try {
-                context.assets.open(asset).use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+                val bytes = context.assets.open(asset).use { it.readBytes() }
+                if (target.isFile && target.length() == bytes.size.toLong() &&
+                    target.readBytes().contentEquals(bytes)
+                ) {
+                    try {
+                        Os.chmod(target.absolutePath, 0x1ED)
+                    } catch (_: Throwable) {
+                    }
+                    continue
                 }
-                Os.chmod(target.absolutePath, 0x1ED) // 0755
+                atomicReplace(target, bytes, mode = 0x1ED) // 0755
             } catch (e: Throwable) {
                 android.util.Log.w("LLDroid", "cannot install $name helper: ${e.message}")
             }
@@ -272,12 +343,12 @@ object ProotCommand {
 
     private fun writeHosts(rootfs: File) {
         val hosts = File(rootfs, "etc/hosts")
-        hosts.parentFile?.mkdirs()
-        hosts.writeText(
+        val content =
             "127.0.0.1 localhost.localdomain localhost\n" +
-                "::1 localhost.localdomain localhost ip6-localhost ip6-loopback\n",
-            StandardCharsets.UTF_8,
-        )
+                "::1 localhost.localdomain localhost ip6-localhost ip6-loopback\n"
+        if (!hosts.isFile || hosts.readText(StandardCharsets.UTF_8) != content) {
+            atomicReplace(hosts, content.toByteArray(StandardCharsets.UTF_8))
+        }
     }
 
     private fun writeResolvConf(context: Context, rootfs: File) {
@@ -296,17 +367,48 @@ object ProotCommand {
             if (fallback !in servers) servers += fallback
         }
         val resolv = File(rootfs, "etc/resolv.conf")
-        resolv.parentFile?.mkdirs()
-        resolv.writeText(
-            servers.joinToString("") { "nameserver $it\n" },
-            StandardCharsets.UTF_8,
-        )
+        val content = servers.joinToString("") { "nameserver $it\n" }
+        if (!resolv.isFile || resolv.readText(StandardCharsets.UTF_8) != content) {
+            atomicReplace(resolv, content.toByteArray(StandardCharsets.UTF_8))
+        }
     }
 
     private fun writeIfMissing(file: File, content: String) {
         if (!file.isFile) {
-            file.parentFile?.mkdirs()
-            file.writeText(content, StandardCharsets.UTF_8)
+            atomicReplace(file, content.toByteArray(StandardCharsets.UTF_8))
+        }
+    }
+
+    private fun atomicReplace(target: File, bytes: ByteArray, mode: Int? = null) {
+        target.parentFile?.mkdirs()
+        val tmp = File(
+            target.parentFile,
+            ".${target.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp",
+        )
+        try {
+            tmp.writeBytes(bytes)
+            if (mode != null) {
+                try {
+                    Os.chmod(tmp.absolutePath, mode)
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                Os.rename(tmp.absolutePath, target.absolutePath)
+            } catch (_: Throwable) {
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    throw IOException("cannot replace ${target.absolutePath}")
+                }
+                if (mode != null) {
+                    try {
+                        Os.chmod(target.absolutePath, mode)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
     }
 }

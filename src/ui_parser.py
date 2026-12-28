@@ -163,7 +163,7 @@ def _flatten_nodes(
 
 
 def _parse_bounds(bounds_str: str) -> tuple[int, int, int, int]:
-    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds_str)
+    match = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", bounds_str)
     if match:
         return (int(match[1]), int(match[2]), int(match[3]), int(match[4]))
     return (0, 0, 0, 0)

@@ -12,9 +12,28 @@ object TitleGenerator {
 
     suspend fun generate(task: String, reply: String): String? {
         val provider = SettingsManager.activeProvider()
-        val apiKey = SettingsManager.apiKey(provider)
+        return generate(
+            task = task,
+            reply = reply,
+            provider = provider,
+            apiKey = SettingsManager.apiKey(provider),
+            model = SettingsManager.model(provider),
+        )
+    }
+
+    /**
+     * Версия со снимком провайдера/ключа/модели: вызывающий может передать
+     * параметры того run, которому принадлежит чат, не завися от переключения
+     * провайдера пользователем во время генерации.
+     */
+    suspend fun generate(
+        task: String,
+        reply: String,
+        provider: ProviderConfig,
+        apiKey: String,
+        model: String,
+    ): String? {
         if (apiKey.isBlank() && provider.builtIn) return null
-        val model = SettingsManager.model(provider)
         if (model.isBlank()) return null
 
         val prompt = """
@@ -38,12 +57,11 @@ object TitleGenerator {
                 reasoningLevel = ReasoningLevel.OFF,
             )
         } catch (e: Exception) {
-            android.util.Log.d("LLDroid", "TITLE failed: ${e.message}")
+            android.util.Log.d("LLDroid", "TITLE failed: ${e.javaClass.simpleName}")
             return null
         }
-        android.util.Log.d("LLDroid", "TITLE raw: ${raw.take(200)}")
         val cleaned = cleanTitle(raw)
-        android.util.Log.d("LLDroid", "TITLE clean: $cleaned")
+        android.util.Log.d("LLDroid", "TITLE generated: ${cleaned != null}")
         return cleaned
     }
 

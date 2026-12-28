@@ -101,5 +101,5 @@ class StructuredLogger:
         try:
             with open(self._path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
+        except OSError as e:
+            logger.warning("Failed to write structured log %s: %s", self._path, e)

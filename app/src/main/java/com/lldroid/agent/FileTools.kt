@@ -37,6 +37,9 @@ object FileTools {
             return m.matches(child.name) || m.matches(relative)
         }
         if (recursive) {
+            val rootCanon = dir.canonicalFile
+            val visited = HashSet<String>()
+            visited.add(rootCanon.path)
             val queue = ArrayDeque<File>()
             queue.add(dir)
             while (queue.isNotEmpty() && lines.size < limit) {
@@ -46,7 +49,14 @@ object FileTools {
                 ) ?: continue
                 for (child in children) {
                     if (lines.size >= limit) break
-                    if (child.isDirectory) queue.add(child)
+                    val childCanon = runCatching { child.canonicalFile }.getOrNull() ?: continue
+                    val insideRoot = childCanon == rootCanon ||
+                        childCanon.path.startsWith(rootCanon.path + File.separator)
+                    if (child.isDirectory) {
+                        if (!insideRoot) continue
+                        if (!visited.add(childCanon.path)) continue
+                        queue.add(child)
+                    }
                     if (!matches(child)) continue
                     val rel = child.relativeTo(dir).path.replace('\\', '/')
                     val suffix = if (child.isDirectory) {
@@ -151,9 +161,6 @@ object FileTools {
     ): String {
         val file = resolve(path) ?: return "ERROR: Path is not allowed: $path"
         if (!file.exists() || !file.isFile) return "ERROR: Not a file: $path"
-        if (file.length() > MAX_READ_BYTES) {
-            return "ERROR: File is too large (${file.length()} bytes; limit $MAX_READ_BYTES)"
-        }
         if (pattern.isBlank()) return "ERROR: pattern is empty"
         return try {
             val regex = Regex(
@@ -185,14 +192,18 @@ object FileTools {
     fun tail(path: String, lines: Int = 200): String {
         val file = resolve(path) ?: return "ERROR: Path is not allowed: $path"
         if (!file.exists() || !file.isFile) return "ERROR: Not a file: $path"
-        if (file.length() > MAX_READ_BYTES) {
-            return "ERROR: File is too large (${file.length()} bytes; limit $MAX_READ_BYTES)"
-        }
         val count = lines.coerceIn(1, 2000)
         return try {
-            val all = file.readLines()
-            val tail = all.takeLast(count)
-            "Last ${tail.size} of ${all.size} lines (${file.absolutePath}):\n" +
+            val tail = ArrayDeque<String>()
+            var total = 0
+            file.useLines { seq ->
+                seq.forEach { line ->
+                    total++
+                    tail.addLast(line)
+                    if (tail.size > count) tail.removeFirst()
+                }
+            }
+            "Last ${tail.size} of $total lines (${file.absolutePath}):\n" +
                 tail.joinToString("\n") { it.take(1000) }
         } catch (e: Exception) {
             "ERROR: tail failed: ${e.message}"
@@ -242,16 +253,62 @@ object FileTools {
         if (target.exists() && !overwrite) return "ERROR: Target already exists: $to"
         return try {
             target.parentFile?.mkdirs()
-            if (overwrite) {
-                Files.copy(
-                    source.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
+            if (source.isDirectory) {
+                val sourceRoot = source.canonicalFile
+                val visited = HashSet<String>()
+                var files = 0
+                var skipped = 0
+                fun copyDir(src: File, dst: File) {
+                    val canon = runCatching { src.canonicalFile }.getOrNull()
+                    if (canon == null) {
+                        skipped++
+                        return
+                    }
+                    if (canon != sourceRoot &&
+                        !canon.path.startsWith(sourceRoot.path + File.separator)
+                    ) {
+                        skipped++
+                        return
+                    }
+                    if (!visited.add(canon.path)) return
+                    dst.mkdirs()
+                    val children = src.listFiles() ?: return
+                    for (child in children) {
+                        val out = File(dst, child.name)
+                        if (Files.isSymbolicLink(child.toPath())) {
+                            skipped++
+                            continue
+                        }
+                        when {
+                            child.isDirectory -> copyDir(child, out)
+                            child.isFile -> {
+                                if (overwrite && out.exists()) out.delete()
+                                if (overwrite) {
+                                    Files.copy(child.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                                } else {
+                                    Files.copy(child.toPath(), out.toPath())
+                                }
+                                files++
+                            }
+                            else -> skipped++
+                        }
+                    }
+                }
+                copyDir(source, target)
+                "Copied directory ${source.absolutePath} -> ${target.absolutePath} ($files files" +
+                    (if (skipped > 0) ", $skipped skipped symlinks/special entries" else "") + ")"
             } else {
-                Files.copy(source.toPath(), target.toPath())
+                if (overwrite) {
+                    Files.copy(
+                        source.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } else {
+                    Files.copy(source.toPath(), target.toPath())
+                }
+                "Copied ${source.absolutePath} -> ${target.absolutePath}"
             }
-            "Copied ${source.absolutePath} -> ${target.absolutePath}"
         } catch (e: Exception) {
             "ERROR: Copy failed: ${e.message}"
         }

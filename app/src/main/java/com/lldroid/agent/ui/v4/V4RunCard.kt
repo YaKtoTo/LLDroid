@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -169,10 +170,15 @@ fun V4RunCard(
     val steps = remember(activeMsg?.id, activeMsg?.parts, taskHint, AppText.language) {
         buildRunSteps(activeMsg, taskHint)
     }
-    var expandedStep by remember(activeMsg?.id) { mutableIntStateOf(-1) }
     val runKey = activeMsg?.id ?: -1L
-    val startedAt = remember(runKey) { System.currentTimeMillis() }
-    val elapsed by produceState(initialValue = 0L, key1 = runKey) {
+    // rememberSaveable переживает уход карточки за пределы LazyColumn и
+    // поворот: таймер и раскрытый шаг не сбрасываются.
+    var expandedStep by rememberSaveable(runKey) { mutableIntStateOf(-1) }
+    val startedAt = rememberSaveable(runKey) { System.currentTimeMillis() }
+    val elapsed by produceState(
+        initialValue = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L),
+        key1 = runKey,
+    ) {
         while (true) {
             value = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L)
             delay(1000)

@@ -81,7 +81,10 @@ object SystemTools {
             "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
             "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-            else -> Intent(Settings.ACTION_SETTINGS)
+            "", "root", "settings", "home" -> Intent(Settings.ACTION_SETTINGS)
+            else -> return "ERROR: unknown settings panel '$panel' " +
+                "(wifi, internet, volume, bluetooth, display, sound, battery, " +
+                "apps, accessibility, location, notifications)"
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
@@ -155,10 +158,24 @@ object SystemTools {
         if (!Settings.System.canWrite(ctx)) {
             return "ERROR: grant WRITE_SETTINGS via request_permission(kind=write_settings)"
         }
-        val raw = (value * 255 / 100).coerceIn(1, 255)
+        val raw = (value * 255 / 100).coerceIn(0, 255)
         return try {
-            Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, raw)
-            "OK: brightness $value%"
+            // Manual mode is required, otherwise the system auto-brightness
+            // overrides the written value immediately.
+            val modeOk = Settings.System.putInt(
+                ctx.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+            )
+            if (!modeOk) return "ERROR: cannot switch brightness to manual mode"
+            val ok = Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, raw)
+            if (!ok) return "ERROR: brightness write was rejected"
+            val actual = Settings.System.getInt(
+                ctx.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+                raw,
+            )
+            "OK: brightness ${actual * 100 / 255}% (manual mode)"
         } catch (e: Exception) {
             "ERROR: brightness failed: ${e.message}"
         }

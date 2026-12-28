@@ -170,7 +170,10 @@ class McpRuntimeState(
             put("ok", true)
             put("service", "lldroid-mcp")
             put("daemon", daemon.getJSONObject("daemon"))
-            put("run", run)
+            // Тот же формат, что и /run: status.run = объект run или null,
+            // а не вложенный {ok,running,run:{...}}.
+            put("run", run.opt("run") ?: JSONObject.NULL)
+            put("running", run.optBoolean("running", false))
             put("timestamp", daemon.optLong("timestamp", clock()))
         }
     }

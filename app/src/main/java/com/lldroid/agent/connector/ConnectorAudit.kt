@@ -1,8 +1,10 @@
 package com.lldroid.agent.connector
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.time.Instant
 
 /**
@@ -85,7 +87,14 @@ object ConnectorAudit {
     private fun rotateIfNeeded(target: File) {
         if (!target.exists() || target.length() < MAX_FILE_BYTES) return
         val backup = File(target.parentFile, target.name + ".1")
-        if (backup.exists()) backup.delete()
-        target.renameTo(backup)
+        val backupReady = !backup.exists() || backup.delete()
+        if (!backupReady || !target.renameTo(backup)) {
+            Log.w("LLDroid", "connector audit rotation failed; truncating log")
+            try {
+                FileOutputStream(target, false).use { }
+            } catch (e: Exception) {
+                Log.w("LLDroid", "connector audit truncate failed: ${e.message}")
+            }
+        }
     }
 }

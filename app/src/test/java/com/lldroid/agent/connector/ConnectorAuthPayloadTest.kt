@@ -17,17 +17,34 @@ class ConnectorAuthPayloadTest {
     }
 
     @Test
-    fun authIncludesOnlyPresentSecrets() {
-        val both = ConnectorAuthPayload.buildAuth("123456", "tok")
-        assertEquals("123456", both.optString("pairingCode"))
-        assertEquals("tok", both.optString("deviceToken"))
+    fun authContainsOnlyPresentProofs() {
+        val nonce = "n".repeat(32)
+        val both = ConnectorAuthPayload.buildAuth("123456", "tok", nonce, "dev")
+        assertFalse(both.has("pairingCode"))
+        assertFalse(both.has("deviceToken"))
+        assertEquals(64, both.optString("pairingCodeProof").length)
+        assertEquals(64, both.optString("deviceTokenProof").length)
+        assertEquals(
+            ConnectorAuthPayload.hmacSha256Hex(
+                "123456", ConnectorAuthPayload.helloMessage(nonce, "dev"),
+            ),
+            both.optString("pairingCodeProof"),
+        )
 
-        val codeOnly = ConnectorAuthPayload.buildAuth("123456", "")
-        assertEquals("123456", codeOnly.optString("pairingCode"))
-        assertFalse(codeOnly.has("deviceToken"))
+        val codeOnly = ConnectorAuthPayload.buildAuth("123456", "", nonce, "dev")
+        assertTrue(codeOnly.has("pairingCodeProof"))
+        assertFalse(codeOnly.has("deviceTokenProof"))
 
-        val empty = ConnectorAuthPayload.buildAuth("", "")
+        val empty = ConnectorAuthPayload.buildAuth("", "", nonce, "dev")
         assertEquals(0, empty.length())
+    }
+
+    @Test
+    fun hmacMatchesKnownVector() {
+        assertEquals(
+            "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+            ConnectorAuthPayload.hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog"),
+        )
     }
 
     @Test

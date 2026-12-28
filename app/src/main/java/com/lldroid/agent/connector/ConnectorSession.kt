@@ -12,6 +12,7 @@ import com.lldroid.agent.ActionExecutor
 import com.lldroid.agent.AppText
 import com.lldroid.agent.BuildConfig
 import com.lldroid.agent.LldroidAccessibilityService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -48,32 +49,66 @@ class ConnectorSession(
         private set
 
     private val actionMutex = Mutex()
+    private val authLock = Any()
     private val startedAt = android.os.SystemClock.elapsedRealtime()
     private var tokenVersion: Int = -1
+    @Volatile private var pendingNonce: String = ""
+    @Volatile private var pendingAuthKeys: List<String> = emptyList()
 
     /**
      * Ответ на host-challenge. Секрет (pairing code / token) уходит только
      * в auth; хост не присылает секреты до проверки.
      */
     fun helloResult(params: JSONObject): JSONObject {
-        val nonce = params.optString("nonce", "").trim()
-        if (nonce.isBlank()) {
-            throw ConnectorException(
-                ConnectorErrors.UNSUPPORTED,
-                "Missing handshake nonce",
-            )
-        }
         if (ConnectorAuthPayload.isLegacyHello(params)) {
             throw ConnectorException(
                 ConnectorErrors.UNSUPPORTED,
                 "Insecure handshake; update the host",
             )
         }
-        clientName = params.optString("clientName", "")
-        val auth = ConnectorAuthPayload.buildAuth(
-            ConnectorSettings.currentPairingCode(),
-            ConnectorSettings.token,
+        ConnectorRequestValidation.rejectUnknown(
+            params,
+            setOf("protocolVersion", "clientName", "clientVersion", "nonce"),
         )
+        if (params.optString("protocolVersion", "") != ConnectorProtocol.VERSION) {
+            throw ConnectorException(
+                ConnectorErrors.UNSUPPORTED,
+                "Unsupported protocol version; expected ${ConnectorProtocol.VERSION}",
+            )
+        }
+        val nonce = ConnectorRequestValidation.requireString(
+            params,
+            "nonce",
+            minLength = 16,
+            maxLength = 256,
+        )
+        val clientNameValue = ConnectorRequestValidation.requireString(
+            params,
+            "clientName",
+            minLength = 0,
+            maxLength = 256,
+        )
+        ConnectorRequestValidation.requireString(
+            params,
+            "clientVersion",
+            minLength = 0,
+            maxLength = 256,
+        )
+        clientName = clientNameValue
+        val pairingCode = ConnectorSettings.currentPairingCode()
+        val token = ConnectorSettings.token
+        val deviceIdValue = ConnectorSettings.deviceId
+        val auth = ConnectorAuthPayload.buildAuth(
+            pairingCode,
+            token,
+            nonce,
+            deviceIdValue,
+        )
+        pendingNonce = nonce
+        pendingAuthKeys = buildList {
+            if (pairingCode.isNotBlank()) add(pairingCode)
+            if (token.isNotBlank()) add(ConnectorAuthPayload.sha256Hex(token))
+        }
         return JSONObject().apply {
             put("protocolVersion", ConnectorProtocol.VERSION)
             put("deviceId", ConnectorSettings.deviceId)
@@ -86,18 +121,66 @@ class ConnectorSession(
         }
     }
 
-    fun markAuthorized() {
-        authorized = true
-        tokenVersion = ConnectorSettings.tokenVersion
+    /**
+     * Проверка доказательства хоста в connector.authenticated. Хост должен
+     * подтвердить знание того же секрета (pairing code либо хеша токена),
+     * которым устройство доказало себя в hello.
+     */
+    fun verifyHostProof(
+        nonce: String,
+        proof: String,
+        deviceId: String,
+        expiresAt: String,
+        scopes: Collection<String>,
+    ): Boolean {
+        val expectedNonce = pendingNonce
+        if (expectedNonce.isEmpty() || nonce != expectedNonce || proof.isEmpty()) {
+            return false
+        }
+        val expectedProofs = pendingAuthKeys.map { key ->
+            ConnectorAuthPayload.hostProof(key, nonce, deviceId, expiresAt, scopes)
+        }
+        return expectedProofs.any { expected ->
+            java.security.MessageDigest.isEqual(
+                expected.toByteArray(Charsets.UTF_8),
+                proof.toByteArray(Charsets.UTF_8),
+            )
+        }
     }
 
-    fun isCurrent(): Boolean =
+    fun clearPendingHandshake() {
+        pendingNonce = ""
+        pendingAuthKeys = emptyList()
+    }
+
+    fun markAuthorized() {
+        synchronized(authLock) {
+            authorized = true
+            tokenVersion = ConnectorSettings.tokenVersion
+        }
+    }
+
+    fun isCurrent(): Boolean = synchronized(authLock) {
         authorized &&
             tokenVersion == ConnectorSettings.tokenVersion &&
             !ConnectorAuthPayload.isExpired(ConnectorSettings.tokenExpiresAt)
+    }
 
     fun onTokenUpdated() {
+        synchronized(authLock) {
+            tokenVersion = ConnectorSettings.tokenVersion
+        }
+    }
+
+    /**
+     * Атомарно выполняет обновление token store и фиксирует новую версию
+     * токена под тем же lock, который читает [isCurrent]: polling не увидит
+     * промежуточное состояние при ротации токена.
+     */
+    fun <T> runTokenUpdate(block: () -> T): T = synchronized(authLock) {
+        val result = block()
         tokenVersion = ConnectorSettings.tokenVersion
+        result
     }
 
     private fun hasScope(scope: String): Boolean =
@@ -162,18 +245,31 @@ class ConnectorSession(
             throw unauthorized()
         }
         return when (method) {
-            "connector.ping" -> ping()
-            "connector.getCapabilities" -> JSONObject().apply {
-                put("capabilities", capabilities())
-                put("permissions", permissions())
-                put("limits", limits())
+            "connector.ping" -> {
+                ConnectorRequestValidation.rejectUnknown(params, emptySet())
+                ping()
+            }
+            "connector.getCapabilities" -> {
+                ConnectorRequestValidation.rejectUnknown(params, emptySet())
+                JSONObject().apply {
+                    put("capabilities", capabilities())
+                    put("permissions", permissions())
+                    put("limits", limits())
+                }
             }
             "connector.stop" -> {
+                ConnectorRequestValidation.rejectUnknown(params, emptySet())
                 stopAfterResponse = true
                 JSONObject().put("stopped", true)
             }
-            "device.info" -> deviceInfo()
-            "accessibility.status" -> accessibilityStatus()
+            "device.info" -> {
+                ConnectorRequestValidation.rejectUnknown(params, emptySet())
+                deviceInfo()
+            }
+            "accessibility.status" -> {
+                ConnectorRequestValidation.rejectUnknown(params, emptySet())
+                accessibilityStatus()
+            }
             "ui.snapshot" -> uiSnapshot(params)
             "screen.capture" -> screenCapture(params)
             "input.tap" -> inputTap(params)
@@ -182,7 +278,10 @@ class ConnectorSession(
             "input.text" -> inputText(params)
             "input.key" -> inputKey(params)
             "app.launch" -> appLaunch(params)
-            "app.current" -> appCurrent()
+            "app.current" -> {
+                ConnectorRequestValidation.rejectUnknown(params, emptySet())
+                appCurrent()
+            }
             "shell.exec" -> shellExec(params)
             "artifact.read" -> artifactRead(params)
             else -> throw ConnectorException(
@@ -221,6 +320,8 @@ class ConnectorSession(
     }
 
     private fun accessibilityStatus(): JSONObject {
+        requireRead()
+        requireUnlocked()
         val service = LldroidAccessibilityService.instance
         return JSONObject().apply {
             put("available", service != null)
@@ -232,18 +333,37 @@ class ConnectorSession(
     }
 
     private fun uiSnapshot(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(
+            params,
+            setOf("includeInvisible", "maxNodes", "focusedPackage"),
+        )
         requireRead()
         requireUnlocked()
-        val includeInvisible = params.optBoolean("includeInvisible", false)
-        val maxNodes = params.optInt("maxNodes", 200)
-        val focusedPackage = params.optString("focusedPackage", "").ifBlank { null }
+        val includeInvisible = ConnectorRequestValidation.optionalBoolean(
+            params,
+            "includeInvisible",
+            false,
+        )
+        val maxNodes = ConnectorRequestValidation.optionalInt(
+            params,
+            "maxNodes",
+            200,
+            minimum = 1,
+            maximum = 1000,
+        )
+        val focusedPackage = ConnectorRequestValidation.optionalString(
+            params,
+            "focusedPackage",
+            maxLength = 1024,
+        )?.ifBlank { null }
         return ConnectorSnapshot.capture(includeInvisible, maxNodes, focusedPackage)
     }
 
     private suspend fun screenCapture(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(params, setOf("inline"))
         requireRead()
         requireUnlocked()
-        val inline = params.optBoolean("inline", false)
+        val inline = ConnectorRequestValidation.optionalBoolean(params, "inline", false)
         val png = capturePng()
         if (png.size > ConnectorProtocol.MAX_SCREENSHOT_BYTES) {
             throw ConnectorException(
@@ -280,12 +400,22 @@ class ConnectorSession(
     }
 
     private suspend fun inputTap(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(
+            params,
+            setOf("snapshotId", "x", "y", "durationMs"),
+        )
         requireInput()
         requireUnlocked()
         requireSnapshot(params)
-        val x = params.optInt("x", -1)
-        val y = params.optInt("y", -1)
-        val duration = params.optLong("durationMs", 0L).coerceIn(0L, 5000L)
+        val x = ConnectorRequestValidation.requireInt(params, "x")
+        val y = ConnectorRequestValidation.requireInt(params, "y")
+        val duration = ConnectorRequestValidation.optionalInt(
+            params,
+            "durationMs",
+            0,
+            0,
+            5000,
+        ).toLong()
         checkPoint(x, y)
         val ok = try {
             actionMutex.withLock {
@@ -305,12 +435,22 @@ class ConnectorSession(
     }
 
     private suspend fun inputLongPress(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(
+            params,
+            setOf("snapshotId", "x", "y", "durationMs"),
+        )
         requireInput()
         requireUnlocked()
         requireSnapshot(params)
-        val x = params.optInt("x", -1)
-        val y = params.optInt("y", -1)
-        val duration = params.optLong("durationMs", 700L).coerceIn(500L, 5000L)
+        val x = ConnectorRequestValidation.requireInt(params, "x")
+        val y = ConnectorRequestValidation.requireInt(params, "y")
+        val duration = ConnectorRequestValidation.optionalInt(
+            params,
+            "durationMs",
+            700,
+            500,
+            5000,
+        ).toLong()
         checkPoint(x, y)
         val ok = try {
             actionMutex.withLock {
@@ -323,14 +463,24 @@ class ConnectorSession(
     }
 
     private suspend fun inputSwipe(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(
+            params,
+            setOf("snapshotId", "fromX", "fromY", "toX", "toY", "durationMs"),
+        )
         requireInput()
         requireUnlocked()
         requireSnapshot(params)
-        val fromX = params.optInt("fromX", -1)
-        val fromY = params.optInt("fromY", -1)
-        val toX = params.optInt("toX", -1)
-        val toY = params.optInt("toY", -1)
-        val duration = params.optLong("durationMs", 300L).coerceIn(100L, 5000L)
+        val fromX = ConnectorRequestValidation.requireInt(params, "fromX")
+        val fromY = ConnectorRequestValidation.requireInt(params, "fromY")
+        val toX = ConnectorRequestValidation.requireInt(params, "toX")
+        val toY = ConnectorRequestValidation.requireInt(params, "toY")
+        val duration = ConnectorRequestValidation.optionalInt(
+            params,
+            "durationMs",
+            300,
+            100,
+            5000,
+        ).toLong()
         checkPoint(fromX, fromY)
         checkPoint(toX, toY)
         val ok = try {
@@ -344,17 +494,20 @@ class ConnectorSession(
     }
 
     private suspend fun inputText(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(
+            params,
+            setOf("snapshotId", "text", "sensitive"),
+        )
         requireInput()
         requireUnlocked()
         requireSnapshot(params)
-        val text = params.optString("text", "")
-        val sensitive = params.optBoolean("sensitive", false)
-        if (text.length > 5000) {
-            throw ConnectorException(
-                ConnectorErrors.INVALID_PARAMS,
-                "text is limited to 5000 characters",
-            )
-        }
+        val text = ConnectorRequestValidation.requireString(
+            params,
+            "text",
+            minLength = 0,
+            maxLength = 5000,
+        )
+        val sensitive = ConnectorRequestValidation.optionalBoolean(params, "sensitive", false)
         val ok = try {
             actionMutex.withLock {
                 runAction { cb -> ActionExecutor.inputText(text, cb) }
@@ -370,10 +523,16 @@ class ConnectorSession(
     }
 
     private suspend fun inputKey(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(params, setOf("snapshotId", "key"))
         requireInput()
         requireUnlocked()
         requireSnapshot(params)
-        val key = params.optString("key", "").uppercase()
+        val key = ConnectorRequestValidation.requireString(
+            params,
+            "key",
+            minLength = 1,
+            maxLength = 16,
+        ).uppercase()
         val ok = try {
             actionMutex.withLock {
                 when (key) {
@@ -402,10 +561,16 @@ class ConnectorSession(
     }
 
     private suspend fun appLaunch(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(params, setOf("snapshotId", "package"))
         requireInput()
         requireUnlocked()
         requireSnapshot(params)
-        val pkg = params.optString("package", "").trim()
+        val pkg = ConnectorRequestValidation.requireString(
+            params,
+            "package",
+            minLength = 1,
+            maxLength = 255,
+        ).trim()
         ConnectorPolicy.validatePackageName(pkg)
         if (context.packageManager.getLaunchIntentForPackage(pkg) == null) {
             throw ConnectorException(
@@ -418,6 +583,8 @@ class ConnectorSession(
             AppText.t("Запуск приложения: {0}").replace("{0}", pkg),
             ConnectorAuthPayload.grantKey("app.launch", pkg),
         )
+        // Подтверждение могло ждать до 20 с — перепроверяем блокировку.
+        requireUnlocked()
         val ok = try {
             actionMutex.withLock {
                 runAction { cb -> ActionExecutor.launchApp(context, pkg, cb) }
@@ -433,6 +600,7 @@ class ConnectorSession(
 
     private fun appCurrent(): JSONObject {
         requireRead()
+        requireUnlocked()
         return JSONObject().apply {
             put("package", currentPackage())
             put("activity", JSONObject.NULL)
@@ -440,6 +608,10 @@ class ConnectorSession(
     }
 
     private suspend fun shellExec(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(
+            params,
+            setOf("snapshotId", "command", "timeoutMs", "reason"),
+        )
         if (!ConnectorSettings.allowShell || !hasScope("shell")) {
             throw ConnectorException(
                 ConnectorErrors.CAPABILITY_DISABLED,
@@ -448,20 +620,34 @@ class ConnectorSession(
         }
         requireUnlocked()
         requireSnapshot(params)
-        val command = params.optString("command", "")
+        val command = ConnectorRequestValidation.requireString(
+            params,
+            "command",
+            minLength = 1,
+            maxLength = 4000,
+        )
+        ConnectorRequestValidation.optionalString(params, "reason", maxLength = 1024)
+        ConnectorPolicy.validateShellCommand(command)
         val argv = ConnectorShell.parse(command)
         ConnectorShell.validate(argv)
-        val timeout = params.optLong("timeoutMs", 15000L).coerceIn(1000L, 25000L)
+        val timeout = ConnectorRequestValidation.optionalInt(
+            params,
+            "timeoutMs",
+            15000,
+            1000,
+            25000,
+        ).toLong()
         approve(
             "shell.exec",
-            AppText.t("Shell-команда: {0}").replace("{0}", command.take(200)),
+            // Показываем пользователю всю команду, а не только первые 200 символов.
+            AppText.t("Shell-команда: {0}").replace("{0}", command),
             ConnectorAuthPayload.grantKey("shell.exec", command),
             allowSession = false,
         )
+        // Подтверждение могло ждать до 20 с — перепроверяем блокировку.
+        requireUnlocked()
         val result = try {
-            withContext(Dispatchers.IO) {
-                ConnectorShell.exec(context.filesDir, argv, timeout)
-            }
+            ConnectorShell.exec(context.filesDir, argv, timeout)
         } finally {
             ConnectorSnapshot.invalidate()
         }
@@ -475,13 +661,29 @@ class ConnectorSession(
     }
 
     private fun artifactRead(params: JSONObject): JSONObject {
+        ConnectorRequestValidation.rejectUnknown(params, setOf("id", "offset", "limit"))
         requireRead()
-        val id = params.optString("id", "")
-        if (id.isBlank()) {
-            throw ConnectorException(ConnectorErrors.INVALID_PARAMS, "id is required")
+        requireUnlocked()
+        val id = ConnectorRequestValidation.requireString(
+            params,
+            "id",
+            minLength = 1,
+            maxLength = 128,
+        )
+        if (!id.startsWith("art_")) {
+            throw ConnectorException(
+                ConnectorErrors.INVALID_PARAMS,
+                "id must be an artifact id (art_...)",
+            )
         }
-        val offset = params.optInt("offset", 0)
-        val limit = params.optInt("limit", 256 * 1024)
+        val offset = ConnectorRequestValidation.optionalInt(params, "offset", 0, minimum = 0)
+        val limit = ConnectorRequestValidation.optionalInt(
+            params,
+            "limit",
+            256 * 1024,
+            minimum = 1,
+            maximum = 1048576,
+        )
         val chunk = ConnectorArtifacts.read(id, offset, limit)
             ?: throw ConnectorException(
                 ConnectorErrors.INVALID_PARAMS,
@@ -523,13 +725,12 @@ class ConnectorSession(
     }
 
     private fun requireSnapshot(params: JSONObject) {
-        if (!params.has("snapshotId")) {
-            throw ConnectorException(
-                ConnectorErrors.INVALID_PARAMS,
-                "snapshotId is required; take a fresh ui.snapshot first",
-            )
-        }
-        ConnectorSnapshot.requireFresh(params.optLong("snapshotId", -1))
+        val snapshotId = ConnectorRequestValidation.requireLong(
+            params,
+            "snapshotId",
+            minimum = 1,
+        )
+        ConnectorSnapshot.requireFresh(snapshotId)
     }
 
     private fun requireUnlocked() {
@@ -683,6 +884,8 @@ class ConnectorSession(
                 "Action timed out",
                 retryable = true,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ConnectorException) {
             throw e
         } catch (e: Exception) {

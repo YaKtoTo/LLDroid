@@ -218,6 +218,67 @@ class McpManagerTest {
     }
 
     @Test
+    fun lazyCallToolLoadsToolsForAgentPrompt() = runBlocking {
+        val fake = server()
+        fake.use {
+            val manager = McpManager(
+                listOf(McpServerConfig(name = "main", url = fake.url, allowedTools = listOf("echo"))),
+            )
+            val result = manager.callTool("main", "echo", JSONObject().put("msg", "hi"))
+            assertEquals("echo:hi", result.plainText())
+            val ui = manager.snapshot().server("main")!!
+            assertEquals(McpServerStatus.READY, ui.status)
+            assertEquals(listOf("echo", "delete", "fail"), ui.tools.map { it.name })
+            assertEquals(listOf("echo"), manager.agentTools().map { it.tool.name })
+            assertTrue(manager.promptSection().contains("\"server\":\"main\""))
+        }
+    }
+
+    @Test
+    fun reconnectErrorClearsStaleToolsAndInit() = runBlocking {
+        var failList = false
+        val fake = FakeMcpServer { req, ex ->
+            if (req.method == "DELETE") {
+                ex.replyEmpty(204)
+                return@FakeMcpServer
+            }
+            val body = JSONObject(req.body)
+            val id = body.opt("id")
+            when (body.optString("method")) {
+                "initialize" -> ex.replyJson(200, rpcResult(id, initResult()))
+                "notifications/initialized" -> ex.replyEmpty(202)
+                "tools/list" -> if (failList) {
+                    ex.replyJson(503, """{"error":"down"}""")
+                } else {
+                    ex.replyJson(
+                        200,
+                        rpcResult(id, JSONObject().put("tools", JSONArray().put(tool("echo")))),
+                    )
+                }
+            }
+        }
+        fake.use {
+            val manager = McpManager(
+                listOf(McpServerConfig(name = "main", url = fake.url, maxRetries = 0)),
+            )
+            assertTrue(manager.connectAll().server("main")!!.tools.isNotEmpty())
+            failList = true
+            try {
+                manager.connect("main")
+                fail("expected error")
+            } catch (_: McpException) {
+            }
+            val ui = manager.snapshot().server("main")!!
+            assertEquals(McpServerStatus.ERROR, ui.status)
+            assertTrue(ui.tools.isEmpty())
+            assertNull(ui.protocolVersion)
+            assertNull(ui.serverInstructions)
+            assertEquals(0, manager.snapshot().totalTools)
+            assertTrue(manager.agentTools().isEmpty())
+        }
+    }
+
+    @Test
     fun callToolRejectsUnknownAndDisabledWithoutNetwork() = runBlocking {
         val manager = McpManager(
             listOf(

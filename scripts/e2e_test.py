@@ -46,6 +46,8 @@ async def main() -> None:
 
     result = await planner.run("Tap the Chrome icon")
     print(planner.format_result(result))
+    if not getattr(result, "success", False):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

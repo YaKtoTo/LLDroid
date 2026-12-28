@@ -237,7 +237,10 @@ class OverlayBubble(
 
             MotionEvent.ACTION_CANCEL -> {
                 pressed = false
-                dragging = false
+                if (dragging) {
+                    dragging = false
+                    listener.onDragEnd()
+                }
                 invalidate()
                 return true
             }

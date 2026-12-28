@@ -58,7 +58,20 @@ class ClipboardHistory(
     ): ClipboardEntry? = synchronized(lock) {
         if (rawText.isBlank()) return null
         val redacted = SecretRedactor.redact(rawText)
-        val stored = redacted.trim().take(maxEntryLength)
+        val trimmed = redacted.trim()
+        val stored = if (trimmed.length <= maxEntryLength) {
+            trimmed
+        } else {
+            // Не разрезаем суррогатную пару при обрезке.
+            var end = 0
+            while (end < trimmed.length) {
+                val cp = trimmed.codePointAt(end)
+                val next = end + Character.charCount(cp)
+                if (next > maxEntryLength) break
+                end = next
+            }
+            trimmed.substring(0, end)
+        }
         if (stored.isEmpty()) return null
         val wasRedacted = redacted != rawText
         val cleanSource = source.trim()
@@ -152,10 +165,14 @@ class ClipboardHistory(
     private fun trimToLimit() {
         while (items.size > limit) {
             val oldestUnpinned = items.indexOfLast { !it.pinned }
-            if (oldestUnpinned >= 0) {
-                items.removeAt(oldestUnpinned)
-            } else {
-                items.removeAt(items.lastIndex)
+            when {
+                oldestUnpinned > 0 -> items.removeAt(oldestUnpinned)
+                // Новая запись (index 0) — единственная незакреплённая;
+                // не вытесняем только что добавленную запись саму собой.
+                oldestUnpinned == 0 -> break
+                // Все записи закреплены: не удаляем закреплённые, пока
+                // пользователь сам не снимет закрепление.
+                else -> break
             }
         }
     }

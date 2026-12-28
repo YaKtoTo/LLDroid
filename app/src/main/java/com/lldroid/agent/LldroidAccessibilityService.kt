@@ -64,23 +64,13 @@ class LldroidAccessibilityService : AccessibilityService() {
 
         fun getUiTree(): String {
             val srv = instance ?: return ""
-            val root = srv.rootInActiveWindow
-            var result: String
-            if (root != null) {
-                result = srv.dumpTree(root)
-                root.recycle()
-            } else {
-                for (window in srv.windows) {
-                    try {
-                        val winRoot = window.root ?: continue
-                        result = srv.dumpTree(winRoot)
-                        winRoot.recycle()
-                        return result
-                    } catch (_: Exception) {}
-                }
-                return ""
+            val root = srv.rootInActiveWindow ?: pickWindowRoot(srv)
+            if (root == null) return ""
+            return try {
+                srv.dumpTree(root)
+            } finally {
+                runCatching { root.recycle() }
             }
-            return result
         }
 
         fun isReady(): Boolean {
@@ -101,24 +91,41 @@ class LldroidAccessibilityService : AccessibilityService() {
             val srv = instance ?: return "(no service)"
             val sb = StringBuilder()
             if (note != null) sb.appendLine(note)
-            val root = srv.rootInActiveWindow
-            if (root != null) {
-                val result = buildSummary(root)
-                root.recycle()
-                sb.append(result)
+            val root = srv.rootInActiveWindow ?: pickWindowRoot(srv)
+            if (root == null) {
+                sb.appendLine("(no window)")
                 return sb.toString()
             }
-            for (window in srv.windows) {
-                try {
-                    val wr = window.root ?: continue
-                    val result = buildSummary(wr)
-                    wr.recycle()
-                    sb.append(result)
-                    return sb.toString()
-                } catch (_: Exception) {}
+            return try {
+                sb.append(buildSummary(root))
+                sb.toString()
+            } finally {
+                runCatching { root.recycle() }
             }
-            sb.appendLine("(no window)")
-            return sb.toString()
+        }
+
+        /** Chooses the most relevant window root instead of an arbitrary first window. */
+        private fun pickWindowRoot(srv: LldroidAccessibilityService): AccessibilityNodeInfo? {
+            val windows = try {
+                srv.windows
+            } catch (_: Exception) {
+                return null
+            }
+            val sorted = windows.sortedWith(
+                compareByDescending<android.view.accessibility.AccessibilityWindowInfo> { it.isActive }
+                    .thenByDescending { it.isFocused }
+                    .thenByDescending {
+                        it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                    },
+            )
+            for (window in sorted) {
+                try {
+                    val root = window.root ?: continue
+                    return root
+                } catch (_: Exception) {
+                }
+            }
+            return null
         }
 
         private fun buildSummary(root: AccessibilityNodeInfo): String {
@@ -170,6 +177,34 @@ class LldroidAccessibilityService : AccessibilityService() {
             }
         }
 
+        data class NodeFields(
+            val text: String,
+            val desc: String,
+            val hint: String,
+            val rid: String,
+        )
+
+        private fun nodeFields(node: AccessibilityNodeInfo): NodeFields {
+            val sensitive = ConnectorRedaction.isSensitive(node.toConnectorFieldHints())
+            return NodeFields(
+                text = ConnectorRedaction.text(sensitive, node.text?.toString()),
+                desc = ConnectorRedaction.text(sensitive, node.contentDescription?.toString()),
+                hint = ConnectorRedaction.text(sensitive, node.hintText?.toString()),
+                rid = node.viewIdResourceName?.substringAfterLast('/') ?: "",
+            )
+        }
+
+        private fun isSignificant(
+            node: AccessibilityNodeInfo,
+            fields: NodeFields,
+            lenient: Boolean,
+        ): Boolean {
+            val strict = node.isClickable || node.isEditable ||
+                fields.text.isNotEmpty() || fields.desc.isNotEmpty() || fields.hint.isNotEmpty()
+            val extra = lenient && (node.isScrollable || fields.rid.isNotEmpty())
+            return strict || extra
+        }
+
         private fun collectLabeled(
             node: AccessibilityNodeInfo, sb: StringBuilder, idx: IntArray, depth: Int, lenient: Boolean,
         ) {
@@ -177,15 +212,12 @@ class LldroidAccessibilityService : AccessibilityService() {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             if (inOverlay(rect)) return
-            val sensitive = ConnectorRedaction.isSensitive(node.toConnectorFieldHints())
-            val text = ConnectorRedaction.text(sensitive, node.text?.toString())
-            val desc = ConnectorRedaction.text(sensitive, node.contentDescription?.toString())
-            val hint = ConnectorRedaction.text(sensitive, node.hintText?.toString())
-            val rid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-            val strict = node.isClickable || node.isEditable ||
-                text.isNotEmpty() || desc.isNotEmpty() || hint.isNotEmpty()
-            val extra = lenient && (node.isScrollable || rid.isNotEmpty())
-            if (strict || extra) {
+            val fields = nodeFields(node)
+            val text = fields.text
+            val desc = fields.desc
+            val hint = fields.hint
+            val rid = fields.rid
+            if (isSignificant(node, fields, lenient)) {
                 val cx = (rect.left + rect.right) / 2
                 val cy = (rect.top + rect.bottom) / 2
                 val type = when {
@@ -193,6 +225,7 @@ class LldroidAccessibilityService : AccessibilityService() {
                     node.isClickable -> "BTN"
                     desc.isNotEmpty() -> "DESC"
                     text.isNotEmpty() -> "TXT"
+                    hint.isNotEmpty() -> "HINT"
                     node.isScrollable -> "SCROLL"
                     else -> "RID"
                 }
@@ -228,7 +261,7 @@ class LldroidAccessibilityService : AccessibilityService() {
 
     /** Пакет активного окна без построения полного XML-дерева. */
     fun getCurrentPackage(): String {
-        val root = rootInActiveWindow ?: return ""
+        val root = rootInActiveWindow ?: pickWindowRoot(this) ?: return ""
         return try {
             root.packageName?.toString().orEmpty()
         } finally {
@@ -294,7 +327,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         requireEditable: Boolean,
         block: (AccessibilityNodeInfo) -> Boolean,
     ): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = rootInActiveWindow ?: pickWindowRoot(this) ?: return false
         try {
             var node = findUiElement(
                 root,
@@ -355,22 +388,21 @@ class LldroidAccessibilityService : AccessibilityService() {
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (inOverlay(rect)) return null
-        val sensitive = ConnectorRedaction.isSensitive(node.toConnectorFieldHints())
-        val text = ConnectorRedaction.text(sensitive, node.text?.toString())
-        val desc = ConnectorRedaction.text(sensitive, node.contentDescription?.toString())
-        val nodeRid = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-        val strict = node.isClickable || node.isEditable ||
-            text.isNotEmpty() || desc.isNotEmpty()
-        val extra = lenient && (node.isScrollable || nodeRid.isNotEmpty())
-        if (strict || extra) {
+        val fields = nodeFields(node)
+        val text = fields.text
+        val desc = fields.desc
+        val hint = fields.hint
+        val nodeRid = fields.rid
+        if (isSignificant(node, fields, lenient)) {
             val index = counter[0]++
-            val nodeLabel = text.ifBlank { desc.ifBlank { nodeRid } }
+            val nodeLabel = text.ifBlank { desc.ifBlank { hint.ifBlank { nodeRid } } }
             val matches = when {
                 nodeIndex != null -> index == nodeIndex
                 rid != null -> nodeRid.equals(rid, ignoreCase = true)
                 label != null -> nodeLabel.equals(label, ignoreCase = true) ||
                     text.contains(label, ignoreCase = true) ||
-                    desc.contains(label, ignoreCase = true)
+                    desc.contains(label, ignoreCase = true) ||
+                    hint.contains(label, ignoreCase = true)
                 else -> false
             }
             if (matches && (!requireEditable || node.isEditable)) return node
@@ -1185,17 +1217,31 @@ class LldroidAccessibilityService : AccessibilityService() {
     private fun dumpTree(root: AccessibilityNodeInfo): String {
         val sb = StringBuilder()
         sb.appendLine("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
-        sb.appendLine("<hierarchy rotation=\"0\">")
-        dumpNode(root, sb, 0, intArrayOf(0))
+        sb.appendLine("<hierarchy rotation=\"$displayRotation\">")
+        dumpNode(root, sb, 0, intArrayOf(0), 0)
         sb.appendLine("</hierarchy>")
         return sb.toString()
     }
+
+    private val displayRotation: Int
+        get() = try {
+            val rotation = getSystemService(WindowManager::class.java).defaultDisplay.rotation
+            when (rotation) {
+                android.view.Surface.ROTATION_90 -> 90
+                android.view.Surface.ROTATION_180 -> 180
+                android.view.Surface.ROTATION_270 -> 270
+                else -> 0
+            }
+        } catch (_: Throwable) {
+            0
+        }
 
     private fun dumpNode(
         node: AccessibilityNodeInfo,
         sb: StringBuilder,
         depth: Int,
         budget: IntArray,
+        indexInParent: Int,
     ) {
         if (depth > 50 || budget[0] >= 400) return
         budget[0]++
@@ -1205,7 +1251,7 @@ class LldroidAccessibilityService : AccessibilityService() {
         if (depth > 0 && inOverlay(bounds)) return
 
         sb.append("${indent}<node")
-        sb.append(" index=\"0\"")
+        sb.append(" index=\"$indexInParent\"")
         sb.append(" text=\"${node.text?.toString()?.replace("&", "&amp;")?.replace("<", "&lt;")?.replace(">", "&gt;")?.replace("\"", "&quot;") ?: ""}\"")
         sb.append(" resource-id=\"${node.viewIdResourceName ?: ""}\"")
         sb.append(" class=\"${node.className ?: ""}\"")
@@ -1231,7 +1277,7 @@ class LldroidAccessibilityService : AccessibilityService() {
             sb.appendLine(">")
             for (i in 0 until childCount) {
                 val child = node.getChild(i) ?: continue
-                dumpNode(child, sb, depth + 1, budget)
+                dumpNode(child, sb, depth + 1, budget, i)
                 child.recycle()
             }
             sb.appendLine("${indent}</node>")

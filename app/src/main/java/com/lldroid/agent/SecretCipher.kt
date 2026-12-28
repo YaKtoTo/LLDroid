@@ -45,12 +45,12 @@ object SecretCipher {
     /** Расшифровать `enc1:...`; при ошибке вернуть null (ключ невалиден/повреждён). */
     fun decrypt(stored: String): String? {
         if (!isEncrypted(stored)) return null
-        val bytes = try {
+        val bytes: ByteArray? = try {
             Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
         } catch (_: Exception) {
             return null
         }
-        if (bytes.size < IV_SIZE + 16) return null
+        if (bytes == null || bytes.size < IV_SIZE + 16) return null
         return try {
             val iv = bytes.copyOfRange(0, IV_SIZE)
             val payload = bytes.copyOfRange(IV_SIZE, bytes.size)
@@ -63,6 +63,10 @@ object SecretCipher {
             null
         }
     }
+
+    /** `enc1:` есть, но расшифровать не удалось (повреждён/другой Keystore-ключ). */
+    fun isCorrupted(stored: String?): Boolean =
+        stored != null && isEncrypted(stored) && decrypt(stored) == null
 
     /** Прочитать значение из prefs: расшифровать enc1 или вернуть legacy-плейнтекст. */
     fun readSecret(stored: String): String = when {
@@ -82,6 +86,7 @@ object SecretCipher {
         }
     }
 
+    @Synchronized
     private fun key(): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)

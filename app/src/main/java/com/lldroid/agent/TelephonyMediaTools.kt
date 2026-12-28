@@ -1263,13 +1263,10 @@ object TelephonyMediaTools {
         }
         return try {
             val intent = toIntent(spec)
-            if (intent.resolveActivity(context.packageManager) == null) {
-                return failure(
-                    TelephonyErrorCode.NO_HANDLER,
-                    "No app can handle ${spec.action} (${spec.label})",
-                    hint = "Check <queries> in AndroidManifest or install a handler app",
-                )
-            }
+            // Do not gate on resolveActivity(): Android 11+ package visibility
+            // hides valid SMS/dialer handlers without a matching <queries>.
+            // startActivity() resolves implicit intents itself; failures surface
+            // as ActivityNotFoundException below.
             context.startActivity(intent)
             TelephonyResult.Success(Unit)
         } catch (e: ActivityNotFoundException) {

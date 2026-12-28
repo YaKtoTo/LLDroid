@@ -7,7 +7,7 @@ import org.json.JSONObject
 object ChatExport {
     fun toMarkdown(title: String, messages: List<ChatMessage>): String {
         val out = StringBuilder()
-        val safeTitle = title.trim().ifBlank { "LLDroid" }
+        val safeTitle = title.trim().replace(Regex("""\s+"""), " ").ifBlank { "LLDroid" }
         out.append("# ").append(safeTitle).append("\n\n")
         for (msg in messages) {
             if (msg.id == 0L) continue
@@ -15,7 +15,7 @@ object ChatExport {
             out.append("## ").append(role).append("\n\n")
             when (msg.role) {
                 ChatRole.USER -> {
-                    val text = msg.plainText()
+                    val text = escapeMarkdownBlocks(msg.plainText())
                     if (text.isNotBlank()) out.append(text).append("\n\n")
                     msg.parts.filterIsInstance<ChatPart.AttachmentPart>().forEach { part ->
                         out.append("- Вложение: ").append(part.attachment.name).append("\n")
@@ -23,22 +23,37 @@ object ChatExport {
                     if (msg.parts.any { it is ChatPart.AttachmentPart }) out.append("\n")
                 }
                 ChatRole.AGENT -> {
+                    val think = msg.parts.filterIsInstance<ChatPart.Thinking>()
+                        .map { it.text.trim() }
+                        .filter { it.isNotEmpty() }
+                    if (think.isNotEmpty()) {
+                        out.append("<details><summary>Мысли</summary>\n\n")
+                        out.append(think.joinToString("\n\n").replace("</details>", "&lt;/details&gt;", ignoreCase = true)).append("\n\n</details>\n\n")
+                    }
                     val texts = msg.parts.filterIsInstance<ChatPart.Text>()
                         .map { it.text.trim() }
                         .filter { it.isNotEmpty() }
-                    if (texts.isNotEmpty()) {
-                        out.append(texts.joinToString("\n\n")).append("\n\n")
-                    } else {
-                        val think = msg.parts.filterIsInstance<ChatPart.Thinking>()
-                            .map { it.text.trim() }
-                            .filter { it.isNotEmpty() }
-                        if (think.isNotEmpty()) out.append(think.joinToString("\n\n")).append("\n\n")
+                    if (texts.isNotEmpty()) out.append(texts.joinToString("\n\n")).append("\n\n")
+                    val tools = msg.parts.filterIsInstance<ChatPart.Tool>()
+                    for (part in tools) {
+                        out.append("- ").append(part.card.title.replace("\n", " ").take(160))
+                        val detail = part.card.detail.trim()
+                        if (detail.isNotEmpty()) {
+                            out.append(": ").append(detail.replace("\n", " ").take(400))
+                        }
+                        out.append("\n")
                     }
+                    if (tools.isNotEmpty()) out.append("\n")
                 }
             }
         }
         return out.toString().trimEnd() + "\n"
     }
+
+    private fun escapeMarkdownBlocks(text: String): String =
+        text.replace("\r\n", "\n").lines().joinToString("\n") { line ->
+            if (line.startsWith("#")) "\\" + line else line
+        }
 
     fun toJson(title: String, messages: List<ChatMessage>): String {
         val arr = JSONArray()

@@ -460,6 +460,7 @@ class RootInputBackend(
         timeoutMs: Long,
         startNs: Long,
     ): Result {
+        if (closed.get()) return failure("root input backend is closed", startNs = startNs)
         val ensured = ensureConnection()
         val conn = ensured.connection
             ?: return failure(
@@ -580,6 +581,7 @@ class RootInputBackend(
 
     private fun ensureConnection(): EnsureResult {
         synchronized(connectionLock) {
+            if (closed.get()) return EnsureResult(null, startedNew = false)
             val existing = connection
             if (existing != null && !existing.eof && existing.process.isAlive()) {
                 return EnsureResult(existing, startedNew = false)

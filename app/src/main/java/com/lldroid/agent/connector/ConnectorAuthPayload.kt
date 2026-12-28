@@ -11,10 +11,53 @@ object ConnectorAuthPayload {
     fun isLegacyHello(params: JSONObject): Boolean =
         params.has("deviceToken") || params.has("pairingCode")
 
-    fun buildAuth(pairingCode: String, deviceToken: String): JSONObject = JSONObject().apply {
-        if (pairingCode.isNotBlank()) put("pairingCode", pairingCode)
-        if (deviceToken.isNotBlank()) put("deviceToken", deviceToken)
+    fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
+
+    fun hmacSha256Hex(key: String, message: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    fun helloMessage(nonce: String, deviceId: String): String =
+        "lacp-hello:$nonce:$deviceId"
+
+    fun authenticatedMessage(
+        nonce: String,
+        deviceId: String,
+        expiresAt: String,
+        scopes: Collection<String>,
+    ): String = "lacp-authenticated:$nonce:$deviceId:$expiresAt:" +
+        scopes.sorted().joinToString(",")
+
+    /**
+     * Доказательства знания секретов для connector.hello. Сами pairing code и
+     * device token по сети не передаются: только HMAC от nonce/deviceId.
+     * Ключ для токена — sha256(token), тот же хеш хранит хост.
+     */
+    fun buildAuth(
+        pairingCode: String,
+        deviceToken: String,
+        nonce: String,
+        deviceId: String,
+    ): JSONObject = JSONObject().apply {
+        val message = helloMessage(nonce, deviceId)
+        if (pairingCode.isNotBlank()) {
+            put("pairingCodeProof", hmacSha256Hex(pairingCode, message))
+        }
+        if (deviceToken.isNotBlank()) {
+            put("deviceTokenProof", hmacSha256Hex(sha256Hex(deviceToken), message))
+        }
+    }
+
+    fun hostProof(secretKey: String, nonce: String, deviceId: String,
+                  expiresAt: String, scopes: Collection<String>): String =
+        hmacSha256Hex(secretKey, authenticatedMessage(nonce, deviceId, expiresAt, scopes))
 
     fun initialTokenRequired(
         wasAuthorized: Boolean,

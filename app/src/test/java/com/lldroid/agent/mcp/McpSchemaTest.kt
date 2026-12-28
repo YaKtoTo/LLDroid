@@ -1,6 +1,7 @@
 package com.lldroid.agent.mcp
 
 import org.json.JSONObject
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -47,8 +48,10 @@ class McpSchemaTest {
         assertTrue(
             violation(JSONObject().put("id", "5").put("name", "abc")).contains("must be an integer"),
         )
+        // Целые, пришедшие как Double (1.0), валидны по JSON Schema.
+        assertNull(McpSchemaValidator.validate(schema, JSONObject().put("id", 5.0).put("name", "abc")))
         assertTrue(
-            violation(JSONObject().put("id", 5.0).put("name", "abc")).contains("must be an integer"),
+            violation(JSONObject().put("id", 5.5).put("name", "abc")).contains("must be an integer"),
         )
         assertTrue(
             violation(JSONObject().put("id", 11).put("name", "abc")).contains("must be <= 10"),
@@ -80,6 +83,18 @@ class McpSchemaTest {
                 .contains("must not be null"),
         )
         assertTrue(violation("not-an-object").contains("must be an object"))
+    }
+
+    @Test
+    fun acceptsIntegralDoubleForIntegerSchema() {
+        val value = JSONObject()
+            .put("id", 5.0)
+            .put("name", "abc")
+            .put("flag", true)
+            .put("mode", "a")
+            .put("ratio", 0.5)
+            .put("tags", org.json.JSONArray().put("x"))
+        assertNull(McpSchemaValidator.validate(schema, value))
     }
 
     @Test

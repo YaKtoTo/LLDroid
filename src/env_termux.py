@@ -1,4 +1,4 @@
-"""Termux environment — runs on Android device via Termux."""
+"""Termux environment - runs on Android device via Termux."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from pathlib import Path
 from .environment import Environment, ShellResult
 
 logger = logging.getLogger(__name__)
+
+_UI_DUMP_MARKERS = ("UI hierchary dumped to:", "UI hierarchy dumped to:")
 
 
 class TermuxEnvironment(Environment):
@@ -34,6 +36,8 @@ class TermuxEnvironment(Environment):
                 shell=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
             )
             return ShellResult(
@@ -68,9 +72,9 @@ class TermuxEnvironment(Environment):
 
         result = self.run_shell(full_cmd, timeout=timeout)
         if result.returncode != 0:
-            error_msg = result.stderr.strip() or "adb command failed"
+            error_msg = result.stderr.strip() or result.stdout.strip() or "adb command failed"
             raise RuntimeError(error_msg)
-        return result.stdout
+        return result.stdout + (result.stderr if result.stderr else "")
 
     def get_screenshot(self) -> bytes:
         if self._use_adb:
@@ -82,7 +86,11 @@ class TermuxEnvironment(Environment):
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp_path = tmp.name
         try:
-            self.run_shell(f"adb exec-out screencap -p > {tmp_path}", timeout=15)
+            result = self.run_shell(f"adb exec-out screencap -p > {tmp_path}", timeout=15)
+            if result.returncode != 0:
+                raise RuntimeError(
+                    result.stderr.strip() or "Screenshot failed",
+                )
             time.sleep(0.3)
             data = Path(tmp_path).read_bytes()
             if not data:
@@ -96,7 +104,9 @@ class TermuxEnvironment(Environment):
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp_path = tmp.name
         try:
-            self.run_shell(f"screencap -p {tmp_path}", timeout=10)
+            result = self.run_shell(f"screencap -p {tmp_path}", timeout=10)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip() or "Screenshot failed")
             time.sleep(0.2)
             data = Path(tmp_path).read_bytes()
             if not data:
@@ -108,32 +118,41 @@ class TermuxEnvironment(Environment):
 
     def get_ui_dump(self) -> str:
         dump_path = "/sdcard/lldroid_ui_dump.xml"
-
         try:
             if self._use_adb:
-                self.run_shell(
-                    f"adb shell uiautomator dump {dump_path} && adb shell cat {dump_path}",
-                    timeout=15,
+                self.run_shell(f"adb shell rm -f {dump_path}", timeout=5)
+                result = self.run_shell(
+                    f"adb shell uiautomator dump {dump_path}", timeout=15,
                 )
             else:
-                self.run_shell(f"uiautomator dump {dump_path}", timeout=15)
+                with contextlib.suppress(OSError):
+                    os.remove(dump_path)
+                result = self.run_shell(f"uiautomator dump {dump_path}", timeout=15)
+
+            if result.returncode != 0 or "ERROR" in result.stderr.upper():
+                raise RuntimeError(
+                    result.stderr.strip() or result.stdout.strip() or "UI dump failed",
+                )
 
             time.sleep(0.3)
 
             data = ""
             if self._use_adb:
-                result = self.run_shell(f"adb shell cat {dump_path}", timeout=5)
-                if result.returncode == 0:
-                    data = result.stdout
-
-            if not data:
+                cat = self.run_shell(f"adb shell cat {dump_path}", timeout=5)
+                if cat.returncode == 0:
+                    data = cat.stdout
+            else:
                 data = self.read_file(dump_path)
 
             if not data.strip():
                 raise RuntimeError("UI dump is empty")
 
-            if data.startswith("UI hierchary dumped to:"):
-                data = data.split("\n", 1)[-1] if "\n" in data else ""
+            stripped = data.lstrip()
+            for marker in _UI_DUMP_MARKERS:
+                if marker in stripped:
+                    _, _, tail = stripped.partition(marker)
+                    data = tail.lstrip("\r\n")
+                    break
 
             return data
         finally:
@@ -160,16 +179,26 @@ def _detect_adb() -> bool:
     return False
 
 
+def _has_connected_device(stdout: str) -> bool:
+    lines = stdout.strip().splitlines()
+    return any(line.strip() and "\tdevice" in line for line in lines[1:])
+
+
 def _ensure_adb_connected() -> None:
     try:
         result = subprocess.run(
             "adb devices", shell=True, capture_output=True, text=True, timeout=5,
         )
-        if "device" not in result.stdout:
+        if not _has_connected_device(result.stdout):
             logger.info("No ADB device connected, trying localhost...")
             subprocess.run(
                 "adb connect localhost:5555",
                 shell=True, capture_output=True, text=True, timeout=10,
             )
+            verify = subprocess.run(
+                "adb devices", shell=True, capture_output=True, text=True, timeout=5,
+            )
+            if not _has_connected_device(verify.stdout):
+                logger.warning("ADB connect localhost:5555 did not attach a device")
     except Exception:
-        logger.warning("ADB not available — device control may not work")
+        logger.warning("ADB not available - device control may not work")

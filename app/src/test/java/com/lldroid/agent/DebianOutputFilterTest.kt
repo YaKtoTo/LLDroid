@@ -2,6 +2,7 @@ package com.lldroid.agent
 
 import com.lldroid.agent.debian.DebianOutputFilter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DebianOutputFilterTest {
@@ -53,5 +54,26 @@ class DebianOutputFilterTest {
         val filter = DebianOutputFilter()
         assertEquals("", filter.accept("no newline"))
         assertEquals("no newline", filter.flush())
+    }
+
+    @Test
+    fun flushesShortPrefixThatLooksLikeNoise() {
+        val filter = DebianOutputFilter()
+        assertEquals("", filter.accept("failed"))
+        assertEquals("failed", filter.flush())
+    }
+
+    @Test
+    fun capsUnterminatedLineAcrossChunks() {
+        val filter = DebianOutputFilter()
+        // 16 * 4096 = 65536 chars fit under the pending cap.
+        repeat(16) { assertEquals("", filter.accept("x".repeat(4096))) }
+        val overflow = filter.accept("x".repeat(4096))
+        assertTrue(overflow.length in 65_536..70_000)
+        // Pending never grows without bound; later chunks are emitted as they
+        // cross the cap instead of accumulating for the whole stream.
+        var emitted = 0
+        repeat(100) { emitted += filter.accept("y".repeat(4096)).length }
+        assertTrue(emitted > 0)
     }
 }

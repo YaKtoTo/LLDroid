@@ -3,7 +3,9 @@ package com.lldroid.agent.connector
 /** Локальная политика коннектора: лимиты и запреты. */
 object ConnectorPolicy {
     private val SHELL_DENY = listOf(
-        Regex("""\brm\s+(?:-[^\s]*\s+)*/(?:\s|$|;)"""),
+        // rm с любым абсолютным путём (включая /storage/..., /data/...),
+        // а не только с «голым» /.
+        Regex("""\brm\b[^\n;|&]*?\s/(?:\S|$)"""),
         Regex("""\bdd\b""", RegexOption.IGNORE_CASE),
         Regex("""\bsu\b"""),
         Regex("""\b(sudo|run-as)\b"""),
@@ -12,7 +14,7 @@ object ConnectorPolicy {
             RegexOption.IGNORE_CASE,
         ),
         Regex(""":\s*\(\s*\)\s*\{"""),
-        Regex("""\b(chmod|chown)\s+.*\s+/(?:\s|$|;)"""),
+        Regex("""\b(chmod|chown)\b[^\n;|&]*?\s/(?:\S|$)"""),
         Regex("""\bpm\s+(uninstall|clear)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bsettings\s+put\b""", RegexOption.IGNORE_CASE),
         Regex("""\bcontent\s+delete\b""", RegexOption.IGNORE_CASE),
@@ -27,7 +29,10 @@ object ConnectorPolicy {
                 "command must not be empty",
             )
         }
-        if (SHELL_DENY.any { it.containsMatchIn(command) }) {
+        val normalized = command
+            .replace(Regex("""\$\{?IFS\}?"""), " ")
+            .replace(Regex("""\s+"""), " ")
+        if (SHELL_DENY.any { it.containsMatchIn(normalized) }) {
             throw ConnectorException(
                 ConnectorErrors.FORBIDDEN,
                 "Command is blocked by the connector policy",

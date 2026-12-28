@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,6 +80,8 @@ import com.lldroid.agent.TextBlock
 import com.lldroid.agent.ToolCard
 import com.lldroid.agent.activityLabel
 import com.lldroid.agent.buildChatBlocks
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun V4UserMessage(
@@ -208,7 +211,7 @@ private fun V4StreamingMarkdown(text: String) {
             val interval = if (rendered.length > 8000) 220L else 90L
             kotlinx.coroutines.delay(interval)
             val next = latest
-            if (next.length != rendered.length) rendered = next
+            if (next != rendered) rendered = next
         }
     }
     val caughtUp = rendered.length >= text.length
@@ -674,19 +677,26 @@ private fun V4AttachmentTile(
     onClick: (() -> Unit)? = null,
 ) {
     val isImage = attachment.mime.startsWith("image/")
-    val bitmap = if (isImage) {
-        remember(attachment.path) { v4DecodeAttachment(attachment.path, 512) }
-    } else {
-        null
+    val bitmap by produceState<android.graphics.Bitmap?>(
+        initialValue = null,
+        key1 = attachment.path,
+        key2 = isImage,
+    ) {
+        value = if (isImage) {
+            withContext(Dispatchers.IO) { v4DecodeAttachment(attachment.path, 512) }
+        } else {
+            null
+        }
     }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
     ) {
-        if (bitmap != null) {
+        val loadedBitmap = bitmap
+        if (loadedBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = loadedBitmap.asImageBitmap(),
                 contentDescription = attachment.name,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
@@ -746,9 +756,17 @@ private fun UserAttachmentGrid(parts: List<ChatPart.AttachmentPart>) {
     var preview by remember { mutableStateOf<com.lldroid.agent.Attachment?>(null) }
 
     if (images.size == 1) {
-        val bitmap = remember(images[0].path) { v4DecodeAttachment(images[0].path, 1024) }
-        val ratio = if (bitmap != null && bitmap.height > 0) {
-            (bitmap.width.toFloat() / bitmap.height).coerceIn(0.7f, 1.8f)
+        val bitmap by produceState<android.graphics.Bitmap?>(
+            initialValue = null,
+            key1 = images[0].path,
+        ) {
+            value = withContext(Dispatchers.IO) {
+                v4DecodeAttachment(images[0].path, 1024)
+            }
+        }
+        val loadedSingle = bitmap
+        val ratio = if (loadedSingle != null && loadedSingle.height > 0) {
+            (loadedSingle.width.toFloat() / loadedSingle.height).coerceIn(0.7f, 1.8f)
         } else {
             4f / 3f
         }
@@ -829,12 +847,18 @@ private fun AttachmentPreviewDialog(attachment: com.lldroid.agent.Attachment, on
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surface),
             ) {
-                val bitmap = remember(attachment.path) {
-                    v4DecodeAttachment(attachment.path, 2048)
+                val bitmap by produceState<android.graphics.Bitmap?>(
+                    initialValue = null,
+                    key1 = attachment.path,
+                ) {
+                    value = withContext(Dispatchers.IO) {
+                        v4DecodeAttachment(attachment.path, 2048)
+                    }
                 }
-                if (bitmap != null) {
+                val loaded = bitmap
+                if (loaded != null) {
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = loaded.asImageBitmap(),
                         contentDescription = attachment.name,
                         modifier = Modifier
                             .fillMaxWidth()

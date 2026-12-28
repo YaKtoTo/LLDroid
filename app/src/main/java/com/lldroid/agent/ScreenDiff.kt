@@ -109,6 +109,7 @@ object ScreenDiffTracker {
     private var lastScreenW = 0
     private var lastScreenH = 0
 
+    @Synchronized
     fun reset() {
         lastGrid = null
         lastScreenW = 0

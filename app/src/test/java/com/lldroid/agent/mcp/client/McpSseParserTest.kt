@@ -1,6 +1,7 @@
 package com.lldroid.agent.mcp.client
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class McpSseParserTest {
@@ -91,5 +92,33 @@ class McpSseParserTest {
         assertEquals(1, events.size)
         assertEquals("ok", events[0].data)
         assertEquals("message", events[0].event)
+    }
+
+    @Test
+    fun stripsBomAtStartOfStream() {
+        val events = McpSseParser.parseAll("\uFEFFdata: ok\n\n")
+        assertEquals(1, events.size)
+        assertEquals("ok", events[0].data)
+    }
+
+    @Test
+    fun feedLineKeepsPendingFragmentFromFeed() {
+        val events = mutableListOf<McpSseEvent>()
+        val parser = McpSseParser { events += it }
+        parser.feed("data: hel")
+        parser.feedLine("lo")
+        parser.feedLine("")
+        parser.end()
+        assertEquals(1, events.size)
+        assertEquals("hello", events[0].data)
+    }
+
+    @Test
+    fun rejectsOversizedSseLine() {
+        val huge = "data: " + "x".repeat(McpSseParser.MAX_LINE_CHARS + 1)
+        val parser = McpSseParser { }
+        assertThrows(McpException::class.java) {
+            parser.feedLine(huge)
+        }
     }
 }

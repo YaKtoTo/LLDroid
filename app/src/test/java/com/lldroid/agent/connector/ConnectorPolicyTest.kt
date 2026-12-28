@@ -12,6 +12,9 @@ class ConnectorPolicyTest {
         listOf(
             "su -c id",
             "rm -rf /",
+            "rm -rf /storage/emulated/0/DCIM",
+            "rm\${IFS}-rf\${IFS}/",
+            "chmod 777 /data/local/tmp/x",
             "dd if=/dev/zero of=/dev/block/sda",
             "pm uninstall com.example.app",
             "settings put secure accessibility_enabled 0",

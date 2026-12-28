@@ -34,7 +34,7 @@
     },
     "nonce": "<handshake-nonce>",
     "auth": {
-      "pairingCode": "<pairing-code>"
+      "pairingCodeProof": "0000000000000000000000000000000000000000000000000000000000000000"
     }
   }
 }

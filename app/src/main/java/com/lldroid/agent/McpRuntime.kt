@@ -2,6 +2,10 @@ package com.lldroid.agent
 
 import com.lldroid.agent.mcp.client.McpConfigCodec
 import com.lldroid.agent.mcp.client.McpManager
+import com.lldroid.agent.mcp.client.McpServerStatus
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Runtime-обвязка MCP-клиента: конфиг серверов лежит в SharedPreferences
@@ -10,18 +14,26 @@ import com.lldroid.agent.mcp.client.McpManager
 object McpRuntime {
     @Volatile private var managerRef: McpManager? = null
     @Volatile private var loadedRaw: String? = null
-    @Volatile private var connectedOnce: Boolean = false
+    @Volatile private var connectedManager: McpManager? = null
+    private val connectMutex = Mutex()
+    private val runtimeScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+    )
 
     @Synchronized
     fun reload() {
         val raw = SettingsManager.mcpServersJson
         if (managerRef != null && raw == loadedRaw) return
+        val old = managerRef
         loadedRaw = raw
-        connectedOnce = false
+        connectedManager = null
         managerRef = runCatching {
             val servers = McpConfigCodec.decode(raw)
             McpManager(servers)
         }.getOrNull()
+        if (old != null && old !== managerRef) {
+            runtimeScope.launch { runCatching { old.closeAll() } }
+        }
     }
 
     fun init() {
@@ -36,9 +48,22 @@ object McpRuntime {
     /** Подключает настроенные MCP-серверы один раз (или после смены конфига). */
     suspend fun connectIfNeeded() {
         val mgr = manager() ?: return
-        if (connectedOnce) return
-        connectedOnce = true
-        runCatching { mgr.connectAll() }
+        connectMutex.withLock {
+            if (connectedManager === mgr) return
+            val enabled = mgr.snapshot().servers.filter { it.enabled }
+            if (enabled.isEmpty()) {
+                connectedManager = mgr
+                return
+            }
+            for (item in enabled) {
+                if (item.status == McpServerStatus.READY) continue
+                runCatching { mgr.connect(item.name) }
+            }
+            val after = mgr.snapshot()
+            if (after.servers.any { it.enabled && it.status == McpServerStatus.READY }) {
+                connectedManager = mgr
+            }
+        }
     }
 
     fun promptSection(): String {

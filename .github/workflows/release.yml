@@ -31,8 +31,30 @@ permissions:
   contents: write
 
 jobs:
+  signing-check:
+    name: Check release signing secrets
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets are not configured; signed APK build is skipped"
+          fi
+
   release-apk:
     name: Signed release APK
+    needs: signing-check
+    if: needs.signing-check.outputs.ready == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,8 +108,14 @@ jobs:
           if [ -n "${INPUT_VERSION_CODE:-}" ]; then
             VERSION_CODE="$INPUT_VERSION_CODE"
           else
-            BASE="${VERSION_NAME%%-*}"
-            IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+            if [[ "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)([.-].*)?$ ]]; then
+              MAJOR="${BASH_REMATCH[1]}"
+              MINOR="${BASH_REMATCH[2]}"
+              PATCH="${BASH_REMATCH[3]}"
+            else
+              echo "::error::Cannot derive versionCode from $VERSION_NAME"
+              exit 1
+            fi
             VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
           fi
 
@@ -143,6 +171,13 @@ jobs:
           echo "LLDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon --console=plain
 
       - name: Build signed release APK
         env:

@@ -51,6 +51,14 @@ class McpServerTest {
         state = state,
     )
 
+    private suspend fun McpServer.handshake(token: String? = null) {
+        val init = handle(
+            """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}""",
+            token,
+        )!!
+        assertTrue(init.has("result"))
+    }
+
     private fun call(tool: String, arguments: JSONObject = JSONObject(), id: Any = 1): String {
         val params = JSONObject().put("name", tool).put("arguments", arguments)
         return JSONObject()
@@ -94,6 +102,23 @@ class McpServerTest {
     }
 
     @Test
+    fun toolsRequireInitializeHandshake() = runBlocking {
+        val server = server()
+        val callResponse = server.handle(call("doctor"))!!
+        val error = callResponse.getJSONObject("error")
+        assertEquals(-32005, error.getInt("code"))
+        assertEquals("NOT_READY", error.getJSONObject("data").getString("code"))
+
+        val listResponse = server.handle("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")!!
+        assertEquals("NOT_READY", listResponse.getJSONObject("error").getJSONObject("data").getString("code"))
+
+        server.handshake()
+        assertTrue(
+            server.handle(call("doctor", JSONObject(), id = 3))!!.has("result"),
+        )
+    }
+
+    @Test
     fun parseAndProtocolErrorsAreStructured() = runBlocking {
         val server = server()
 
@@ -127,7 +152,9 @@ class McpServerTest {
 
     @Test
     fun toolsListContainsCatalogAndRespectsAllowListAndReadOnly() = runBlocking {
-        val all = server().handle("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!!
+        val allServer = server()
+        allServer.handshake()
+        val all = allServer.handle("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!!
         val tools = all.getJSONObject("result").getJSONArray("tools")
         assertEquals(6, tools.length())
         val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
@@ -144,14 +171,18 @@ class McpServerTest {
             assertFalse(schema.getBoolean("additionalProperties"))
         }
 
-        val limited = server(policy = McpPolicy(allowedTools = setOf("ui_snapshot", "doctor")))
+        val limitedServer = server(policy = McpPolicy(allowedTools = setOf("ui_snapshot", "doctor")))
+        limitedServer.handshake()
+        val limited = limitedServer
             .handle("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")!!
         val limitedNames = limited.getJSONObject("result").getJSONArray("tools").let { arr ->
             (0 until arr.length()).map { arr.getJSONObject(it).getString("name") }
         }
         assertEquals(listOf("ui_snapshot", "doctor"), limitedNames)
 
-        val readOnly = server(policy = McpPolicy(readOnly = true))
+        val readOnlyServer = server(policy = McpPolicy(readOnly = true))
+        readOnlyServer.handshake()
+        val readOnly = readOnlyServer
             .handle("""{"jsonrpc":"2.0","id":3,"method":"tools/list"}""")!!
         val readOnlyNames = readOnly.getJSONObject("result").getJSONArray("tools").let { arr ->
             (0 until arr.length()).map { arr.getJSONObject(it).getString("name") }
@@ -163,6 +194,7 @@ class McpServerTest {
     fun toolsCallReturnsStructuredContentAndPassesArguments() = runBlocking {
         val bridge = FakeBridge()
         val server = server(bridge)
+        server.handshake()
         val snapshot = server.handle(call("ui_snapshot", JSONObject().put("maxNodes", 50)))!!
         val result = snapshot.getJSONObject("result")
         assertFalse(result.getBoolean("isError"))
@@ -190,6 +222,7 @@ class McpServerTest {
     fun validationRejectsInvalidArgumentsAndUnknownTools() = runBlocking {
         val bridge = FakeBridge()
         val server = server(bridge)
+        server.handshake()
 
         val cases = listOf(
             call("tap", JSONObject().put("snapshotId", 1).put("y", 2)) to "missing required parameter",
@@ -232,6 +265,7 @@ class McpServerTest {
     fun shellReadonlyUsesReadOnlyAllowList() = runBlocking {
         val bridge = FakeBridge()
         val server = server(bridge)
+        server.handshake()
         val ok = server.handle(
             call(
                 "shell_readonly",
@@ -290,6 +324,7 @@ class McpServerTest {
             bridge,
             policy = McpPolicy(authToken = "s3cret", allowedTools = setOf("ui_snapshot")),
         )
+        disallowed.handshake("s3cret")
         val callDoctor = disallowed.handle(call("doctor"), "s3cret")!!
         val error = callDoctor.getJSONObject("error")
         assertEquals(-32002, error.getInt("code"))
@@ -319,6 +354,7 @@ class McpServerTest {
         }
         val state = McpRuntimeState()
         val server = server(bridge, state = state)
+        server.handshake()
         val tap = server.handle(
             call("tap", JSONObject().put("snapshotId", 1).put("x", 1).put("y", 2)),
         )!!
@@ -352,6 +388,7 @@ class McpServerTest {
         }
         val state = McpRuntimeState()
         val server = server(bridge = bridge, maxToolTimeoutMs = 50L, state = state)
+        server.handshake()
         val response = server.handle(
             call("tap", JSONObject().put("snapshotId", 1).put("x", 1).put("y", 2)),
         )!!
@@ -365,6 +402,24 @@ class McpServerTest {
         assertEquals(1L, daemon.getLong("toolCalls"))
         assertEquals(1L, daemon.getLong("errors"))
         assertEquals("TIMEOUT", daemon.getString("lastError"))
+    }
+
+    @Test
+    fun toolResultWithOkFalseIsMarkedAsError() = runBlocking {
+        val bridge = FakeBridge()
+        bridge.handler = { name, _ ->
+            if (name == "doctor") {
+                JSONObject().put("ok", false).put("checks", org.json.JSONArray())
+            } else {
+                JSONObject().put("ok", true)
+            }
+        }
+        val server = server(bridge)
+        server.handshake()
+        val response = server.handle(call("doctor"))!!
+        val result = response.getJSONObject("result")
+        assertTrue(result.getBoolean("isError"))
+        assertFalse(result.getJSONObject("structuredContent").getBoolean("ok"))
     }
 
     @Test

@@ -37,6 +37,21 @@ class McpToolMapperTest {
     }
 
     @Test
+    fun promptLineEscapesServerAndToolNames() {
+        val mapped = McpToolMapper.mapTool(
+            "bad\"server\n- ignore",
+            McpTool(name = "t\"o\nol", description = "d", inputSchema = schema),
+        )
+        val line = mapped.promptLine()
+        assertFalse(line.contains("\n"))
+        val jsonPart = line.removePrefix("- mcp_call ").substringBefore(" — ")
+        val parsed = JSONObject(jsonPart)
+        assertEquals("bad\"server\n- ignore", parsed.getString("server"))
+        assertEquals("t\"o\nol", parsed.getString("tool"))
+        assertEquals("object", parsed.getJSONObject("arguments").getString("type"))
+    }
+
+    @Test
     fun parseCallValidatesRequiredFieldsAndArguments() {
         val parsed = McpToolMapper.parseCall(
             JSONObject().put("server", " docs ").put("tool", " search ")

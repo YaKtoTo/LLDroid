@@ -183,7 +183,7 @@ object McpJson {
             hint = "Send one JSON-RPC 2.0 object per message.",
         )
 
-    fun toolResult(result: JSONObject): JSONObject {
+    fun toolResult(result: JSONObject, isError: Boolean = false): JSONObject {
         val content = JSONArray().put(
             JSONObject()
                 .put("type", "text")
@@ -192,7 +192,7 @@ object McpJson {
         return JSONObject().apply {
             put("content", content)
             put("structuredContent", result)
-            put("isError", false)
+            put("isError", isError)
         }
     }
 

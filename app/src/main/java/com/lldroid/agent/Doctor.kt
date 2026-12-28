@@ -258,7 +258,12 @@ data class DoctorReport(
                         )
                     }
                 })
-                put("details", JSONObject(TreeMap(check.details)))
+                put(
+                    "details",
+                    JSONObject().apply {
+                        check.details.forEach { (key, value) -> put(key, value) }
+                    },
+                )
                 put("durationMs", check.durationMs)
             }
             checksJson.put(item)
@@ -391,6 +396,7 @@ class DoctorEngine(
         fun overallOf(results: List<DoctorCheckResult>): DoctorStatus {
             val statuses = results.map { it.status }.toSet()
             return when {
+                statuses.isEmpty() -> DoctorStatus.UNKNOWN
                 DoctorStatus.ERROR in statuses -> DoctorStatus.ERROR
                 DoctorStatus.WARN in statuses -> DoctorStatus.WARN
                 DoctorStatus.UNKNOWN in statuses -> DoctorStatus.UNKNOWN

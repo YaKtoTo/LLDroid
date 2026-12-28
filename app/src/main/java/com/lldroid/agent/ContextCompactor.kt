@@ -110,7 +110,8 @@ internal object ContextCompactor {
 
         val provider = SettingsManager.activeProvider()
         val contextLimit = ContextWindow.resolve(provider, model)
-        val sourceLimit = maxOf(80_000, (contextLimit * 3).coerceAtMost(1_500_000))
+        // Бюджет исходника в токенах с запасом на промпт и ответ саммари.
+        val sourceLimitTokens = (contextLimit - 1_500).coerceAtLeast(1_500)
         val previousText = if (previous != null) {
             val cpTurn = history.firstOrNull { it.isCheckpoint }?.text
             cpTurn ?: ContextHistory.formatCheckpoint(
@@ -120,22 +121,28 @@ internal object ContextCompactor {
         } else {
             ""
         }
+        // Прошлый чекпойнт не должен съедать весь бюджет source: иначе на
+        // маленьком окне саммари снова уходит в overflow.
+        val previousCharBudget = ((sourceLimitTokens / 2).coerceAtLeast(256) * 4)
+            .coerceAtMost(16_000)
+        val previousSnippet = SecretRedactor.redact(previousText.take(previousCharBudget))
         val chunks = ArrayList<String>()
-        var chars = previousText.take(16_000).length
+        var tokens = if (previousSnippet.isBlank()) 0 else TokenBudget.estimateText(previousSnippet) + 2
         var omitted = false
         for (i in keepIndex - 1 downTo 0) {
-            val text = renderSummaryMessage(live[i])
+            val text = SecretRedactor.redact(renderSummaryMessage(live[i]))
             if (text.isBlank()) continue
-            if (chars + text.length > sourceLimit) {
+            val cost = TokenBudget.estimateText(text) + 1
+            if (tokens + cost > sourceLimitTokens) {
                 omitted = true
                 break
             }
             chunks.add(text)
-            chars += text.length + 2
+            tokens += cost
         }
         val source = buildString {
-            if (previousText.isNotBlank()) {
-                append(previousText.take(16_000)).append("\n\n")
+            if (previousSnippet.isNotBlank()) {
+                append(previousSnippet).append("\n\n")
             }
             if (omitted) append("…[earlier messages omitted]\n\n")
             for (i in chunks.indices.reversed()) append(chunks[i]).append("\n\n")
@@ -175,6 +182,8 @@ internal object ContextCompactor {
                 1200,
                 reasoningLevel = ReasoningLevel.OFF,
             ).trim().takeIf { it.isNotEmpty() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w("LLDroid", "manual compact failed: ${e.message}")
             null

@@ -38,6 +38,22 @@ def test_expired_pending_token_is_rejected(tmp_path: Path) -> None:
         store.verify(token, DEVICE_ID)
 
 
+def test_wrong_device_pending_verify_does_not_poison_store(tmp_path: Path) -> None:
+    store = TokenStore(tmp_path / "token.json")
+    current, _ = store.make_token(DEVICE_ID, URL)
+    store.save(current, DEVICE_ID, URL)
+    pending, _ = store.make_token(DEVICE_ID, URL)
+    store.save_pending(pending, DEVICE_ID, URL)
+    before = store.load()
+    with pytest.raises(ConnectorError):
+        store.verify(pending, "attacker-device")
+    after = store.load()
+    assert after.get("token_hash") == before.get("token_hash")
+    assert after.get("pending_token_hash") == before.get("pending_token_hash")
+    assert after.get("device_id") == DEVICE_ID
+    assert store.verify(pending, DEVICE_ID)["expiresAt"]
+
+
 def test_save_clears_pending_token(tmp_path: Path) -> None:
     store = TokenStore(tmp_path / "token.json")
     pending, _ = store.make_token(DEVICE_ID, URL)

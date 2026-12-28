@@ -21,6 +21,8 @@ object ConnectorRedaction {
     private const val TYPE_CLASS_PHONE = 0x3
 
     private val NON_WORD = Regex("[^a-z0-9а-я]+")
+    private val CAMEL_BOUNDARY_LOWER = Regex("(?<=[a-zа-я])(?=[A-ZА-Я])")
+    private val CAMEL_BOUNDARY_ACRONYM = Regex("(?<=[A-ZА-Я])(?=[A-ZА-Я][a-zа-я])")
     private val SENSITIVE_PHRASES = listOf(
         "otp",
         "one time",
@@ -40,7 +42,7 @@ object ConnectorRedaction {
         "одноразовый код",
         "пин код",
     )
-    private val NUMERIC_OTP_PHRASES = SENSITIVE_PHRASES + listOf("code", "код", "пин")
+    private val NUMERIC_GENERIC_OTP_PHRASES = listOf("code", "код", "пин")
     private val BENIGN_NUMERIC_PHRASES = listOf(
         "zip",
         "postal",
@@ -82,8 +84,12 @@ object ConnectorRedaction {
         if (!numeric) return false
 
         val label = "${hints.viewId} ${hints.hintText} ${hints.contentDescription}"
+        // Явные OTP-фразы (verification/SMS code/код подтверждения и т.п.)
+        // важнее benign-слов вроде phone/number: «phone verification code»
+        // должен редактироваться.
+        if (matches(label, SENSITIVE_PHRASES)) return true
         if (matches(label, BENIGN_NUMERIC_PHRASES)) return false
-        if (matches(label, NUMERIC_OTP_PHRASES)) return true
+        if (matches(label, NUMERIC_GENERIC_OTP_PHRASES)) return true
         return hints.maxTextLength in 4..8
     }
 
@@ -98,5 +104,10 @@ object ConnectorRedaction {
     }
 
     private fun normalize(value: String): String =
-        value.lowercase(Locale.ROOT).replace(NON_WORD, " ").trim()
+        value
+            .replace(CAMEL_BOUNDARY_LOWER, " ")
+            .replace(CAMEL_BOUNDARY_ACRONYM, " ")
+            .lowercase(Locale.ROOT)
+            .replace(NON_WORD, " ")
+            .trim()
 }

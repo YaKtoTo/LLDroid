@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -129,10 +130,16 @@ async def mock_device(
         state["hello_params"] = params
         nonce = str(params.get("nonce", ""))
         auth: dict[str, Any] = {}
+        hello_msg = f"lacp-hello:{nonce}:{device_id}"
         if pairing_code is not None:
-            auth["pairingCode"] = pairing_code
+            auth["pairingCodeProof"] = hmac.new(
+                pairing_code.encode(), hello_msg.encode(), hashlib.sha256,
+            ).hexdigest()
         if device_token is not None:
-            auth["deviceToken"] = device_token
+            token_key = hashlib.sha256(device_token.encode()).hexdigest()
+            auth["deviceTokenProof"] = hmac.new(
+                token_key.encode(), hello_msg.encode(), hashlib.sha256,
+            ).hexdigest()
         if reject_hello:
             await websocket.send(
                 json.dumps(
@@ -167,6 +174,8 @@ async def mock_device(
         if authenticated.get("method") != "connector.authenticated":
             return
         state["authenticated"] = authenticated.get("params", {})
+        assert state["authenticated"].get("nonce") == nonce
+        assert state["authenticated"].get("hostProof")
         token = state["authenticated"].get("deviceToken")
         if token:
             state["token"] = token
@@ -237,6 +246,9 @@ async def mock_device(
                     "eof": offset + len(chunk) >= len(capture_data),
                     "dataBase64": base64.b64encode(chunk).decode(),
                 }
+            elif method == "input.key":
+                state["input_key_params"] = request["params"]
+                result = {"ok": True, "key": request["params"].get("key", "")}
             elif method == "input.tap":
                 if hold_tap:
                     pending_tap = request
@@ -890,6 +902,50 @@ async def test_explicit_request_id_advances_counter(tmp_path: Path) -> None:
     finally:
         await host.stop()
         await task
+
+
+@pytest.mark.asyncio
+async def test_press_key_sends_snapshot_id(tmp_path: Path) -> None:
+    host = await make_host(tmp_path, scopes=("read", "input", "shell"))
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
+    try:
+        session = await host.wait_for_device(5)
+        assert await session.press_key(7, "BACK") is True
+        params = await wait_for_state(state, "input_key_params")
+        assert params == {"snapshotId": 7, "key": "BACK"}
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_malformed_response_frame_does_not_kill_reader(tmp_path: Path) -> None:
+    host = await make_host(tmp_path)
+    state: dict[str, Any] = {}
+    task = asyncio.create_task(run_device(host, state=state))
+    try:
+        session = await host.wait_for_device(5)
+        # Send malformed non-object result/error frames; reader must survive.
+        await session._ws.send(json.dumps({"jsonrpc": "2.0", "id": "x", "result": [1, 2]}))  # noqa: SLF001
+        await session._ws.send(json.dumps({"jsonrpc": "2.0", "id": "y", "error": {"code": "bad"}}))  # noqa: SLF001
+        assert await session.ping()
+    finally:
+        await host.stop()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_rpc_error_without_data_maps_standard_code(tmp_path: Path) -> None:
+    from lldroid_connector.client import DeviceSession
+
+    host = await make_host(tmp_path)
+    try:
+        error = DeviceSession._parse_error({"code": -32700, "message": "Parse error"})
+        assert error.code == "PARSE_ERROR"
+        assert error.rpc_code == -32700
+    finally:
+        await host.stop()
 
 
 @pytest.mark.asyncio

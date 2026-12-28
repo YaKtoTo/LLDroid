@@ -4,6 +4,13 @@
 
 ---
 
+## Аудит 1.0 и стабилизация (28.12.2026)
+
+- **Полный аудит кода завершён:** 226 находок в `BUGS.md`, исправления по всем подсистемам (Python core, connector SDK, Android core/UI/LLM, Debian/PRoot/shell/accessibility/tools, MCP, инфраструктура/CI/legal), два круга независимой верификации и финальный проход по остаткам.
+- **Ключевые исправления:** HMAC-challenge-response в `connector.hello`/`connector.authenticated` (pairing code и device token больше не уходят по сети открытым текстом, хост доказывает знание секрета, токен на хосте хранится только как SHA-256); guard режет одиночный `&`, `rm -r -f /`, пишущие флаги `logcat`/`find`, нормализует `${IFS}`; `AgentCore` ограничивает бесконечные `done` при отказе verify, учитывает reasoning только для поддерживающих моделей, пробрасывает `CancellationException`; `Subagents` без гонки `close()`/`schedule`; `PrivilegeBridge` — 8 воркеров и короткий таймаут аутентификации; `McpRuntime` — мьютекс и повтор подключения при ошибке; `LlmApi` — совместимость SSE без пустых строк; `LlmReasoning` — корректные парные теги и fenced-блоки; UI/export/storage — без утечки API-ключа в `SavedInstanceState`, экранирование Markdown, длинные ответы не обрезаются молча; release workflow пропускает подписанную сборку без секретов и корректно считает `versionCode` для `1.0.0`.
+- **Гейт:** Android `testDebugUnitTest` — **716 тестов, 0 ошибок**, `lintDebug` — 0 ошибок, `assembleDebug` и `assembleRelease` (R8) — `BUILD SUCCESSFUL`; Python `ruff`/`mypy` — чисто, **174** теста; connector — **55 passed, 1 skipped**; `check_secrets.py` — `no secrets found`; `check_debian_runtime.py` — OK; `check_legal_assets.py` — `legal assets OK`.
+- **Дальше:** live-проверка debug APK на Poco пользователем; после подтверждения — релиз **0.9.0** (debug APK, тег `v0.9.0`, GitHub Release), затем подключение оставшихся `[~]`-модулей и финальный **1.0.0** до 31.12.2026.
+
 ## План до 1.0.0 (26–31 декабря 2026)
 
 - **Дедлайн:** выпустить 1.0.0 до 31.12.2026; ветка разработки `feat/1.0.0` (от `master` = v0.8.5), при релизе merge в `master`, тег `v1.0.0`, GitHub Release, F-Droid, RuStore. Детальный план и приоритеты P0 — в начале `docs/TODO.md`.

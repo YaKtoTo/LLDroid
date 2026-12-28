@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,7 +77,35 @@ fun MarkdownMessage(text: String, modifier: Modifier = Modifier) {
             modifier = modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            blocks.forEach { block -> MarkdownBlockView(block) }
+            MarkdownBlockList(blocks)
+        }
+    }
+}
+
+/**
+ * Стабильные ключи блоков по содержимому: вставка нового блока в начало при
+ * стриме не переносит scroll/«Скопировано» на соседний блок.
+ */
+@Composable
+private fun MarkdownBlockList(blocks: List<MdBlock>) {
+    val keyed = remember(blocks) {
+        val seen = HashMap<String, Int>()
+        blocks.map { block ->
+            val base = when (block) {
+                // Код не ключуем по тексту: при стриме он растёт каждый токен,
+                // и scroll/«Скопировано» не должны сбрасываться.
+                is MdBlock.Code ->
+                    "code:${block.language.trim().lowercase(java.util.Locale.ROOT)}"
+                else -> "${block::class.simpleName}:${block.hashCode()}"
+            }
+            val occurrence = seen.getOrDefault(base, 0)
+            seen[base] = occurrence + 1
+            "$base:$occurrence" to block
+        }
+    }
+    keyed.forEach { (blockKey, block) ->
+        key(blockKey) {
+            MarkdownBlockView(block)
         }
     }
 }
@@ -123,7 +152,7 @@ private fun MarkdownBlockView(block: MdBlock) {
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                block.blocks.forEach { MarkdownBlockView(it) }
+                MarkdownBlockList(block.blocks)
             }
         }
         is MdBlock.Code -> MarkdownCodeView(block)
@@ -144,22 +173,28 @@ private fun MarkdownBlockView(block: MdBlock) {
 @Composable
 private fun MarkdownListView(block: MdBlock.ListBlock) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        val seen = HashMap<Int, Int>()
         block.items.forEach { item ->
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = item.marker,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier
-                        .widthIn(min = 22.dp)
-                        .padding(end = 6.dp, top = 1.dp),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    item.blocks.forEach { MarkdownBlockView(it) }
+            val hash = item.hashCode()
+            val occurrence = seen.getOrDefault(hash, 0)
+            seen[hash] = occurrence + 1
+            key("item:$hash:$occurrence") {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = item.marker,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier
+                            .widthIn(min = 22.dp)
+                            .padding(end = 6.dp, top = 1.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        MarkdownBlockList(item.blocks)
+                    }
                 }
             }
         }

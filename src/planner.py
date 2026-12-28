@@ -1,5 +1,4 @@
-# ruff: noqa: F821
-"""Agent loop planner — coordinates observe-decide-execute-verify cycle."""
+"""Agent loop planner - coordinates observe-decide-execute-verify cycle."""
 
 from __future__ import annotations
 
@@ -9,6 +8,8 @@ import logging
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
+
+from pydantic import ValidationError
 
 from .audit import AuditLogger
 from .checkpoint import CheckpointManager
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
     from .llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
+
+LLM_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass
@@ -66,8 +69,12 @@ class Planner:
         self._metrics = metrics
         self._vision = VisionAnnotator()
 
+    def _record_task_failure(self, steps: int, total_ms: float) -> None:
+        if self._metrics:
+            self._metrics.record_task(False, steps, total_ms)
+
     async def run(self, task: str) -> PlanResult:
-        ctx = Context(task=task)
+        ctx = Context(task=task, max_steps=self._config.max_steps_per_task)
         max_steps = self._config.max_steps_per_task
         start_time = time.perf_counter()
         consecutive_errors = 0
@@ -85,19 +92,38 @@ class Planner:
                 self._watchdog.ping()
 
             try:
-                screen = await self._observe()
+                try:
+                    screen = await self._observe()
+                except Exception as e:
+                    logger.warning("Failed to observe screen at step %d: %s", step_num, e)
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3:
+                        total_ms = (time.perf_counter() - start_time) * 1000
+                        self._record_task_failure(len(ctx.steps), total_ms)
+                        return PlanResult(
+                            success=False,
+                            task=task,
+                            steps_completed=len(ctx.steps),
+                            total_duration_ms=total_ms,
+                            final_state="error",
+                            error=f"Failed to observe screen: {e}",
+                            context=ctx,
+                        )
+                    continue
+
                 ctx.update_screen(screen)
-                ctx.current_screenshot = None
 
                 action = await self._decide(ctx)
                 if action is None:
                     consecutive_errors += 1
                     if consecutive_errors >= 3:
+                        total_ms = (time.perf_counter() - start_time) * 1000
+                        self._record_task_failure(len(ctx.steps), total_ms)
                         return PlanResult(
                             success=False,
                             task=task,
                             steps_completed=len(ctx.steps),
-                            total_duration_ms=(time.perf_counter() - start_time) * 1000,
+                            total_duration_ms=total_ms,
                             final_state="error",
                             error="LLM returned no valid action after 3 attempts",
                             context=ctx,
@@ -117,10 +143,12 @@ class Planner:
                                     success=False, action=action, error=error_msg,
                                 ),
                             ))
+                            total_ms = (time.perf_counter() - start_time) * 1000
+                            self._record_task_failure(len(ctx.steps), total_ms)
                             return PlanResult(
                                 success=False, task=task,
                                 steps_completed=len(ctx.steps),
-                                total_duration_ms=(time.perf_counter() - start_time) * 1000,
+                                total_duration_ms=total_ms,
                                 final_state="denied", error=error_msg, context=ctx,
                             )
                     else:
@@ -133,10 +161,33 @@ class Planner:
                                 success=False, action=action, error=error_msg,
                             ),
                         ))
+                        consecutive_errors += 1
+                        if consecutive_errors >= 3:
+                            total_ms = (time.perf_counter() - start_time) * 1000
+                            self._record_task_failure(len(ctx.steps), total_ms)
+                            return PlanResult(
+                                success=False, task=task,
+                                steps_completed=len(ctx.steps),
+                                total_duration_ms=total_ms,
+                                final_state="error",
+                                error=f"Too many blocked actions: {error_msg}",
+                                context=ctx,
+                            )
                         continue
 
                 result = await self._execute(action)
-                screen_after = await self._observe()
+                try:
+                    screen_after = await self._observe()
+                except Exception as e:
+                    logger.warning("Failed to observe screen after action: %s", e)
+                    result = ActionResult(
+                        success=False,
+                        action=action,
+                        output=result.output,
+                        error=f"Post-action observe failed: {e}",
+                        duration_ms=result.duration_ms,
+                    )
+                    screen_after = Screen()
                 ctx.update_screen(screen_after)
 
                 if action.action == "screenshot" and result.screenshot_after:
@@ -160,20 +211,6 @@ class Planner:
                 if self._checkpoint and step_num % 5 == 0:
                     self._checkpoint.save(ctx)
 
-                if result.success:
-                    consecutive_errors = 0
-                else:
-                    consecutive_errors += 1
-                    if consecutive_errors >= 3:
-                        return PlanResult(
-                            success=False, task=task,
-                            steps_completed=len(ctx.steps),
-                            total_duration_ms=(time.perf_counter() - start_time) * 1000,
-                            final_state="error",
-                            error=f"Too many consecutive errors: {result.error}",
-                            context=ctx,
-                        )
-
                 if action.action == "done":
                     total_ms = (time.perf_counter() - start_time) * 1000
                     logger.info("Task completed in %d steps (%.0fms)", len(ctx.steps), total_ms)
@@ -190,8 +227,7 @@ class Planner:
                 if action.action == "fail":
                     total_ms = (time.perf_counter() - start_time) * 1000
                     logger.warning("Task failed after %d steps: %s", len(ctx.steps), result.error)
-                    if self._metrics:
-                        self._metrics.record_task(False, len(ctx.steps), total_ms)
+                    self._record_task_failure(len(ctx.steps), total_ms)
                     return PlanResult(
                         success=False, task=task,
                         steps_completed=len(ctx.steps),
@@ -201,21 +237,38 @@ class Planner:
                         context=ctx,
                     )
 
+                if result.success:
+                    consecutive_errors = 0
+                else:
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3:
+                        total_ms = (time.perf_counter() - start_time) * 1000
+                        self._record_task_failure(len(ctx.steps), total_ms)
+                        return PlanResult(
+                            success=False, task=task,
+                            steps_completed=len(ctx.steps),
+                            total_duration_ms=total_ms,
+                            final_state="error",
+                            error=f"Too many consecutive errors: {result.error}",
+                            context=ctx,
+                        )
+
             except Exception as e:
                 logger.exception("Unexpected error at step %d", step_num)
                 consecutive_errors += 1
                 if consecutive_errors >= 3:
+                    total_ms = (time.perf_counter() - start_time) * 1000
+                    self._record_task_failure(len(ctx.steps), total_ms)
                     return PlanResult(
                         success=False, task=task,
                         steps_completed=len(ctx.steps),
-                        total_duration_ms=(time.perf_counter() - start_time) * 1000,
+                        total_duration_ms=total_ms,
                         final_state="error", error=str(e), context=ctx,
                     )
 
         total_ms = (time.perf_counter() - start_time) * 1000
         logger.warning("Task timed out after %d steps", max_steps)
-        if self._metrics:
-            self._metrics.record_task(False, len(ctx.steps), total_ms)
+        self._record_task_failure(len(ctx.steps), total_ms)
         return PlanResult(
             success=False, task=task,
             steps_completed=len(ctx.steps),
@@ -226,52 +279,79 @@ class Planner:
         )
 
     async def _observe(self) -> Screen:
-        try:
-            xml = self._env.get_ui_dump()
-            if xml:
-                return self._ui_parser.parse_dump(xml)
-        except Exception as e:
-            logger.warning("Failed to get UI dump: %s", e)
-        return Screen()
+        xml = await asyncio.to_thread(self._env.get_ui_dump)
+        if not xml or not xml.strip():
+            raise RuntimeError("UI dump is empty")
+        return await asyncio.to_thread(self._ui_parser.parse_dump, xml)
 
     async def _decide(self, ctx: Context) -> Action | None:
-        for attempt in range(3):
+        use_vision = ctx.current_screenshot is not None and ctx.current_screen is not None
+        screenshot_for_llm: bytes | None = None
+        if use_vision and ctx.current_screenshot is not None and ctx.current_screen is not None:
             try:
-                use_vision = ctx.current_screenshot is not None
-                if use_vision and ctx.current_screen and ctx.current_screenshot:
-                    annotated = self._vision.annotate(
-                        ctx.current_screenshot, ctx.current_screen,
-                    )
-                    ctx.update_screenshot(annotated)
+                screenshot_for_llm = await asyncio.to_thread(
+                    self._vision.annotate,
+                    ctx.current_screenshot,
+                    ctx.current_screen,
+                )
+            except Exception as e:
+                logger.warning("Vision annotation failed, falling back to text-only: %s", e)
+                use_vision = False
+                screenshot_for_llm = None
 
+        last_error = ""
+        try:
+            for attempt in range(3):
                 if use_vision:
-                    messages = ctx.to_llm_messages_with_vision(self._ui_parser)
+                    messages = ctx.to_llm_messages_with_vision(
+                        self._ui_parser, screenshot_for_llm,
+                    )
                 else:
                     messages = ctx.to_llm_messages(self._ui_parser)
 
-                response = await self._llm.send_message(messages)
-                if response.json:
-                    return Action(**response.json)  # type: ignore[arg-type]
-                nested = _extract_json(response.content)
-                if nested:
-                    return Action(**nested)  # type: ignore[arg-type]
-                logger.warning(
-                    "LLM response is not JSON (attempt %d/3): %s",
-                    attempt + 1, response.content[:100],
+                if last_error:
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            f"Your previous response was invalid: {last_error}. "
+                            "Respond ONLY with a valid JSON object matching the required schema."
+                        ),
+                    })
+
+                response = await asyncio.wait_for(
+                    self._llm.send_message(messages),
+                    timeout=LLM_TIMEOUT_SECONDS,
                 )
-            except Exception as e:
-                logger.warning("LLM parse error (attempt %d/3): %s", attempt + 1, e)
-                if use_vision:
-                    logger.info("Vision failed, retrying text-only...")
-                    ctx.current_screenshot = None
-                await asyncio.sleep(0.5)
-        return None
+                data: dict[str, object] | None = response.json
+                if not isinstance(data, dict):
+                    data = _extract_json(response.content)
+                if not isinstance(data, dict):
+                    last_error = "response is not a JSON object"
+                    logger.warning(
+                        "LLM response is not JSON (attempt %d/3): %s",
+                        attempt + 1, response.content[:100],
+                    )
+                    continue
+                try:
+                    return Action(**data)  # type: ignore[arg-type]
+                except (ValidationError, TypeError, ValueError) as e:
+                    last_error = f"invalid action: {e}"
+                    logger.warning(
+                        "LLM returned invalid action (attempt %d/3): %s",
+                        attempt + 1, e,
+                    )
+                    continue
+            return None
+        finally:
+            ctx.current_screenshot = None
 
     def _validate(self, action: Action) -> GuardResult:
         return self._guard.check(action)
 
     async def _execute(self, action: Action) -> ActionResult:
-        return await self._executor.execute(action)
+        return await self._executor.execute(
+            action, timeout=self._config.step_timeout_seconds,
+        )
 
     def format_result(self, result: PlanResult) -> str:
         status = "SUCCESS" if result.success else "FAILED"
@@ -305,7 +385,9 @@ def _extract_json(text: str) -> dict[str, object] | None:
     end = text.rfind("}")
     if start >= 0 and end > start:
         try:
-            return cast(dict[str, object], json.loads(text[start:end + 1]))
+            result = json.loads(text[start:end + 1])
         except json.JSONDecodeError:
-            pass
+            return None
+        if isinstance(result, dict):
+            return cast(dict[str, object], result)
     return None

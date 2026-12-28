@@ -462,13 +462,17 @@ class TaskQueue(
                     cancelRunner = wasRunning
                     emit(TaskQueueEvent.TaskFinished(cancelled))
                     resolveDependenciesLocked(nowMs)
-                    pumpLocked(nowMs)
                     true
                 }
                 QueueTaskState.DONE, QueueTaskState.ERROR, QueueTaskState.CANCELLED -> false
             }
         }
-        if (cancelRunner) safeCancelRunner(taskId)
+        if (changed) {
+            // Сначала будим/убиваем старый runner, и только потом занимаем
+            // освободившийся слот следующей задачей.
+            if (cancelRunner) safeCancelRunner(taskId)
+            synchronized(lock) { pumpLocked(nowMs) }
+        }
         return changed
     }
 
@@ -493,13 +497,15 @@ class TaskQueue(
                     cancelRunner = wasRunning
                     emit(TaskQueueEvent.TaskFinished(stopped))
                     resolveDependenciesLocked(nowMs)
-                    pumpLocked(nowMs)
                     true
                 }
                 QueueTaskState.DONE, QueueTaskState.ERROR, QueueTaskState.STOPPED, QueueTaskState.CANCELLED -> false
             }
         }
-        if (cancelRunner) safeCancelRunner(taskId)
+        if (changed) {
+            if (cancelRunner) safeCancelRunner(taskId)
+            synchronized(lock) { pumpLocked(nowMs) }
+        }
         return changed
     }
 
@@ -572,10 +578,22 @@ class TaskQueue(
         } else {
             setOf(QueueTaskState.DONE, QueueTaskState.ERROR, QueueTaskState.CANCELLED)
         }
-        val keptIds = tasks.values.filter { it.state !in removable }.map { it.id }.toSet()
-        val referenced = tasks.values.filter { it.id in keptIds }.flatMap { it.dependsOn }.toSet()
+        // Защищаем не только прямые зависимости активных задач, но и всю
+        // транзитивную цепочку (A done ← B done ← C queued), чтобы requeue(B)
+        // не падал из-за удалённой зависимости A.
+        val protected = HashSet<String>()
+        val queue = ArrayDeque<String>()
+        tasks.values.filter { it.state !in removable }.forEach {
+            if (protected.add(it.id)) queue.add(it.id)
+        }
+        while (queue.isNotEmpty()) {
+            val cur = tasks[queue.removeFirst()] ?: continue
+            for (dep in cur.dependsOn) {
+                if (tasks.containsKey(dep) && protected.add(dep)) queue.add(dep)
+            }
+        }
         val toRemove = tasks.values
-            .filter { it.state in removable && it.id !in referenced }
+            .filter { it.state in removable && it.id !in protected }
             .map { it.id }
         for (id in toRemove) tasks.remove(id)
         toRemove.size
@@ -782,7 +800,12 @@ class TaskQueue(
     }
 
     private fun emit(event: TaskQueueEvent) {
-        onEvent?.invoke(event)
+        try {
+            onEvent?.invoke(event)
+        } catch (_: Exception) {
+            // Исключение в UI-слушателе не должно оставлять задачу в RUNNING
+            // или ломать очередь под lock.
+        }
     }
 
     private fun safeCancelRunner(taskId: String) {

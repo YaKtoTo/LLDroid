@@ -16,8 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,25 +54,30 @@ fun V4App(onEnableAccessibility: () -> Unit) {
         V4Appearance.init(context)
         AgentSession.init(context)
     }
-    val stack = remember { mutableStateListOf<V4Screen>() }
-    var direction by remember { mutableIntStateOf(1) }
+    // Стек храним как ArrayList<String>, чтобы пережить поворот/пересоздание
+    // Activity (rememberSaveable поддерживает ArrayList<String> в Bundle).
+    var stackNames by rememberSaveable { mutableStateOf(ArrayList<String>()) }
+    val stack = stackNames.mapNotNull { name ->
+        runCatching { V4Screen.valueOf(name) }.getOrNull()
+    }
+    var direction by rememberSaveable { mutableIntStateOf(1) }
 
     fun push(screen: V4Screen) {
         if (stack.lastOrNull() == screen) return
         direction = 1
-        stack.add(screen)
+        stackNames = ArrayList(stackNames).apply { add(screen.name) }
     }
 
     fun pop() {
-        if (stack.isEmpty()) return
+        if (stackNames.isEmpty()) return
         direction = -1
-        stack.removeAt(stack.lastIndex)
+        stackNames = ArrayList(stackNames.dropLast(1))
     }
 
     fun resetToChat() {
-        if (stack.isNotEmpty()) {
+        if (stackNames.isNotEmpty()) {
             direction = -1
-            stack.clear()
+            stackNames = ArrayList()
         }
     }
 

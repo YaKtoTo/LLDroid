@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
@@ -11,6 +12,11 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 data class McpHttpRequest(
     val method: String,
@@ -151,6 +157,11 @@ class McpHttpServer(
     @Volatile
     private var running: Boolean = false
 
+    @Volatile
+    private var workers: ThreadPoolExecutor? = null
+
+    private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
+
     val port: Int get() = serverSocket?.localPort ?: -1
 
     @Synchronized
@@ -161,6 +172,16 @@ class McpHttpServer(
         socket.bind(InetSocketAddress(host, requestedPort), 16)
         serverSocket = socket
         running = true
+        workers = ThreadPoolExecutor(
+            MAX_WORKERS,
+            MAX_WORKERS,
+            60L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(RESULT_QUEUE_CAPACITY),
+            { runnable ->
+                Thread(runnable, "lldroid-mcp-http-client").apply { isDaemon = true }
+            },
+        )
         val thread = Thread({ acceptLoop(socket) }, "lldroid-mcp-http")
         thread.isDaemon = true
         acceptThread = thread
@@ -185,11 +206,28 @@ class McpHttpServer(
                 Thread.currentThread().interrupt()
             }
         }
+        val clients = activeClients.toList()
+        activeClients.clear()
+        for (client in clients) {
+            try {
+                client.close()
+            } catch (_: Exception) {
+            }
+        }
+        val pool = workers
+        workers = null
+        pool?.shutdownNow()
+        try {
+            pool?.awaitTermination(1000, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     override fun close() = stop()
 
     private fun acceptLoop(socket: ServerSocket) {
+        val pool = workers
         while (running && !socket.isClosed) {
             val client = try {
                 socket.accept()
@@ -197,63 +235,88 @@ class McpHttpServer(
                 if (!running) break
                 continue
             }
-            val worker = Thread({ handleClient(client) }, "lldroid-mcp-http-client")
-            worker.isDaemon = true
-            worker.start()
+            val currentPool = workers ?: pool
+            try {
+                if (currentPool == null || !running) {
+                    try {
+                        client.close()
+                    } catch (_: Exception) {
+                    }
+                    break
+                }
+                currentPool.execute { handleClient(client) }
+            } catch (_: RejectedExecutionException) {
+                try {
+                    client.close()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
     private fun handleClient(client: Socket) {
-        client.use { socket ->
+        if (!running) {
             try {
-                socket.soTimeout = socketTimeoutMs
-                val input = BufferedInputStream(socket.getInputStream())
-                val output = BufferedOutputStream(socket.getOutputStream())
-                val request = try {
-                    readRequest(input)
-                } catch (e: BodyTooLargeException) {
-                    writeResponse(
-                        output,
-                        jsonResponse(
-                            413,
-                            McpJson.failure(
-                                code = McpErrorCodes.CODE_INVALID_REQUEST,
-                                reason = "Request body exceeds $maxBodyBytes bytes",
-                                hint = "Use smaller arguments.",
-                            ),
-                        ),
-                    )
-                    return@use
-                } catch (e: BadRequestException) {
-                    writeResponse(
-                        output,
-                        jsonResponse(
-                            400,
-                            McpJson.failure(
-                                code = McpErrorCodes.CODE_INVALID_REQUEST,
-                                reason = e.message ?: "Bad request",
-                                hint = "Send a valid HTTP/1.1 request.",
-                            ),
-                        ),
-                    )
-                    return@use
-                }
-                val response = try {
-                    runBlocking { handler.handle(request) }
-                } catch (e: Exception) {
-                    jsonResponse(
-                        500,
-                        McpJson.failure(
-                            code = McpErrorCodes.CODE_INTERNAL,
-                            reason = e.message ?: "Internal error",
-                            hint = "Check the server logs.",
-                        ),
-                    )
-                }
-                writeResponse(output, response)
+                client.close()
             } catch (_: Exception) {
-                // Клиент отключился или сокет закрыт при остановке сервера.
             }
+            return
+        }
+        activeClients.add(client)
+        try {
+            client.use { socket ->
+                try {
+                    socket.soTimeout = socketTimeoutMs
+                    val input = BufferedInputStream(socket.getInputStream())
+                    val output = BufferedOutputStream(socket.getOutputStream())
+                    val request = try {
+                        readRequest(input)
+                    } catch (e: BodyTooLargeException) {
+                        writeResponse(
+                            output,
+                            jsonResponse(
+                                413,
+                                McpJson.failure(
+                                    code = McpErrorCodes.CODE_INVALID_REQUEST,
+                                    reason = "Request body exceeds $maxBodyBytes bytes",
+                                    hint = "Use smaller arguments.",
+                                ),
+                            ),
+                        )
+                        return@use
+                    } catch (e: BadRequestException) {
+                        writeResponse(
+                            output,
+                            jsonResponse(
+                                400,
+                                McpJson.failure(
+                                    code = McpErrorCodes.CODE_INVALID_REQUEST,
+                                    reason = e.message ?: "Bad request",
+                                    hint = "Send a valid HTTP/1.1 request.",
+                                ),
+                            ),
+                        )
+                        return@use
+                    }
+                    val response = try {
+                        runBlocking { handler.handle(request) }
+                    } catch (e: Exception) {
+                        jsonResponse(
+                            500,
+                            McpJson.failure(
+                                code = McpErrorCodes.CODE_INTERNAL,
+                                reason = e.message ?: "Internal error",
+                                hint = "Check the server logs.",
+                            ),
+                        )
+                    }
+                    writeResponse(output, response)
+                } catch (_: Exception) {
+                    // Клиент отключился или сокет закрыт при остановке сервера.
+                }
+            }
+        } finally {
+            activeClients.remove(client)
         }
     }
 
@@ -278,25 +341,27 @@ class McpHttpServer(
             headers[name] = value
         }
         val transferEncoding = headers["transfer-encoding"]
-        if (transferEncoding != null && transferEncoding.contains("chunked", ignoreCase = true)) {
-            throw BadRequestException("Chunked request bodies are not supported")
-        }
-        val contentLength = headers["content-length"]?.let { raw ->
-            raw.toIntOrNull() ?: throw BadRequestException("Invalid Content-Length")
-        } ?: 0
-        if (contentLength < 0) throw BadRequestException("Invalid Content-Length")
-        if (contentLength > maxBodyBytes) throw BodyTooLargeException()
-        val body = if (contentLength == 0) {
-            ""
+        val chunked = transferEncoding?.contains("chunked", ignoreCase = true) == true
+        val body = if (chunked) {
+            readChunkedBody(input)
         } else {
-            val bytes = ByteArray(contentLength)
-            var read = 0
-            while (read < contentLength) {
-                val n = input.read(bytes, read, contentLength - read)
-                if (n < 0) throw BadRequestException("Body shorter than Content-Length")
-                read += n
+            val contentLength = headers["content-length"]?.let { raw ->
+                raw.toIntOrNull() ?: throw BadRequestException("Invalid Content-Length")
+            } ?: 0
+            if (contentLength < 0) throw BadRequestException("Invalid Content-Length")
+            if (contentLength > maxBodyBytes) throw BodyTooLargeException()
+            if (contentLength == 0) {
+                ""
+            } else {
+                val bytes = ByteArray(contentLength)
+                var read = 0
+                while (read < contentLength) {
+                    val n = input.read(bytes, read, contentLength - read)
+                    if (n < 0) throw BadRequestException("Body shorter than Content-Length")
+                    read += n
+                }
+                String(bytes, StandardCharsets.UTF_8)
             }
-            String(bytes, StandardCharsets.UTF_8)
         }
         val path = if (target.startsWith("http://") || target.startsWith("https://")) {
             val schemeEnd = target.indexOf("://") + 3
@@ -326,6 +391,40 @@ class McpHttpServer(
         val array = ByteArray(bytes.size)
         for (i in bytes.indices) array[i] = bytes[i]
         return String(array, StandardCharsets.UTF_8)
+    }
+
+    private fun readChunkedBody(input: InputStream): String {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val line = readLine(input, 1024) ?: throw BadRequestException("Malformed chunked body")
+            val sizeText = line.substringBefore(';').trim()
+            val size = sizeText.toLongOrNull(16)
+                ?: throw BadRequestException("Invalid chunk size")
+            if (size < 0 || size > maxBodyBytes.toLong() || out.size().toLong() + size > maxBodyBytes.toLong()) {
+                throw BodyTooLargeException()
+            }
+            if (size == 0L) {
+                while (true) {
+                    val trailer = readLine(input, 8192)
+                        ?: throw BadRequestException("Unterminated chunked trailers")
+                    if (trailer.isEmpty()) break
+                }
+                break
+            }
+            val chunk = ByteArray(size.toInt())
+            var read = 0
+            while (read < chunk.size) {
+                val n = input.read(chunk, read, chunk.size - read)
+                if (n < 0) throw BadRequestException("Truncated chunked body")
+                read += n
+            }
+            out.write(chunk)
+            val terminator = readLine(input, 4)
+            if (terminator == null || terminator.isNotEmpty()) {
+                throw BadRequestException("Malformed chunk terminator")
+            }
+        }
+        return String(out.toByteArray(), StandardCharsets.UTF_8)
     }
 
     private fun writeResponse(output: OutputStream, response: McpHttpResponse) {
@@ -364,4 +463,9 @@ class McpHttpServer(
     private class BodyTooLargeException : RuntimeException()
 
     private class BadRequestException(message: String) : RuntimeException(message)
+
+    private companion object {
+        const val MAX_WORKERS = 8
+        const val RESULT_QUEUE_CAPACITY = 64
+    }
 }

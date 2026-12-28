@@ -17,12 +17,15 @@ object ConversationStore {
     private const val LEGACY_ID = "legacy"
     private const val MAX_MESSAGES = 60
     private const val MAX_PARTS = 120
-    private const val MAX_TEXT = 4000
+    private const val MAX_TEXT = 100_000
     private const val MAX_THINKING = 1200
     private const val MAX_QUEUE = 20
     private const val MAX_QUEUE_TEXT = 4000
     private const val MAX_DRAFT = 4000
     private const val TMP_MAX_AGE_MS = 60 * 60 * 1000L
+
+    private fun clipText(text: String): String =
+        if (text.length <= MAX_TEXT) text else text.take(MAX_TEXT) + "\n…[truncated]"
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "conversations")
 
@@ -118,7 +121,7 @@ object ConversationStore {
             if (cleaned.lastOrNull()?.role == ChatRole.AGENT &&
                 cleaned.last().plainText() in setOf("…", "...")
             ) {
-                cleaned.removeLast()
+                cleaned.removeAt(cleaned.lastIndex)
             }
             val seen = mutableSetOf<Long>()
             var max = cleaned.maxOfOrNull { it.id } ?: 0L
@@ -171,7 +174,7 @@ object ConversationStore {
                         when (part) {
                             is ChatPart.Text -> JSONObject()
                                 .put("type", "text")
-                                .put("text", part.text.take(MAX_TEXT))
+                                .put("text", clipText(part.text))
                             is ChatPart.Thinking -> JSONObject()
                                 .put("type", "thinking")
                                 .put("text", part.text.take(MAX_THINKING))
@@ -344,7 +347,7 @@ object ConversationStore {
                                 size = p.optLong("size", 0L),
                             ),
                         )
-                        else -> ChatPart.Text(p.optString("text").take(MAX_TEXT))
+                        else -> ChatPart.Text(clipText(p.optString("text")))
                     },
                 )
             }
@@ -353,7 +356,7 @@ object ConversationStore {
         // Старейший формат: text + thinking + cards
         val parts = mutableListOf<ChatPart>()
         val legacyText = o.optString("text", "")
-        if (legacyText.isNotBlank()) parts.add(ChatPart.Text(legacyText.take(MAX_TEXT)))
+        if (legacyText.isNotBlank()) parts.add(ChatPart.Text(clipText(legacyText)))
         val cardsArr = o.optJSONArray("cards")
         if (cardsArr != null) {
             for (j in 0 until cardsArr.length()) {

@@ -77,4 +77,35 @@ class ConnectorShellTest {
         ConnectorShell.validate(listOf("settings", "get", "secure", "accessibility_enabled"))
         ConnectorShell.validate(listOf("df", "-h"))
     }
+
+    @Test
+    fun getpropRequiresSingleArgument() {
+        assertThrows(ConnectorException::class.java) {
+            ConnectorShell.validate(listOf("getprop"))
+        }
+        assertThrows(ConnectorException::class.java) {
+            ConnectorShell.validate(listOf("getprop", "ro.build.version.release", "extra"))
+        }
+        assertThrows(ConnectorException::class.java) {
+            ConnectorShell.validate(listOf("getprop", "-h"))
+        }
+    }
+
+    @Test
+    fun logcatRejectsWritingAndClearingOptions() {
+        listOf(
+            listOf("logcat", "-d", "-f", "/sdcard/out.txt"),
+            listOf("logcat", "-d", "-f/sdcard/out.txt"),
+            listOf("logcat", "-d", "-c"),
+            listOf("logcat", "-d", "-r", "1024"),
+            listOf("logcat", "-d", "-n", "2"),
+            listOf("logcat", "-d", "-G", "16M"),
+        ).forEach { argv ->
+            val error = assertThrows(ConnectorException::class.java) {
+                ConnectorShell.validate(argv)
+            }
+            assertEquals(ConnectorErrors.FORBIDDEN, error.code)
+        }
+        ConnectorShell.validate(listOf("logcat", "-d", "--regex", "foo"))
+    }
 }

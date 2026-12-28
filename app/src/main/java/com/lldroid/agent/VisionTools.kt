@@ -48,11 +48,27 @@ object VisionTools {
         if (!file.exists() || !file.isFile) {
             return false to "ERROR: file does not exist: $path"
         }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+        } catch (_: Throwable) {
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return false to "ERROR: not an image or cannot decode: $path"
+        }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600 && sample < 64) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         val bitmap = try {
-            BitmapFactory.decodeFile(file.absolutePath)
-        } catch (_: Exception) {
+            BitmapFactory.decodeFile(file.absolutePath, options)
+        } catch (_: Throwable) {
             null
-        } ?: return false to "ERROR: not an image or cannot decode: $path"
+        } ?: return false to "ERROR: cannot decode image (too large or unsupported): $path"
         return try {
             describeBitmap(bitmap, question)
         } finally {

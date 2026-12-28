@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 class McpClient(
     val config: McpServerConfig,
     private val transport: McpHttpTransport = McpHttpTransport(),
+    private val onNotification: ((JSONObject) -> Unit)? = null,
 ) {
     private val nextId = AtomicLong(1L)
     private val initMutex = Mutex()
@@ -63,26 +64,60 @@ class McpClient(
                 sessionId = sessionId,
                 protocolVersion = null,
                 expectedId = id,
+                onNotification = onNotification,
             )
-            val result = McpJsonRpc.parseResult(id, outcome.json)
-            val version = result.optString("protocolVersion", "").trim().ifEmpty { config.protocolVersion }
-            val parsed = McpInitializeResult(
-                protocolVersion = version,
-                capabilities = result.optJSONObject("capabilities") ?: JSONObject(),
-                serverInfo = result.optJSONObject("serverInfo") ?: JSONObject(),
-                instructions = result.optString("instructions", "").takeIf { it.isNotBlank() },
-                sessionId = outcome.sessionId,
-            )
-            sessionId = outcome.sessionId
-            negotiatedVersion = version
+            val effectiveSession = outcome.sessionId ?: sessionId
+            val version: String
+            val parsed: McpInitializeResult
+            try {
+                val result = McpJsonRpc.parseResult(id, outcome.json)
+                version = result.optString("protocolVersion", "").trim()
+                if (version.isEmpty() || version !in McpProtocol.SUPPORTED_VERSIONS) {
+                    throw McpException(
+                        "PROTOCOL_ERROR",
+                        "Unsupported MCP protocol version: '${version.ifEmpty { "<missing>" }}'",
+                        retryable = false,
+                    )
+                }
+                parsed = McpInitializeResult(
+                    protocolVersion = version,
+                    capabilities = result.optJSONObject("capabilities") ?: JSONObject(),
+                    serverInfo = result.optJSONObject("serverInfo") ?: JSONObject(),
+                    instructions = result.optString("instructions", "").takeIf { it.isNotBlank() },
+                    sessionId = outcome.sessionId,
+                )
+            } catch (e: CancellationException) {
+                cleanupFailedInit(effectiveSession)
+                throw e
+            } catch (e: Exception) {
+                cleanupFailedInit(effectiveSession)
+                throw e
+            }
             // notifications/initialized — без id, ответ обычно 202 Accepted.
-            transport.post(
-                config = config,
-                body = McpJsonRpc.notification("notifications/initialized", null),
-                sessionId = sessionId,
-                protocolVersion = negotiatedVersion,
-                expectedId = null,
-            )
+            // Публикуем sessionId/negotiatedVersion только после успешной нотификации,
+            // чтобы ошибка не оставила полуживую сессию на сервере.
+            try {
+                transport.post(
+                    config = config,
+                    body = McpJsonRpc.notification("notifications/initialized", null),
+                    sessionId = effectiveSession,
+                    protocolVersion = version,
+                    expectedId = null,
+                    onNotification = onNotification,
+                )
+            } catch (e: CancellationException) {
+                cleanupFailedInit(effectiveSession)
+                throw e
+            } catch (e: Exception) {
+                cleanupFailedInit(effectiveSession)
+                throw e
+            }
+            if (closed) {
+                cleanupFailedInit(effectiveSession)
+                throw McpException("TRANSPORT_ERROR", "MCP client is closed", retryable = false)
+            }
+            sessionId = effectiveSession
+            negotiatedVersion = version
             initResult = parsed
             parsed
         }
@@ -158,13 +193,26 @@ class McpClient(
     }
 
     suspend fun close() {
-        closed = true
-        val current = sessionId
-        sessionId = null
-        negotiatedVersion = null
-        initResult = null
+        val current = initMutex.withLock {
+            closed = true
+            val existing = sessionId
+            sessionId = null
+            negotiatedVersion = null
+            initResult = null
+            existing
+        }
         if (!current.isNullOrBlank()) {
             transport.deleteSession(config, current)
+        }
+    }
+
+    private suspend fun cleanupFailedInit(session: String?) {
+        if (session.isNullOrBlank()) return
+        try {
+            transport.deleteSession(config, session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
         }
     }
 
@@ -177,6 +225,7 @@ class McpClient(
             sessionId = sessionId,
             protocolVersion = negotiatedVersion ?: if (method == "initialize") null else config.protocolVersion,
             expectedId = id,
+            onNotification = onNotification,
         )
         return McpJsonRpc.parseResult(id, outcome.json)
     }

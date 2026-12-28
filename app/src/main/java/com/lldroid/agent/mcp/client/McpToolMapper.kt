@@ -17,9 +17,13 @@ data class McpAgentTool(
 
     /** Строка для системного промпта агента. */
     fun promptLine(): String {
-        val schema = tool.inputSchema.toString()
+        val example = JSONObject()
+            .put("server", server)
+            .put("tool", tool.name)
+            .put("arguments", tool.inputSchema)
+            .toString()
         val desc = description.ifEmpty { "MCP tool ${tool.name} on server $server" }
-        return "- ${McpToolMapper.ACTION} {\"server\":\"$server\",\"tool\":\"${tool.name}\",\"arguments\":$schema} — $desc"
+        return "- ${McpToolMapper.ACTION} $example — $desc"
     }
 }
 

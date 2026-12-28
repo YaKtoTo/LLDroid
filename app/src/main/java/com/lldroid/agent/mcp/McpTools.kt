@@ -153,11 +153,16 @@ class LacpDeviceBridge(
         }
         if (target != "run") {
             val response = transport.request("connector.stop", JSONObject())
-            connectorStopped = response.optBoolean("stopped", true)
+            connectorStopped = response.optBoolean("stopped", false)
+        }
+        val stopped = when (target) {
+            "run" -> runStopped == true
+            "connector" -> connectorStopped == true
+            else -> runStopped == true && connectorStopped == true
         }
         return JSONObject().apply {
-            put("ok", true)
-            put("stopped", true)
+            put("ok", stopped)
+            put("stopped", stopped)
             put("target", target)
             if (runStopped != null) put("runStopped", runStopped)
             if (connectorStopped != null) put("connectorStopped", connectorStopped)

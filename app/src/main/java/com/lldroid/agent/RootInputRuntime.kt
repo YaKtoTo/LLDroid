@@ -15,18 +15,39 @@ object RootInputRuntime {
         Thread(r, "lldroid-root-input").apply { isDaemon = true }
     }
 
+    @Volatile
+    private var closed: Boolean = false
+
     fun enabled(): Boolean = runCatching {
         SettingsManager.useRoot && SettingsManager.useRootInput
     }.getOrDefault(false)
 
+    /** Explicitly re-enable command dispatch after [close]. */
+    fun reopen() {
+        closed = false
+        executor.execute { runCatching { backend.start() } }
+    }
+
     private fun run(block: () -> Boolean, callback: (Boolean) -> Unit) {
-        executor.execute {
-            val ok = try {
-                block()
-            } catch (_: Exception) {
-                false
+        if (closed) {
+            callback(false)
+            return
+        }
+        try {
+            executor.execute {
+                if (closed) {
+                    callback(false)
+                    return@execute
+                }
+                val ok = try {
+                    block()
+                } catch (_: Exception) {
+                    false
+                }
+                callback(ok)
             }
-            callback(ok)
+        } catch (_: Exception) {
+            callback(false)
         }
     }
 
@@ -49,12 +70,19 @@ object RootInputRuntime {
         run({ backend.key(name).ok }, callback)
 
     fun healthcheck(): Boolean = try {
-        backend.healthcheck()
+        if (closed) false else backend.healthcheck()
     } catch (_: Exception) {
         false
     }
 
+    /** Serializes close with queued commands so they cannot revive a su shell. */
     fun close() {
-        runCatching { backend.close() }
+        closed = true
+        try {
+            executor.execute {
+                runCatching { backend.close() }
+            }
+        } catch (_: Exception) {
+        }
     }
 }

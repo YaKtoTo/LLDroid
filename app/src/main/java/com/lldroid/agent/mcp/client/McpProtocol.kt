@@ -30,6 +30,7 @@ class McpException(
     val retryable: Boolean = false,
     val rpcCode: Int? = null,
     cause: Throwable? = null,
+    val hint: String? = null,
 ) : Exception(message, cause)
 
 data class McpInitializeResult(
@@ -172,7 +173,7 @@ object McpStructuredErrors {
     fun fromException(e: McpException): McpStructuredFailure = McpStructuredFailure(
         code = e.code,
         reason = e.message ?: e.code,
-        hint = hintFor(e.code),
+        hint = e.hint?.takeIf { it.isNotBlank() } ?: hintFor(e.code),
         retryable = e.retryable,
     )
 
@@ -223,8 +224,21 @@ internal object McpJsonRpc {
         if (response.has("error") && !response.isNull("error")) {
             val error = response.optJSONObject("error")
             val rpcCode = error?.optInt("code", 0) ?: 0
-            val message = error?.optString("message", "JSON-RPC error").orEmpty().ifBlank { "JSON-RPC error" }
-            throw McpException("RPC_ERROR", message, retryable = false, rpcCode = rpcCode)
+            val data = error?.optJSONObject("data")
+            val dataCode = data?.optString("code", "")?.trim()?.takeIf { it.isNotEmpty() }
+            val dataReason = data?.optString("reason", "")?.trim()?.takeIf { it.isNotEmpty() }
+            val hint = data?.optString("hint", "")?.trim()?.takeIf { it.isNotEmpty() }
+            val retryable = data?.optBoolean("retryable", false) ?: false
+            val message = error?.optString("message", "").orEmpty().trim().ifEmpty {
+                dataReason ?: "JSON-RPC error"
+            }
+            throw McpException(
+                code = dataCode ?: "RPC_ERROR",
+                message = message,
+                retryable = retryable,
+                rpcCode = rpcCode,
+                hint = hint,
+            )
         }
         val result = response.optJSONObject("result")
             ?: throw McpException("INVALID_RESPONSE", "Response has no result object")

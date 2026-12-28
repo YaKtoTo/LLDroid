@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 MAX_LOG_SIZE_BYTES = 10 * 1024 * 1024
 MAX_LOG_FILES = 5
+MAX_BUFFERED_ENTRIES = 1000
 
 
 class AuditLogger:
@@ -54,15 +56,29 @@ class AuditLogger:
     def flush(self) -> None:
         if not self._entries:
             return
+        payload = "".join(
+            json.dumps(entry, ensure_ascii=False) + "\n" for entry in self._entries
+        )
         try:
-            with open(self._path, "a", encoding="utf-8") as f:
-                for entry in self._entries:
-                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            with open(self._path, "a+", encoding="utf-8") as f:
+                f.seek(0, 2)
+                start = f.tell()
+                try:
+                    f.write(payload)
+                    f.flush()
+                except OSError:
+                    with contextlib.suppress(OSError):
+                        f.truncate(start)
+                    raise
             self._flushed_count += len(self._entries)
             self._entries.clear()
             self._rotate_if_needed()
         except OSError as e:
             logger.warning("Failed to write audit log: %s", e)
+            if len(self._entries) > MAX_BUFFERED_ENTRIES:
+                dropped = len(self._entries) - MAX_BUFFERED_ENTRIES
+                del self._entries[:dropped]
+                logger.warning("Audit buffer full; dropped %d oldest entries", dropped)
 
     def _maybe_flush(self) -> None:
         if len(self._entries) >= 3:

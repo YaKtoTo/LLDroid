@@ -130,7 +130,9 @@ object TerminalStore {
         }
         if (sessions.size >= MAX_SESSIONS) {
             val removable = sessions.indexOfFirst { !it.running }
-            if (removable >= 0) sessions.removeAt(removable) else sessions.removeAt(0)
+            // Never drop a live session: keep it controllable in the UI even if
+            // the table temporarily exceeds MAX_SESSIONS.
+            if (removable >= 0) sessions.removeAt(removable)
         }
         sessions.add(session)
         return session

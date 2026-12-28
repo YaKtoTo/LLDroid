@@ -63,7 +63,14 @@ import kotlinx.coroutines.launch
 
 private fun modelCountLabel(count: Int): String = when (count) {
     0 -> AppText.t("модели не загружены")
-    else -> "$count " + AppText.pluralRu(count, "модель", "модели", "моделей")
+    else -> v4CountLabel(
+        count,
+        ruOne = "модель",
+        ruFew = "модели",
+        ruMany = "моделей",
+        enOne = "model",
+        enMany = "models",
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -353,7 +360,7 @@ fun V4ModelSheetContent(
                 ) {
                     levels.forEach { level ->
                         V4ModelChip(
-                            title = AppText.t(level.label),
+                            title = v4ReasoningLabel(level),
                             selected = level.id == active.id ||
                                 (level.isOff && active.isOff),
                             onClick = { onReasoningChange(level) },
@@ -683,7 +690,11 @@ fun V4ContextSheetContent() {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${entry.tokens} ток.",
+                                text = if (AppText.isRu) {
+                                    "${entry.tokens} ток."
+                                } else {
+                                    "${entry.tokens} tok."
+                                },
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 14.5.sp,

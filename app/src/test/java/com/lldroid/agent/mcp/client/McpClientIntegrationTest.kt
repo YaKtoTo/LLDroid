@@ -470,4 +470,292 @@ class McpClientIntegrationTest {
             assertNotNull(initReq.header("Content-Type"))
         }
     }
+
+    @Test
+    fun toolsCallIsNotRetriedOnServerErrorOrEmptyBody() = runBlocking {
+        val delays = mutableListOf<Long>()
+        var mode = "503"
+        val server = FakeMcpServer { req, ex ->
+            val body = JSONObject(req.body)
+            val id = body.opt("id")
+            when (body.optString("method")) {
+                "initialize" -> ex.replyJson(200, rpcResult(id, initResult()))
+                "notifications/initialized" -> ex.replyEmpty(202)
+                "tools/call" -> if (mode == "503") {
+                    ex.replyJson(503, """{"error":"temporarily unavailable"}""")
+                } else {
+                    ex.replyEmpty(200)
+                }
+            }
+        }
+        server.use {
+            val client = McpClient(
+                McpServerConfig(name = "no-retry", url = server.url, maxRetries = 3),
+                McpHttpTransport(sleeper = { delays += it }),
+            )
+            try {
+                client.callTool("tap", JSONObject())
+                fail("expected HTTP_ERROR")
+            } catch (e: McpException) {
+                assertEquals("HTTP_ERROR", e.code)
+                assertTrue(e.retryable)
+            }
+            assertEquals(1, server.requests.count { it.json().optString("method") == "tools/call" })
+            assertTrue(delays.isEmpty())
+
+            mode = "empty"
+            try {
+                client.callTool("tap", JSONObject())
+                fail("expected INVALID_RESPONSE")
+            } catch (e: McpException) {
+                assertEquals("INVALID_RESPONSE", e.code)
+            }
+            assertEquals(2, server.requests.count { it.json().optString("method") == "tools/call" })
+            assertTrue(delays.isEmpty())
+        }
+    }
+
+    @Test
+    fun redirectsAreNotFollowedAndAuthHeadersDoNotLeak() = runBlocking {
+        val target = FakeMcpServer { _, ex -> ex.replyJson(200, "{}") }
+        target.use {
+            val source = FakeMcpServer { _, ex ->
+                ex.replyJson(302, "", mapOf("Location" to target.url))
+            }
+            source.use {
+                val client = McpClient(
+                    McpServerConfig(
+                        name = "redirect",
+                        url = source.url,
+                        authToken = "secret-token",
+                        headers = mapOf("X-Api-Key" to "secret-key"),
+                        maxRetries = 0,
+                    ),
+                )
+                try {
+                    client.initialize()
+                    fail("expected HTTP_ERROR")
+                } catch (e: McpException) {
+                    assertEquals("HTTP_ERROR", e.code)
+                    assertTrue(e.message.orEmpty().contains("302"))
+                }
+                assertEquals(1, source.requests.size)
+                assertTrue(target.requests.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun rejectsUnsupportedProtocolVersion() = runBlocking {
+        val server = FakeMcpServer { req, ex ->
+            val body = JSONObject(req.body)
+            val id = body.opt("id")
+            when (body.optString("method")) {
+                "initialize" -> ex.replyJson(200, rpcResult(id, initResult("1999-01-01")))
+                else -> ex.replyEmpty(202)
+            }
+        }
+        server.use {
+            val client = McpClient(McpServerConfig(name = "old", url = server.url))
+            try {
+                client.initialize()
+                fail("expected PROTOCOL_ERROR")
+            } catch (e: McpException) {
+                assertEquals("PROTOCOL_ERROR", e.code)
+            }
+            assertFalse(client.isInitialized)
+            assertNull(client.currentSessionId)
+            assertEquals(1, server.requests.size)
+        }
+    }
+
+    @Test
+    fun answersServerRequestsAndDeliversNotificationsFromSse() = runBlocking {
+        val notifications = mutableListOf<JSONObject>()
+        val server = FakeMcpServer { req, ex ->
+            val body = JSONObject(req.body)
+            val method = body.optString("method")
+            val id = body.opt("id")
+            if (method.isEmpty() && (body.has("result") || body.has("error"))) {
+                ex.replyEmpty(202)
+                return@FakeMcpServer
+            }
+            when (method) {
+                "initialize" -> ex.replyJson(200, rpcResult(id, initResult()))
+                "notifications/initialized" -> ex.replyEmpty(202)
+                "tools/call" -> {
+                    val result = JSONObject().put(
+                        "content",
+                        JSONArray().put(JSONObject().put("type", "text").put("text", "ok")),
+                    )
+                    val chunks = listOf(
+                        "event: message\ndata: " +
+                            JSONObject()
+                                .put("jsonrpc", "2.0")
+                                .put("id", "srv-ping")
+                                .put("method", "ping")
+                                .toString() + "\n\n",
+                        "event: message\ndata: " +
+                            JSONObject()
+                                .put("jsonrpc", "2.0")
+                                .put("method", "notifications/message")
+                                .put("params", JSONObject().put("level", "info"))
+                                .toString() + "\n\n",
+                        "event: message\ndata: " +
+                            JSONObject()
+                                .put("jsonrpc", "2.0")
+                                .put("id", 99)
+                                .put("method", "sampling/createMessage")
+                                .toString() + "\n\n",
+                        "data: " + rpcResult(id, result) + "\n\n",
+                    )
+                    ex.replySse(chunks)
+                }
+            }
+        }
+        server.use {
+            val client = McpClient(
+                McpServerConfig(name = "srv", url = server.url),
+                onNotification = { notifications += it },
+            )
+            assertEquals("ok", client.callTool("echo", JSONObject()).plainText())
+            val pongs = server.requests.filter {
+                !it.json().has("method") &&
+                    it.json().opt("id") == "srv-ping"
+            }
+            assertEquals(1, pongs.size)
+            assertTrue(pongs.first().json().has("result"))
+            val notFound = server.requests.filter {
+                !it.json().has("method") &&
+                    it.json().opt("id") == 99
+            }
+            assertEquals(1, notFound.size)
+            assertEquals(-32601, notFound.first().json().getJSONObject("error").getInt("code"))
+            assertEquals(
+                listOf("notifications/message"),
+                notifications.map { it.getString("method") },
+            )
+        }
+    }
+
+    @Test
+    fun failedInitializedNotificationDoesNotLeaveHalfInitializedSession() = runBlocking {
+        var initCount = 0
+        var failNotification = true
+        val server = FakeMcpServer { req, ex ->
+            if (req.method == "DELETE") {
+                ex.replyEmpty(204)
+                return@FakeMcpServer
+            }
+            val body = JSONObject(req.body)
+            val id = body.opt("id")
+            when (body.optString("method")) {
+                "initialize" -> {
+                    initCount++
+                    ex.replyJson(
+                        200,
+                        rpcResult(id, initResult()),
+                        mapOf("Mcp-Session-Id" to "sess-$initCount"),
+                    )
+                }
+                "notifications/initialized" -> {
+                    if (failNotification) {
+                        ex.replyJson(500, """{"error":"temporary"}""")
+                    } else {
+                        ex.replyEmpty(202)
+                    }
+                }
+            }
+        }
+        server.use {
+            val client = McpClient(
+                McpServerConfig(name = "half", url = server.url, maxRetries = 0),
+            )
+            try {
+                client.initialize()
+                fail("expected HTTP_ERROR")
+            } catch (e: McpException) {
+                assertEquals("HTTP_ERROR", e.code)
+            }
+            assertFalse(client.isInitialized)
+            assertNull(client.currentSessionId)
+            assertNull(client.currentProtocolVersion)
+
+            failNotification = false
+            val init = client.initialize()
+            assertEquals("sess-2", init.sessionId)
+            val initRequests = server.requests.filter {
+                it.method == "POST" && it.json().optString("method") == "initialize"
+            }
+            assertEquals(2, initRequests.size)
+            assertNull(initRequests.last().header("Mcp-Session-Id"))
+        }
+    }
+
+    @Test
+    fun parsesErrorDataCodeHintAndRetryable() = runBlocking {
+        val server = FakeMcpServer { req, ex ->
+            val body = JSONObject(req.body)
+            val id = body.opt("id")
+            when (body.optString("method")) {
+                "initialize" -> ex.replyJson(200, rpcResult(id, initResult()))
+                "notifications/initialized" -> ex.replyEmpty(202)
+                "tools/call" -> ex.replyJson(
+                    200,
+                    JSONObject()
+                        .put("jsonrpc", "2.0")
+                        .put("id", id)
+                        .put(
+                            "error",
+                            JSONObject()
+                                .put("code", -32003)
+                                .put("message", "Tool timed out")
+                                .put(
+                                    "data",
+                                    JSONObject()
+                                        .put("code", "TIMEOUT")
+                                        .put("reason", "Tool timed out")
+                                        .put("hint", "Retry later")
+                                        .put("retryable", true),
+                                ),
+                        )
+                        .toString(),
+                )
+            }
+        }
+        server.use {
+            val client = McpClient(
+                McpServerConfig(name = "data", url = server.url, maxRetries = 2),
+            )
+            try {
+                client.callTool("tap", JSONObject())
+                fail("expected TIMEOUT")
+            } catch (e: McpException) {
+                assertEquals("TIMEOUT", e.code)
+                assertEquals(-32003, e.rpcCode)
+                assertTrue(e.retryable)
+                assertEquals("Retry later", e.hint)
+            }
+            assertEquals(1, server.requests.count { it.json().optString("method") == "tools/call" })
+        }
+    }
+
+    @Test
+    fun httpErrorBodyIsNotLeaked() = runBlocking {
+        val server = FakeMcpServer { _, ex ->
+            ex.replyJson(500, """{"secret":"do-not-leak-me"}""")
+        }
+        server.use {
+            val client = McpClient(
+                McpServerConfig(name = "leak", url = server.url, maxRetries = 0),
+            )
+            try {
+                client.initialize()
+                fail("expected HTTP_ERROR")
+            } catch (e: McpException) {
+                assertEquals("HTTP_ERROR", e.code)
+                assertFalse(e.message.orEmpty().contains("do-not-leak-me"))
+            }
+        }
+    }
 }

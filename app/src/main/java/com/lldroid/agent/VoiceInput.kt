@@ -864,11 +864,15 @@ class AndroidSpeechRecognizer(
     private var recognizer: SpeechRecognizer? = null
     private var callback: RecognizerPort.Callback? = null
 
+    @Volatile
+    private var sessionId: Long = 0L
+
     override fun isAvailable(): Boolean =
         SpeechRecognizer.isRecognitionAvailable(appContext)
 
     override fun start(languageTag: String?, callback: RecognizerPort.Callback) {
         onMain {
+            val token = ++sessionId
             this.callback = callback
             if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
@@ -895,12 +899,14 @@ class AndroidSpeechRecognizer(
             }
             recognizer = created
             created.setRecognitionListener(object : RecognitionListener {
+                private fun current(): Boolean = token == sessionId
+
                 override fun onReadyForSpeech(params: Bundle?) {
-                    this@AndroidSpeechRecognizer.callback?.onReadyForSpeech()
+                    if (current()) callback.onReadyForSpeech()
                 }
 
                 override fun onBeginningOfSpeech() {
-                    this@AndroidSpeechRecognizer.callback?.onBeginningOfSpeech()
+                    if (current()) callback.onBeginningOfSpeech()
                 }
 
                 override fun onRmsChanged(rmsdB: Float) = Unit
@@ -908,27 +914,24 @@ class AndroidSpeechRecognizer(
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                 override fun onEndOfSpeech() {
-                    this@AndroidSpeechRecognizer.callback?.onEndOfSpeech()
+                    if (current()) callback.onEndOfSpeech()
                 }
 
                 override fun onError(error: Int) {
-                    this@AndroidSpeechRecognizer.callback?.onError(
+                    if (current()) callback.onError(
                         mapError(error),
                         "SpeechRecognizer error $error",
                     )
                 }
 
                 override fun onResults(results: Bundle?) {
-                    this@AndroidSpeechRecognizer.callback?.onFinalResult(
-                        firstResult(results),
-                    )
+                    if (current()) callback.onFinalResult(firstResult(results))
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (!current()) return
                     val text = firstResult(partialResults)
-                    if (text.isNotEmpty()) {
-                        this@AndroidSpeechRecognizer.callback?.onPartialResult(text)
-                    }
+                    if (text.isNotEmpty()) callback.onPartialResult(text)
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -937,8 +940,10 @@ class AndroidSpeechRecognizer(
             try {
                 created.startListening(intent)
             } catch (e: Exception) {
-                releaseRecognizerLocked()
-                callback.onError(RecognizerErrorCode.UNKNOWN, e.javaClass.simpleName)
+                if (token == sessionId) {
+                    releaseRecognizerLocked()
+                    callback.onError(RecognizerErrorCode.UNKNOWN, e.javaClass.simpleName)
+                }
             }
         }
     }
@@ -963,6 +968,7 @@ class AndroidSpeechRecognizer(
 
     override fun destroy() {
         onMain {
+            sessionId++
             callback = null
             releaseRecognizerLocked()
         }

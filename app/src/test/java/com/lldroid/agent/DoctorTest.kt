@@ -65,6 +65,14 @@ class DoctorTest {
             DoctorStatus.UNKNOWN,
             DoctorEngine.overallOf(listOf(check(DoctorStatus.OK), check(DoctorStatus.UNKNOWN))),
         )
+        assertEquals(DoctorStatus.UNKNOWN, DoctorEngine.overallOf(emptyList()))
+    }
+
+    @Test
+    fun emptyOnlyFilterIsUnknownNotOk() = runBlocking {
+        val report = DoctorEngine(probes = allOkProbes()).run(DoctorLang.EN, only = emptyList())
+        assertTrue(report.checks.isEmpty())
+        assertEquals(DoctorStatus.UNKNOWN, report.overall)
     }
 
     @Test

@@ -12,7 +12,7 @@ class ConnectorResponseCache(
 
     private data class Entry(val text: String, val bytes: Int)
 
-    private val items = LinkedHashMap<String, Entry>()
+    private val items = LinkedHashMap<String, Entry>(16, 0.75f, true)
     private var totalBytes = 0
 
     @Synchronized
@@ -21,14 +21,21 @@ class ConnectorResponseCache(
     @Synchronized
     fun put(key: String, text: String) {
         val bytes = text.toByteArray(Charsets.UTF_8).size
-        if (bytes > maxBytes) return
+        // Сначала убираем прежнее значение под этим ключом: при oversize
+        // старый ответ не должен оставаться доступным.
         items.remove(key)?.let { totalBytes -= it.bytes }
+        if (bytes > maxBytes) return
         while (items.isNotEmpty() && (items.size >= maxEntries || totalBytes + bytes > maxBytes)) {
             val oldest = items.keys.first()
             totalBytes -= items.remove(oldest)?.bytes ?: 0
         }
         items[key] = Entry(text, bytes)
         totalBytes += bytes
+    }
+
+    @Synchronized
+    fun remove(key: String) {
+        items.remove(key)?.let { totalBytes -= it.bytes }
     }
 
     @Synchronized

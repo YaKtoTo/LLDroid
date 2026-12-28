@@ -13,15 +13,54 @@ import org.json.JSONObject
 object ToolCallParser {
     fun parse(text: String): JSONObject? {
         val raw = text.trim()
-        parseDsml(raw)?.let { return it }
-        val start = raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
-        if (start !in 0 until end) return null
-        return try {
-            JSONObject(raw.substring(start, end + 1))
+        val dsml = try {
+            parseDsml(raw)
         } catch (_: Exception) {
             null
         }
+        if (dsml != null) return dsml
+        var start = raw.indexOf('{')
+        var fallback: JSONObject? = null
+        var preferred: JSONObject? = null
+        while (start >= 0) {
+            val end = matchingBrace(raw, start)
+            if (end > start) {
+                try {
+                    val parsed = JSONObject(raw.substring(start, end + 1))
+                    fallback = parsed
+                    if (parsed.has("action") || parsed.has("actions")) preferred = parsed
+                } catch (_: Exception) {
+                    // Не JSON (например, пример в преамбуле) - пробуем следующий объект.
+                }
+            }
+            start = raw.indexOf('{', start + 1)
+        }
+        return preferred ?: fallback
+    }
+
+    /** Индекс закрывающей скобки на верхнем уровне (с учётом строк и экранирования). */
+    private fun matchingBrace(text: String, open: Int): Int {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in open until text.length) {
+            val c = text[i]
+            if (inString) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == '"') inString = false
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return i
+                }
+            }
+        }
+        return -1
     }
 
     fun parseDsml(text: String): JSONObject? {
@@ -36,14 +75,15 @@ object ToolCallParser {
             // Иногда модель теряет обёртку invoke и оставляет только parameters.
             // Закрывающий тег при этом тоже может быть урезан до </｜｜DSML｜｜>.
             val looseParamRegex = Regex(
-                """<[^>]*parameter\s+name\s*=\s*"([^"]+)"[^>]*>(.*?)(?=</|<)""",
+                """<[^>]*parameter\s+name\s*=\s*"([^"]+)"[^>]*>(.*?)(?=<[^>]*parameter|$)""",
                 flags,
             )
+            val looseClosing = Regex("""(?is)\s*</[^>]*>\s*$""")
             val params = JSONObject()
             var action: String? = null
             for (param in looseParamRegex.findAll(text)) {
                 val name = param.groupValues[1].trim()
-                val value = param.groupValues[2].trim()
+                val value = param.groupValues[2].replace(looseClosing, "").trim()
                 if (name == "action") {
                     action = decodeScalar(value).toString()
                 } else if (name == "params" && value.startsWith("{")) {
@@ -123,15 +163,25 @@ object ToolCallParser {
         }
     }
 
+    private val JSON_NUMBER = Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?""")
+
     private fun decodeScalar(raw: String): Any {
         val value = raw.trim()
         return when {
             value.equals("true", ignoreCase = true) -> true
             value.equals("false", ignoreCase = true) -> false
-            value.toLongOrNull() != null -> value.toLong()
-            value.toDoubleOrNull() != null -> value.toDouble()
-            value.length >= 2 && value.startsWith('"') && value.endsWith('"') ->
-                value.substring(1, value.length - 1)
+            value.length >= 2 && value.startsWith('"') && value.endsWith('"') -> {
+                // Полноценный JSON-unescape (\n, \", \uXXXX и т.п.).
+                try {
+                    JSONArray("[" + value + "]").optString(0)
+                } catch (_: Exception) {
+                    value.substring(1, value.length - 1)
+                }
+            }
+            JSON_NUMBER.matches(value) -> {
+                val long = value.toLongOrNull()
+                if (long != null) long else value.toDoubleOrNull()?.takeIf { it.isFinite() } ?: value
+            }
             else -> value
         }
     }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Координатор нескольких MCP-серверов: подключение, кэш инструментов,
@@ -29,6 +30,7 @@ class McpManager(
     private val runtime = LinkedHashMap<String, Runtime>()
     private val clients = ConcurrentHashMap<String, McpClient>()
     private val connectMutex = Mutex()
+    private val stateGeneration = AtomicLong(0L)
 
     init {
         for (config in servers) {
@@ -69,6 +71,8 @@ class McpManager(
         connectMutex.withLock {
             update(item) {
                 it.status = McpServerStatus.CONNECTING
+                it.init = null
+                it.tools = emptyList()
                 it.error = null
             }
             try {
@@ -82,12 +86,19 @@ class McpManager(
                     it.error = null
                 }
             } catch (e: CancellationException) {
-                update(item) { it.status = McpServerStatus.IDLE }
+                update(item) {
+                    it.status = McpServerStatus.IDLE
+                    it.init = null
+                    it.tools = emptyList()
+                    it.error = null
+                }
                 throw e
             } catch (e: Exception) {
                 val failure = McpStructuredErrors.fromThrowable(e)
                 update(item) {
                     it.status = McpServerStatus.ERROR
+                    it.init = null
+                    it.tools = emptyList()
                     it.error = failure
                 }
                 throw e
@@ -98,7 +109,15 @@ class McpManager(
 
     suspend fun disconnect(name: String): McpUiState {
         val item = requireRuntime(name)
-        val client = clients.remove(name)
+        connectMutex.withLock {
+            stateGeneration.incrementAndGet()
+            disconnectLocked(item)
+        }
+        return snapshot()
+    }
+
+    private suspend fun disconnectLocked(item: Runtime) {
+        val client = clients.remove(item.config.name)
         try {
             client?.close()
         } catch (e: CancellationException) {
@@ -111,24 +130,26 @@ class McpManager(
             it.tools = emptyList()
             it.error = null
         }
-        return snapshot()
     }
 
     suspend fun closeAll() {
-        val names = clients.keys.toList()
-        for (name in names) {
-            try {
-                disconnect(name)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
-        for (item in runtime.values) {
-            update(item) {
-                it.status = if (it.config.enabled) McpServerStatus.CLOSED else McpServerStatus.DISABLED
-                it.init = null
-                it.tools = emptyList()
+        connectMutex.withLock {
+            stateGeneration.incrementAndGet()
+            val items = runtime.values.toList()
+            for (item in items) {
+                val client = clients.remove(item.config.name)
+                try {
+                    client?.close()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+                update(item) {
+                    it.status = if (it.config.enabled) McpServerStatus.CLOSED else McpServerStatus.DISABLED
+                    it.init = null
+                    it.tools = emptyList()
+                    it.error = null
+                }
             }
         }
     }
@@ -149,37 +170,73 @@ class McpManager(
                 "Tool '$tool' is not in the allow-list of MCP server '$server'",
             )
         }
-        var active = clients[server]
-        if (active == null) {
-            val created = clientFactory(item.config)
-            val previous = clients.putIfAbsent(server, created)
-            if (previous != null) {
-                try {
-                    created.close()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
-                active = previous
-            } else {
-                active = created
+        val startGeneration = stateGeneration.get()
+        val active = clients[server] ?: connectMutex.withLock {
+            if (stateGeneration.get() != startGeneration) {
+                throw McpException(
+                    "TRANSPORT_ERROR",
+                    "MCP manager was closed while starting the call",
+                    retryable = true,
+                )
             }
+            clients.getOrPut(server) { clientFactory(item.config) }
         }
         val resolved = active ?: throw McpException(
             "TRANSPORT_ERROR",
             "MCP client for server '$server' is unavailable",
         )
-        if (!resolved.isInitialized) {
+        if (!resolved.isInitialized || item.status != McpServerStatus.READY) {
             connectMutex.withLock {
-                if (!resolved.isInitialized) {
-                    val init = resolved.initialize()
+                if (stateGeneration.get() != startGeneration) {
+                    throw McpException(
+                        "TRANSPORT_ERROR",
+                        "MCP manager was closed while initializing the call",
+                        retryable = true,
+                    )
+                }
+                if (!resolved.isInitialized || item.status != McpServerStatus.READY) {
                     update(item) {
-                        it.status = McpServerStatus.READY
-                        it.init = init
+                        it.status = McpServerStatus.CONNECTING
+                        it.init = null
+                        it.tools = emptyList()
                         it.error = null
+                    }
+                    try {
+                        val init = resolved.initialize()
+                        val tools = resolved.listTools(includeDisallowed = true)
+                        update(item) {
+                            it.status = McpServerStatus.READY
+                            it.init = init
+                            it.tools = tools
+                            it.error = null
+                        }
+                    } catch (e: CancellationException) {
+                        update(item) {
+                            it.status = McpServerStatus.IDLE
+                            it.init = null
+                            it.tools = emptyList()
+                            it.error = null
+                        }
+                        throw e
+                    } catch (e: Exception) {
+                        val failure = McpStructuredErrors.fromThrowable(e)
+                        update(item) {
+                            it.status = McpServerStatus.ERROR
+                            it.init = null
+                            it.tools = emptyList()
+                            it.error = failure
+                        }
+                        throw e
                     }
                 }
             }
+        }
+        if (stateGeneration.get() != startGeneration) {
+            throw McpException(
+                "TRANSPORT_ERROR",
+                "MCP manager was closed before the call was sent",
+                retryable = true,
+            )
         }
         return resolved.callTool(tool, arguments)
     }
@@ -204,10 +261,11 @@ class McpManager(
 
     fun snapshot(): McpUiState = McpUiState(
         servers = runtime.values.map { item ->
+            val ready = item.status == McpServerStatus.READY
             item.config.toUiItem(
                 status = item.status,
-                init = item.init,
-                tools = item.tools,
+                init = if (ready) item.init else null,
+                tools = if (ready) item.tools else emptyList(),
                 error = item.error,
             )
         },

@@ -15,6 +15,7 @@ internal object ContextHistory {
     const val KEEP_TOKENS = 15_000
     private const val TOOL_OUTPUT_MAX_CHARS = 1_250
     private const val ASSISTANT_TEXT_MAX_CHARS = 4_000
+    private const val USER_TEXT_MAX_CHARS = 4_000
 
     /** Текст `recent-context`: сообщения из сохранённого хвоста чекпойнта. */
     fun recentContext(messages: List<ChatMessage>, checkpoint: ContextCheckpoint): String =
@@ -36,6 +37,7 @@ internal object ContextHistory {
                 .filterIsInstance<ChatPart.Text>()
                 .joinToString("\n") { it.text.trim() }
                 .trim()
+                .let { if (it.length <= USER_TEXT_MAX_CHARS) it else it.take(USER_TEXT_MAX_CHARS) + "\n[truncated]" }
             buildList {
                 add("[User]: $text")
                 msg.parts.filterIsInstance<ChatPart.AttachmentPart>().forEach { part ->

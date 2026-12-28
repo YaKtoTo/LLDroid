@@ -1,5 +1,4 @@
-# ruff: noqa: F821
-"""Safety guard — validates and blocks dangerous actions."""
+"""Safety guard - validates and blocks dangerous actions."""
 
 from __future__ import annotations
 
@@ -23,6 +22,13 @@ class DangerLevel(Enum):
     RED = "red"
 
 
+_SEVERITY: dict[DangerLevel, int] = {
+    DangerLevel.GREEN: 0,
+    DangerLevel.YELLOW: 1,
+    DangerLevel.RED: 2,
+}
+
+
 @dataclass
 class GuardResult:
     allowed: bool
@@ -32,7 +38,9 @@ class GuardResult:
 
 
 DEFAULT_FORBIDDEN_PATTERNS: list[str] = [
-    r"rm\s+-rf\s+/",
+    r"rm\s+-[^\s]*[rf][^\s]*\s+/",
+    r"rm\s+(?:-[^\s]+\s+)*-[^\s]*[rf][^\s]*\s+/",
+    r"rm\s+(?:-[^\s]+\s+)*/[^\s;|&]*",
     r"rm\s+-rf\s+--no-preserve-root",
     r"dd\s+if=",
     r"mkfs\.",
@@ -43,6 +51,7 @@ DEFAULT_FORBIDDEN_PATTERNS: list[str] = [
     r"mkfs\s",
     r"fdisk\s",
     r"parted\s",
+    r"\bfind\b.*\s-(?:delete|exec|execdir|ok|okdir)\b",
 ]
 
 DEFAULT_FORBIDDEN_COMMANDS: list[str] = [
@@ -68,13 +77,21 @@ READ_ONLY_SHELL_PATTERNS: list[str] = [
     r"^cmd package list\b", r"^settings get\b", r"^settings list\b",
 ]
 
+# Any of these makes a command non-read-only (command substitution, redirection).
+_NON_READONLY_METACHARS = re.compile(r"\$\(|`|[<>]|&")
+_CHAIN_SPLIT = re.compile(r"\s*(?:;|&&|\|\||\||&|\n)\s*")
+_DANGEROUS_FIND_FLAGS = re.compile(
+    r"\s-(?:delete|exec|execdir|ok|okdir|fprint|fprintf|fls|fprint0)\b"
+)
+_LOGCAT_WRITE_FLAGS = set("cfrnG")
+
 
 class Guard:
     def __init__(self, safety_mode: str = "strict") -> None:
-        self._safety_mode = safety_mode
+        self._safety_mode = safety_mode.strip().lower()
         self._forbidden_patterns: list[str] = list(DEFAULT_FORBIDDEN_PATTERNS)
         self._forbidden_commands: list[str] = list(DEFAULT_FORBIDDEN_COMMANDS)
-        self._custom_rules: list[tuple[str, DangerLevel]] = []
+        self._custom_rules: list[tuple[re.Pattern[str], DangerLevel]] = []
 
     def check(self, action: Action) -> GuardResult:
         level = self._classify(action)
@@ -115,11 +132,17 @@ class Guard:
         try:
             response = input(prompt).strip().lower()
             return response in ("y", "yes", "да")
-        except (EOFError, KeyboardInterrupt):
+        except (EOFError, OSError, KeyboardInterrupt):
             return False
 
     def add_custom_rule(self, pattern: str, level: DangerLevel) -> None:
-        self._custom_rules.append((pattern, level))
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError("Custom rule pattern must be a non-empty string")
+        try:
+            compiled = re.compile(pattern)
+        except re.error as e:
+            raise ValueError(f"Invalid custom rule regex {pattern!r}: {e}") from e
+        self._custom_rules.append((compiled, level))
 
     def load_rules_file(self, path: str) -> None:
         rules_path = Path(path)
@@ -128,16 +151,21 @@ class Guard:
         try:
             data = json.loads(rules_path.read_text(encoding="utf-8"))
             if isinstance(data, list):
+                loaded = 0
                 for entry in data:
                     if isinstance(entry, dict):
                         pattern = entry.get("pattern", "")
-                        level_str = entry.get("level", "yellow")
+                        level_str = str(entry.get("level", "yellow"))
                         try:
                             level = DangerLevel(level_str.lower())
                         except ValueError:
                             level = DangerLevel.YELLOW
-                        self.add_custom_rule(pattern, level)
-            logger.info("Loaded %d custom safety rules from %s", len(data), path)
+                        try:
+                            self.add_custom_rule(str(pattern), level)
+                            loaded += 1
+                        except (ValueError, re.error) as e:
+                            logger.warning("Skipping invalid safety rule %r: %s", pattern, e)
+            logger.info("Loaded %d custom safety rules from %s", len(self._custom_rules), path)
         except (json.JSONDecodeError, OSError) as e:
             logger.warning("Failed to load safety rules from %s: %s", path, e)
 
@@ -156,25 +184,67 @@ class Guard:
 
         return DangerLevel.RED
 
+    def _is_forbidden(self, command: str) -> bool:
+        for pattern in self._forbidden_patterns:
+            try:
+                if re.search(pattern, command):
+                    return True
+            except re.error:
+                logger.warning("Invalid forbidden pattern skipped: %r", pattern)
+        lowered = command.lower()
+        return any(forbidden in lowered for forbidden in self._forbidden_commands)
+
+    @staticmethod
+    def _split_chain(command: str) -> list[str]:
+        parts = [part.strip() for part in _CHAIN_SPLIT.split(command) if part.strip()]
+        return parts or [command.strip()]
+
+    def _is_read_only_segment(self, segment: str) -> bool:
+        if not segment:
+            return False
+        if _NON_READONLY_METACHARS.search(segment):
+            return False
+        if _DANGEROUS_FIND_FLAGS.search(segment):
+            return False
+        if re.match(r"^logcat\b", segment):
+            for token in segment.split()[1:]:
+                if token.startswith("-") and any(
+                    ch in _LOGCAT_WRITE_FLAGS for ch in token[1:]
+                ):
+                    return False
+        return any(re.match(pattern, segment) for pattern in READ_ONLY_SHELL_PATTERNS)
+
     def _classify_shell(self, action: Action) -> DangerLevel:
-        command = str(action.params.get("command", ""))
+        raw_command = action.params.get("command", "")
+        if not isinstance(raw_command, str):
+            return DangerLevel.RED
+        command = raw_command.strip()
         if not command:
             return DangerLevel.GREEN
+        # Раскрываем ${IFS}/$IFS до проверки, чтобы нельзя было разбить токены.
+        command = re.sub(r"\$\{?IFS\}?", " ", command)
 
+        segments = self._split_chain(command)
+
+        # Forbidden patterns always take precedence over custom rules.
+        if self._is_forbidden(command) or any(self._is_forbidden(seg) for seg in segments):
+            return DangerLevel.RED
+
+        if command.startswith(("$(", "`")):
+            return DangerLevel.RED
+
+        if all(self._is_read_only_segment(seg) for seg in segments):
+            level = DangerLevel.YELLOW
+        else:
+            level = DangerLevel.RED
+
+        # Custom rules may adjust non-forbidden commands; forbidden patterns
+        # were checked above and always stay RED.
         for rule_pattern, rule_level in self._custom_rules:
-            if re.search(rule_pattern, command):
-                return rule_level
-
-        for pattern in self._forbidden_patterns:
-            if re.search(pattern, command):
-                return DangerLevel.RED
-
-        for forbidden in self._forbidden_commands:
-            if forbidden in command:
-                return DangerLevel.RED
-
-        for pattern in READ_ONLY_SHELL_PATTERNS:
-            if re.match(pattern, command.strip()):
-                return DangerLevel.YELLOW
-
-        return DangerLevel.RED
+            try:
+                if rule_pattern.search(command):
+                    return rule_level
+            except re.error:
+                logger.warning("Invalid custom rule skipped")
+                continue
+        return level

@@ -454,8 +454,7 @@ class SmartScrollEngine(
             return finish(ScrollOutcome.EDGE_REACHED, progress, nowMs)
         }
 
-        val reversedBySignature = direction == ScrollDirection.FORWARD &&
-            signature != null &&
+        val reversedBySignature = signature != null &&
             signature != baselineSignature &&
             signature in seenSignatures
         if (reverseObserved || reversedBySignature) {

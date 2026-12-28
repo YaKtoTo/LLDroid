@@ -91,17 +91,14 @@ def _tracked_files() -> list[Path]:
 
 def _read_text(path: Path) -> str | None:
     try:
-        if path.stat().st_size > MAX_SCAN_BYTES:
-            return None
         data = path.read_bytes()
     except OSError:
         return None
-    if b"\0" in data[:4096]:
+    # Бинарные файлы (с NUL) пропускаем; текстовые сканируем целиком,
+    # включая большие и не-UTF-8 (cp1251 и т.п.), чтобы секрет не проскочил.
+    if b"\0" in data[:8192]:
         return None
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    return data.decode("utf-8", errors="replace")
 
 
 def main() -> int:

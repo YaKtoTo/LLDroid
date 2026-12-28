@@ -36,7 +36,12 @@ class VisionAnnotator:
         screenshot: bytes,
         screen: Screen,
     ) -> bytes:
-        image = Image.open(io.BytesIO(screenshot)).convert("RGBA")
+        try:
+            with Image.open(io.BytesIO(screenshot)) as opened:
+                opened.load()
+                image = opened.convert("RGBA")
+        except (OSError, ValueError) as e:
+            raise ValueError(f"Invalid or corrupted screenshot image: {e}") from e
 
         if not screen.elements:
             return self._to_bytes(image)

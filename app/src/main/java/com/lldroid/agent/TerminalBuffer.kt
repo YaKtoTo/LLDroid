@@ -11,6 +11,7 @@ class TerminalBuffer(private val maxChars: Int = 256_000) {
     private val out = StringBuilder()
     private var state = State.NORMAL
     private var oscEsc = false
+    private var pendingCr = false
 
     var truncated: Boolean = false
         private set
@@ -19,10 +20,21 @@ class TerminalBuffer(private val maxChars: Int = 256_000) {
         var i = 0
         while (i < text.length) {
             val c = text[i]
+            if (pendingCr) {
+                if (c == '\n') {
+                    // CRLF is a normal line break, not "erase the line".
+                    out.append('\n')
+                    pendingCr = false
+                    i++
+                    continue
+                }
+                pendingCr = false
+                carriageReturn()
+            }
             when (state) {
                 State.NORMAL -> when {
                     c == '\u001b' -> state = State.ESC
-                    c == '\r' -> carriageReturn()
+                    c == '\r' -> pendingCr = true
                     c == '\b' -> backspace()
                     c == '\n' -> out.append('\n')
                     c == '\t' -> out.append('\t')
@@ -63,6 +75,7 @@ class TerminalBuffer(private val maxChars: Int = 256_000) {
         out.setLength(0)
         state = State.NORMAL
         oscEsc = false
+        pendingCr = false
         truncated = false
     }
 
@@ -87,7 +100,8 @@ class TerminalBuffer(private val maxChars: Int = 256_000) {
         while (out.length > maxChars) {
             val newline = out.indexOf("\n")
             if (newline < 0) {
-                out.setLength(0)
+                // No line breaks at all: keep the tail instead of blanking.
+                out.delete(0, out.length - maxChars)
                 break
             }
             out.delete(0, newline + 1)

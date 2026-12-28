@@ -11,9 +11,19 @@ class ConnectorBackoff(
 
     @Synchronized
     fun nextDelayMs(): Long {
-        val delay = min(maxMs, baseMs shl attempt.coerceAtMost(5))
+        val start = baseMs.coerceAtLeast(0L)
+        if (start == 0L || maxMs <= 0L) {
+            attempt++
+            return 0L
+        }
+        var delay = start
+        var steps = 0
+        while (steps < attempt && delay < maxMs) {
+            delay = if (delay > maxMs / 2) maxMs else delay * 2
+            steps++
+        }
         attempt++
-        return delay
+        return min(maxMs, delay)
     }
 
     @Synchronized

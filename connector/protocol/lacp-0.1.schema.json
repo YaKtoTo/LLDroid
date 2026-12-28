@@ -4,56 +4,141 @@
   "title": "LLDroid Agent Connector Protocol 0.1",
   "description": "JSON-RPC 2.0 messages exchanged between an external agent host and an Android device.",
   "oneOf": [
-    { "$ref": "#/$defs/request" },
-    { "$ref": "#/$defs/response" },
-    { "$ref": "#/$defs/errorResponse" },
-    { "$ref": "#/$defs/notification" }
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    },
+    {
+      "$ref": "#/$defs/errorResponse"
+    },
+    {
+      "$ref": "#/$defs/notification"
+    }
   ],
   "$defs": {
     "request": {
       "type": "object",
-      "required": ["jsonrpc", "id", "method"],
+      "required": [
+        "jsonrpc",
+        "id",
+        "method"
+      ],
       "properties": {
-        "jsonrpc": { "const": "2.0" },
-        "id": { "oneOf": [{ "type": "string" }, { "type": "integer" }] },
-        "method": { "type": "string", "minLength": 1 },
-        "params": { "type": "object" }
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
     "response": {
       "type": "object",
-      "required": ["jsonrpc", "id", "result"],
+      "required": [
+        "jsonrpc",
+        "id",
+        "result"
+      ],
       "properties": {
-        "jsonrpc": { "const": "2.0" },
-        "id": { "oneOf": [{ "type": "string" }, { "type": "integer" }, { "type": "null" }] },
-        "result": { "type": "object" }
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
     "errorResponse": {
       "type": "object",
-      "required": ["jsonrpc", "id", "error"],
+      "required": [
+        "jsonrpc",
+        "id",
+        "error"
+      ],
       "properties": {
-        "jsonrpc": { "const": "2.0" },
-        "id": { "oneOf": [{ "type": "string" }, { "type": "integer" }, { "type": "null" }] },
-        "error": { "$ref": "#/$defs/error" }
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
       },
       "additionalProperties": false
     },
     "error": {
       "type": "object",
-      "required": ["code", "message", "data"],
+      "required": [
+        "code",
+        "message",
+        "data"
+      ],
       "properties": {
-        "code": { "type": "integer" },
-        "message": { "type": "string" },
+        "code": {
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        },
         "data": {
           "type": "object",
-          "required": ["code", "retryable"],
+          "required": [
+            "code",
+            "retryable"
+          ],
           "properties": {
-            "code": { "$ref": "#/$defs/errorCode" },
-            "retryable": { "type": "boolean" },
-            "details": { "type": "object" }
+            "code": {
+              "$ref": "#/$defs/errorCode"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "details": {
+              "type": "object"
+            }
           },
           "additionalProperties": false
         }
@@ -77,48 +162,97 @@
         "UNSUPPORTED",
         "INTERNAL",
         "INVALID_PARAMS",
-        "METHOD_NOT_FOUND"
+        "METHOD_NOT_FOUND",
+        "PARSE_ERROR",
+        "INVALID_REQUEST"
       ]
     },
     "notification": {
       "type": "object",
-      "required": ["jsonrpc", "method"],
+      "required": [
+        "jsonrpc",
+        "method"
+      ],
       "properties": {
-        "jsonrpc": { "const": "2.0" },
-        "method": { "type": "string", "pattern": "^event\\." },
-        "params": { "type": "object" }
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "type": "string",
+          "pattern": "^event\\."
+        },
+        "params": {
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
     "helloParams": {
       "type": "object",
-      "required": ["protocolVersion", "clientName", "clientVersion", "nonce"],
+      "required": [
+        "protocolVersion",
+        "clientName",
+        "clientVersion",
+        "nonce"
+      ],
       "properties": {
-        "protocolVersion": { "const": "0.1" },
-        "clientName": { "type": "string" },
-        "clientVersion": { "type": "string" },
-        "nonce": { "type": "string", "minLength": 16, "maxLength": 256 }
+        "protocolVersion": {
+          "const": "0.1"
+        },
+        "clientName": {
+          "type": "string"
+        },
+        "clientVersion": {
+          "type": "string"
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 256
+        }
       },
       "additionalProperties": false
     },
     "auth": {
       "type": "object",
       "properties": {
-        "pairingCode": { "type": "string", "minLength": 6, "maxLength": 16 },
-        "deviceToken": { "type": "string", "minLength": 8, "maxLength": 256 }
+        "pairingCodeProof": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "deviceTokenProof": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
       },
       "additionalProperties": false
     },
     "limits": {
       "type": "object",
-      "required": ["maxFrameBytes", "maxScreenshotBytes", "requestTimeoutMs"],
+      "required": [
+        "maxFrameBytes",
+        "maxScreenshotBytes",
+        "requestTimeoutMs"
+      ],
       "properties": {
-        "maxFrameBytes": { "type": "integer" },
-        "maxScreenshotBytes": { "type": "integer" },
-        "maxInlineScreenshotBytes": { "type": "integer" },
-        "maxArtifactBytes": { "type": "integer" },
-        "artifactTtlMs": { "type": "integer" },
-        "requestTimeoutMs": { "type": "integer" }
+        "maxFrameBytes": {
+          "type": "integer"
+        },
+        "maxScreenshotBytes": {
+          "type": "integer"
+        },
+        "maxInlineScreenshotBytes": {
+          "type": "integer"
+        },
+        "maxArtifactBytes": {
+          "type": "integer"
+        },
+        "artifactTtlMs": {
+          "type": "integer"
+        },
+        "requestTimeoutMs": {
+          "type": "integer"
+        }
       },
       "additionalProperties": false
     },
@@ -135,69 +269,171 @@
         "auth"
       ],
       "properties": {
-        "protocolVersion": { "const": "0.1" },
-        "deviceId": { "type": "string" },
-        "deviceName": { "type": "string" },
-        "capabilities": { "type": "array", "items": { "type": "string" } },
-        "permissions": { "type": "array", "items": { "type": "string" } },
-        "limits": { "$ref": "#/$defs/limits" },
-        "nonce": { "type": "string", "minLength": 16, "maxLength": 256 },
-        "auth": { "$ref": "#/$defs/auth" }
+        "protocolVersion": {
+          "const": "0.1"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "deviceName": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 256
+        },
+        "auth": {
+          "$ref": "#/$defs/auth"
+        }
       },
       "additionalProperties": false
     },
     "authenticatedParams": {
       "type": "object",
-      "required": ["deviceId", "expiresAt", "scopes"],
+      "required": [
+        "deviceId",
+        "expiresAt",
+        "scopes",
+        "nonce",
+        "hostProof"
+      ],
       "properties": {
-        "deviceId": { "type": "string" },
-        "deviceToken": { "type": "string", "minLength": 8, "maxLength": 256 },
-        "expiresAt": { "type": "string", "format": "date-time" },
-        "scopes": { "type": "array", "items": { "type": "string" } }
+        "deviceId": {
+          "type": "string"
+        },
+        "deviceToken": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 256
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 256
+        },
+        "hostProof": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
       },
       "additionalProperties": false
     },
     "authenticatedResult": {
       "type": "object",
-      "required": ["saved"],
+      "required": [
+        "saved"
+      ],
       "properties": {
-        "saved": { "type": "boolean" }
+        "saved": {
+          "type": "boolean"
+        }
       },
       "additionalProperties": false
     },
     "cancelParams": {
       "type": "object",
-      "required": ["requestId"],
+      "required": [
+        "requestId"
+      ],
       "properties": {
-        "requestId": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }
+        "requestId": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        }
       },
       "additionalProperties": false
     },
     "cancelResult": {
       "type": "object",
-      "required": ["cancelled", "requestId"],
+      "required": [
+        "cancelled",
+        "requestId"
+      ],
       "properties": {
-        "cancelled": { "type": "boolean" },
-        "requestId": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }
+        "cancelled": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        }
       },
       "additionalProperties": false
     },
     "permissionChangedEvent": {
       "type": "object",
-      "required": ["permissions"],
+      "required": [
+        "permissions"
+      ],
       "properties": {
-        "permissions": { "type": "array", "items": { "type": "string" } }
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
       "additionalProperties": false
     },
     "bounds": {
       "type": "object",
-      "required": ["left", "top", "right", "bottom"],
+      "required": [
+        "left",
+        "top",
+        "right",
+        "bottom"
+      ],
       "properties": {
-        "left": { "type": "integer" },
-        "top": { "type": "integer" },
-        "right": { "type": "integer" },
-        "bottom": { "type": "integer" }
+        "left": {
+          "type": "integer"
+        },
+        "top": {
+          "type": "integer"
+        },
+        "right": {
+          "type": "integer"
+        },
+        "bottom": {
+          "type": "integer"
+        }
       },
       "additionalProperties": false
     },
@@ -221,21 +457,55 @@
         "depth"
       ],
       "properties": {
-        "nodeId": { "type": "string" },
-        "parentId": { "type": ["string", "null"] },
-        "className": { "type": "string" },
-        "packageName": { "type": "string" },
-        "text": { "type": "string" },
-        "contentDescription": { "type": "string" },
-        "hintText": { "type": "string" },
-        "bounds": { "$ref": "#/$defs/bounds" },
-        "clickable": { "type": "boolean" },
-        "editable": { "type": "boolean" },
-        "focused": { "type": "boolean" },
-        "enabled": { "type": "boolean" },
-        "visible": { "type": "boolean" },
-        "protected": { "type": "boolean" },
-        "depth": { "type": "integer", "minimum": 0 }
+        "nodeId": {
+          "type": "string"
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "className": {
+          "type": "string"
+        },
+        "packageName": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "contentDescription": {
+          "type": "string"
+        },
+        "hintText": {
+          "type": "string"
+        },
+        "bounds": {
+          "$ref": "#/$defs/bounds"
+        },
+        "clickable": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "focused": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "protected": {
+          "type": "boolean"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0
+        }
       },
       "additionalProperties": false
     },
@@ -251,22 +521,52 @@
         "truncated"
       ],
       "properties": {
-        "snapshotId": { "type": "integer", "minimum": 1 },
-        "capturedAt": { "type": "string", "format": "date-time" },
-        "foregroundPackage": { "type": "string" },
+        "snapshotId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "capturedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "foregroundPackage": {
+          "type": "string"
+        },
         "screen": {
           "type": "object",
-          "required": ["width", "height", "rotation", "densityDpi"],
+          "required": [
+            "width",
+            "height",
+            "rotation",
+            "densityDpi"
+          ],
           "properties": {
-            "width": { "type": "integer" },
-            "height": { "type": "integer" },
-            "rotation": { "type": "integer" },
-            "densityDpi": { "type": "integer" }
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "rotation": {
+              "type": "integer"
+            },
+            "densityDpi": {
+              "type": "integer"
+            }
           }
         },
-        "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
-        "treeHash": { "type": "string" },
-        "truncated": { "type": "boolean" }
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "treeHash": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
       },
       "additionalProperties": false
     }

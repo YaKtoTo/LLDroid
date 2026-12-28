@@ -149,6 +149,18 @@ class NotificationToolsTest {
     }
 
     @Test
+    fun actionOnlySecretMarksNotificationRedacted() {
+        val buffer = NotificationBuffer()
+        val saved = buffer.add(
+            notification(key = "action-secret", title = "Alice", text = "Hello").copy(
+                actions = listOf(NotificationAction(0, "Code: 9999", reply = true)),
+            ),
+        )
+        assertTrue(saved.redacted)
+        assertTrue(saved.actions[0].title.contains(SecretRedactor.MARKER))
+    }
+
+    @Test
     fun listSupportsFiltersAndLimit() {
         val ops = FakeOps()
         val tools = NotificationTools(ops)

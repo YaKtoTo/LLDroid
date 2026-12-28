@@ -55,17 +55,33 @@ class McpSseParser(
                 completeLine()
             }
             '\n' -> completeLine()
-            else -> lineBuffer.append(ch)
+            else -> {
+                if (lineBuffer.length >= MAX_LINE_CHARS) {
+                    throw McpException("INVALID_RESPONSE", "SSE line exceeds $MAX_LINE_CHARS characters")
+                }
+                lineBuffer.append(ch)
+            }
         }
     }
 
     /** Строка без завершающего перевода строки (для readUtf8Line из OkHttp). */
     fun feedLine(line: String) {
+        // Не теряем недочитанную строку из feed(): если в буфере остался
+        // фрагмент, склеиваем его с пришедшей строкой.
+        val combined = if (lineBuffer.isNotEmpty()) {
+            val prefix = lineBuffer.toString()
+            lineBuffer.setLength(0)
+            prefix + line
+        } else {
+            line
+        }
+        if (combined.length > MAX_LINE_CHARS) {
+            throw McpException("INVALID_RESPONSE", "SSE line exceeds $MAX_LINE_CHARS characters")
+        }
         // Если предыдущий chunk закончился \r, а строка пришла отдельно — просто
-        // обрабатываем строку как есть: буфер уже пуст.
+        // обрабатываем строку как есть.
         sawCr = false
-        lineBuffer.setLength(0)
-        processLine(line)
+        processLine(combined)
     }
 
     /** Конец потока: отдаёт незавершённое событие, если в нём были data-строки. */
@@ -85,7 +101,13 @@ class McpSseParser(
         processLine(line)
     }
 
-    private fun processLine(line: String) {
+    private fun processLine(rawLine: String) {
+        val line = if (!started) {
+            started = true
+            rawLine.removePrefix("\uFEFF")
+        } else {
+            rawLine
+        }
         if (line.isEmpty()) {
             dispatch()
             return
@@ -105,6 +127,9 @@ class McpSseParser(
         when (field) {
             "event" -> eventType = value.ifEmpty { "message" }
             "data" -> {
+                if (dataBuffer.length + value.length + 1 > MAX_DATA_CHARS) {
+                    throw McpException("INVALID_RESPONSE", "SSE event data exceeds $MAX_DATA_CHARS characters")
+                }
                 if (hasData) dataBuffer.append('\n')
                 dataBuffer.append(value)
                 hasData = true
@@ -133,6 +158,9 @@ class McpSseParser(
     }
 
     companion object {
+        const val MAX_LINE_CHARS = 1 * 1024 * 1024
+        const val MAX_DATA_CHARS = 4 * 1024 * 1024
+
         fun parseAll(text: String): List<McpSseEvent> {
             val events = mutableListOf<McpSseEvent>()
             val parser = McpSseParser { events += it }

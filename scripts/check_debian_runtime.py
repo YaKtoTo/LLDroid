@@ -24,7 +24,12 @@ EXPECTED_FILES = {
 # 16 KB page-size devices are 64-bit only.
 QEMU_ABIS = {"arm64-v8a", "x86_64"}
 PAGE_16K = 0x4000
-ELF_MACHINE = {"arm64-v8a": (2, 183), "x86_64": (2, 62)}
+ELF_MACHINE = {
+    "arm64-v8a": (2, 183),
+    "x86_64": (2, 62),
+    "armeabi-v7a": (1, 40),
+    "x86": (1, 3),
+}
 
 
 def fail(message: str) -> None:
@@ -81,7 +86,7 @@ def elf_load_alignments(data: bytes) -> list[int]:
 def check_alignment(path: Path, page_size: int = PAGE_16K) -> None:
     try:
         aligns = elf_load_alignments(path.read_bytes())
-    except ValueError as error:
+    except (ValueError, struct.error, IndexError) as error:
         fail(f"{path.relative_to(ROOT)}: {error}")
     if not aligns:
         fail(f"{path.relative_to(ROOT)}: no PT_LOAD segments")
@@ -98,7 +103,7 @@ def check_elf_machine(path: Path, abi: str) -> None:
         return
     try:
         actual = elf_header(path.read_bytes())
-    except ValueError as error:
+    except (ValueError, struct.error, IndexError) as error:
         fail(f"{path.relative_to(ROOT)}: {error}")
     if actual != want:
         fail(
@@ -134,7 +139,10 @@ def check_proot(data: dict) -> int:
         if key in seen:
             fail(f"duplicate entry {key}")
         seen.add(key)
-        check_file(JNI / abi / name, entry)
+        path = JNI / abi / name
+        check_file(path, entry)
+        check_elf_machine(path, abi)
+        check_alignment(path, PAGE_16K if abi in QEMU_ABIS else 0x1000)
 
     missing = {
         (abi, name)

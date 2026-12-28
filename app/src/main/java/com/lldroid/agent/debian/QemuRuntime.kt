@@ -3,6 +3,7 @@ package com.lldroid.agent.debian
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
+import com.lldroid.agent.pid
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -131,8 +132,32 @@ object QemuRuntime {
             builder.environment()["LD_LIBRARY_PATH"] =
                 "${DebianPaths.libDir.absolutePath}:${context.applicationInfo.nativeLibraryDir}"
             val process = builder.start()
-            val text = process.inputStream.bufferedReader().readText().take(8_000)
-            if (!process.waitFor(15, TimeUnit.SECONDS)) process.destroyForcibly()
+            val pid = runCatching { process.pid().toInt() }.getOrDefault(-1)
+            val buffer = StringBuilder()
+            val reader = Thread {
+                try {
+                    process.inputStream.bufferedReader().use { r ->
+                        val chars = CharArray(1024)
+                        while (buffer.length < 8_000) {
+                            val n = r.read(chars)
+                            if (n <= 0) break
+                            synchronized(buffer) {
+                                buffer.append(chars, 0, minOf(n, 8_000 - buffer.length))
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }.apply { isDaemon = true }
+            reader.start()
+            val finished = process.waitFor(15, TimeUnit.SECONDS)
+            if (!finished) {
+                if (pid > 0) runCatching { com.lldroid.agent.ProcessTree.killTree(pid) }
+                process.destroyForcibly()
+            }
+            reader.join(1_000)
+            val text = synchronized(buffer) { buffer.toString() }
+            if (!finished) return null
             text.lineSequence().firstOrNull { it.contains("version", ignoreCase = true) }
                 ?.trim()
                 ?: text.trim().ifBlank { null }
@@ -141,9 +166,10 @@ object QemuRuntime {
         }
     }
 
+    @Synchronized
     private fun stageLibraries(context: Context, abi: DebianAbi, libraries: List<String>) {
         DebianPaths.ensure()
-        val stamp = depsStamp(abi)
+        val stamp = depsStamp(context, abi)
         val marker = depsMarker(abi)
         val missing = libraries.any { !File(DebianPaths.libDir, it).isFile }
         if (marker.readTextOrEmpty() == stamp && !missing) return
@@ -151,23 +177,41 @@ object QemuRuntime {
         for (name in libraries) {
             val target = File(DebianPaths.libDir, name)
             val asset = "${assetsDir(abi)}/$name"
+            val tmp = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")
             try {
-                // Some names (libandroid-shmem.so) are also staged for PRoot and
-                // are read-only; unlinking from the writable directory is fine.
-                if (target.exists() && !target.delete()) {
-                    throw IllegalStateException("cannot replace existing file")
-                }
                 context.assets.open(asset).use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                // Some names (libandroid-shmem.so) are also staged for PRoot and
+                // are read-only; rename replaces the directory entry atomically.
+                if (!tmp.renameTo(target)) {
+                    if (target.exists() && !target.delete()) {
+                        throw IllegalStateException("cannot replace existing file")
+                    }
+                    if (!tmp.renameTo(target)) {
+                        context.assets.open(asset).use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
                 }
             } catch (e: Throwable) {
                 throw IllegalStateException("cannot extract qemu library $name: ${e.message}", e)
+            } finally {
+                if (tmp.exists()) tmp.delete()
             }
         }
         marker.writeText(stamp, Charsets.UTF_8)
     }
 
-    private fun depsStamp(abi: DebianAbi): String = "${abi.androidAbi}:$DEPS_VERSION"
+    private fun depsStamp(context: Context, abi: DebianAbi): String {
+        val updatedAt = try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (_: Throwable) {
+            0L
+        }
+        return "${abi.androidAbi}:$DEPS_VERSION:$updatedAt"
+    }
 
     private fun depsMarker(abi: DebianAbi): File =
         File(DebianPaths.libDir, ".qemu-deps-${abi.androidAbi}")

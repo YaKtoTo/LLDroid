@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
 /**
@@ -55,10 +56,54 @@ internal fun ProviderDialog(
     val providerId = remember {
         initial?.id ?: "custom-${UUID.randomUUID()}"
     }
-    var models by remember { mutableStateOf(SettingsManager.models(providerId)) }
+    val initialBaseUrl = remember { initial?.baseUrl?.trim()?.trimEnd('/').orEmpty() }
+    val originalModels = remember { SettingsManager.models(providerId) }
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var fetchedForUrl by remember { mutableStateOf<String?>(null) }
+    val currentBaseUrl = baseUrl.trim().trimEnd('/')
+    // Старый список моделей валиден только для исходного URL; для нового
+    // адреса показываем лишь то, что загрузили именно с него.
+    val models = when {
+        fetchedForUrl == currentBaseUrl -> fetchedModels
+        currentBaseUrl == initialBaseUrl -> originalModels
+        else -> emptyList()
+    }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var modelMenu by remember { mutableStateOf(false) }
+
+    fun validationError(): String? {
+        if (name.trim().isEmpty()) {
+            return if (AppText.isRu) "Укажите название" else "Enter a name"
+        }
+        val url = baseUrl.trim()
+        if (url.isEmpty()) {
+            return if (AppText.isRu) "Укажите Base URL" else "Enter a base URL"
+        }
+        if (url.toHttpUrlOrNull() == null) {
+            return if (AppText.isRu) {
+                "Некорректный Base URL (нужен http:// или https://)"
+            } else {
+                "Invalid base URL (http:// or https:// required)"
+            }
+        }
+        if (!LlmApi.isAllowedHttpBaseUrl(url)) {
+            return if (AppText.isRu) {
+                "HTTP разрешён только для localhost или частной сети; используйте HTTPS"
+            } else {
+                "HTTP is allowed only for localhost or private networks; use HTTPS"
+            }
+        }
+        val resolvedModel = model.trim().ifBlank { models.firstOrNull().orEmpty() }
+        if (resolvedModel.isBlank()) {
+            return if (AppText.isRu) {
+                "Укажите модель или загрузите список моделей"
+            } else {
+                "Enter a model ID or load the model list"
+            }
+        }
+        return null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -121,13 +166,18 @@ internal fun ProviderDialog(
                     TextButton(
                         onClick = {
                             if (baseUrl.isBlank()) return@TextButton
+                            val targetUrl = currentBaseUrl
+                            val targetKey = apiKey
                             scope.launch {
                                 loading = true
                                 error = null
                                 try {
-                                    val ids = LlmApi.listCustomModels(baseUrl, apiKey)
-                                    models = ids
-                                    if (model.isBlank()) model = ids.firstOrNull().orEmpty()
+                                    val ids = LlmApi.listCustomModels(targetUrl, targetKey)
+                                    if (currentBaseUrl == targetUrl) {
+                                        fetchedModels = ids
+                                        fetchedForUrl = targetUrl
+                                        if (model.isBlank()) model = ids.firstOrNull().orEmpty()
+                                    }
                                     if (ids.isEmpty()) {
                                         error = AppText.t("Сервер не вернул моделей")
                                     }
@@ -151,7 +201,11 @@ internal fun ProviderDialog(
                     }
                     if (models.isNotEmpty()) {
                         Text(
-                            AppText.f("{0} моделей", models.size),
+                            if (AppText.isRu) {
+                                AppText.f("{0} моделей", models.size)
+                            } else {
+                                if (models.size == 1) "1 model" else "${models.size} models"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -212,9 +266,15 @@ internal fun ProviderDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank() && baseUrl.isNotBlank(),
+                enabled = name.isNotBlank() && baseUrl.isNotBlank() && !loading,
                 onClick = {
+                    val problem = validationError()
+                    if (problem != null) {
+                        error = problem
+                        return@TextButton
+                    }
                     val typedModel = model.trim()
+                    val urlChanged = currentBaseUrl != initialBaseUrl
                     val finalModels = models.toMutableList()
                     if (typedModel.isNotBlank() && typedModel !in finalModels) {
                         finalModels += typedModel
@@ -228,8 +288,11 @@ internal fun ProviderDialog(
                         baseUrl = baseUrl.trim(),
                         vision = vision,
                     )
+                    if (urlChanged) SettingsManager.clearModels(providerId)
                     SettingsManager.saveCustomProvider(config)
-                    SettingsManager.setModels(providerId, finalModels)
+                    if (finalModels.isNotEmpty()) {
+                        SettingsManager.setModels(providerId, finalModels)
+                    }
                     SettingsManager.setApiKey(config, apiKey)
                     if (finalModel.isNotBlank()) {
                         SettingsManager.setModel(config, finalModel)

@@ -196,13 +196,16 @@ object DebianManager {
 
     private suspend fun installInternal(abi: DebianAbi, force: Boolean) = withContext(Dispatchers.IO) {
         DebianPaths.ensure()
-        if (force) {
-            DebianPaths.rootfs.deleteRecursively()
-            DebianPaths.staging.deleteRecursively()
-        }
         if (isReady() && !force) {
             refresh()
             return@withContext
+        }
+        // Keep a working rootfs intact until the new one is fully downloaded,
+        // verified, extracted and provisioned. Only then swap directories.
+        if (force) {
+            DebianPaths.staging.deleteRecursively()
+            val oldBackup = File(DebianPaths.debianDir, "rootfs.old")
+            if (oldBackup.exists()) oldBackup.deleteRecursively()
         }
 
         _state.value = DebianStatus.Installing(DebianStage.DOWNLOADING, 0f, "Подготовка…")
@@ -231,7 +234,7 @@ object DebianManager {
         _state.value = DebianStatus.Installing(DebianStage.PROVISIONING, null, "apt-get update…")
         seedSudoGroup()
         val provision = provisionScript()
-        DebianPaths.installLog.writeText("", Charsets.UTF_8)
+        resetInstallLog()
         val result = DebianRuntime.exec(
             appContext,
             ProotCommand.Spec(
@@ -242,8 +245,8 @@ object DebianManager {
             ),
             timeoutMs = 10 * 60 * 1000L,
             maxChars = MAX_LOG,
-            onOutput = { text, stderr ->
-                appendInstallLog(if (stderr) text else text)
+            onOutput = { text, _ ->
+                appendInstallLog(text)
             },
         )
         if (!result.ok) {
@@ -255,10 +258,17 @@ object DebianManager {
         }
 
         writeMarker(abi)
-        DebianPaths.rootfs.deleteRecursively()
+        val backup = File(DebianPaths.debianDir, "rootfs.old")
+        if (backup.exists()) backup.deleteRecursively()
+        val hadRootfs = DebianPaths.rootfs.exists()
+        if (hadRootfs && !DebianPaths.rootfs.renameTo(backup)) {
+            throw IOException("cannot move current rootfs aside")
+        }
         if (!DebianPaths.staging.renameTo(DebianPaths.rootfs)) {
+            if (hadRootfs && backup.exists()) backup.renameTo(DebianPaths.rootfs)
             throw IOException("cannot rename rootfs staging directory")
         }
+        backup.deleteRecursively()
         archive.delete()
         _state.value = DebianStatus.Ready(abi, readDebianVersion(), directorySize(DebianPaths.rootfs))
     }
@@ -351,12 +361,33 @@ object DebianManager {
         }
     }
 
+    private val installLogLock = Any()
+    private val installLogBuffer = StringBuilder()
+
+    private fun resetInstallLog() {
+        synchronized(installLogLock) {
+            installLogBuffer.setLength(0)
+            try {
+                DebianPaths.installLog.writeText("", Charsets.UTF_8)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun appendInstallLog(text: String) {
-        try {
-            val current = DebianPaths.installLog.takeIf { it.isFile }?.readText().orEmpty()
-            val next = (current + text).takeLast(MAX_LOG)
-            DebianPaths.installLog.writeText(next, Charsets.UTF_8)
-        } catch (_: Throwable) {
+        if (text.isEmpty()) return
+        synchronized(installLogLock) {
+            try {
+                installLogBuffer.append(text)
+                val file = DebianPaths.installLog
+                if (installLogBuffer.length <= MAX_LOG) {
+                    file.appendText(text, Charsets.UTF_8)
+                } else {
+                    installLogBuffer.delete(0, installLogBuffer.length - MAX_LOG)
+                    file.writeText(installLogBuffer.toString(), Charsets.UTF_8)
+                }
+            } catch (_: Throwable) {
+            }
         }
     }
 

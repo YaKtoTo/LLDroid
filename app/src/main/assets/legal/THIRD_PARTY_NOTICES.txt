@@ -1070,6 +1070,8 @@ assets and staged into the app's private library directory at runtime:
   bzip2 1.0.8            BSD-like                 https://sourceware.org/bzip2/
   libandroid-support 29  Apache-2.0               https://github.com/termux/libandroid-support
   libandroid-shmem 0.7   BSD-3-Clause             https://github.com/termux/libandroid-shmem
+  libargp 1.5.0-1        LGPL-2.1                https://github.com/termux/termux-packages/tree/master/packages/argp
+  libpcre2 10.49         BSD-3-Clause             https://github.com/PCRE2Project/pcre2
 
 LLDroid redistributes these libraries under the option compatible with
 GPL-2.0. The GPL-2.0 text is above (PRoot section), the Apache-2.0 text is in

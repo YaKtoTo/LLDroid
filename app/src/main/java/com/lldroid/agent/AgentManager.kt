@@ -90,10 +90,13 @@ class AgentManager(private val context: Context) {
             }
         }
         if (userIdx < 0) return
-        val task = AgentSession.messages[userIdx].plainText()
+        val userMsg = AgentSession.messages[userIdx]
+        val task = userMsg.plainText()
         if (task.isBlank()) return
+        val attachments = userMsg.parts.filterIsInstance<ChatPart.AttachmentPart>()
+            .map { it.attachment }
         AgentSession.truncateFrom(userIdx)
-        runTask(task, AgentSession.historyForLlm())
+        runTask(task, AgentSession.historyForLlm(), attachments)
     }
 
     /** Запускает первое сообщение из очереди, если run сейчас не идёт. */

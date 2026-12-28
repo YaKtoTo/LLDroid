@@ -60,6 +60,26 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _hmac_hex(key: str, message: str) -> str:
+    return hmac.new(key.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _hello_message(nonce: str, device_id: str) -> str:
+    return f"lacp-hello:{nonce}:{device_id}"
+
+
+def _authenticated_message(
+    nonce: str,
+    device_id: str,
+    expires_at: str,
+    scopes: Sequence[str],
+) -> str:
+    return (
+        f"lacp-authenticated:{nonce}:{device_id}:{expires_at}:"
+        + ",".join(sorted(scopes))
+    )
+
+
 def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=UTC).isoformat().replace("+00:00", "Z")
 
@@ -229,18 +249,28 @@ class TokenStore:
         presented_hash = _hash_token(token)
         current_hash = str(record.get("token_hash", ""))
         pending_hash = str(record.get("pending_token_hash", ""))
+        now = time.time()
+        pending_promoted = False
         if current_hash and hmac.compare_digest(current_hash, presented_hash):
             pass
         elif pending_hash and hmac.compare_digest(pending_hash, presented_hash):
-            expires_at = float(record.get("pending_expires_at", 0))
-            if expires_at <= time.time():
+            pending_expires = float(record.get("pending_expires_at", 0))
+            pending_device_id = str(record.get("pending_device_id", ""))
+            # Validate every field before touching the on-disk store: a failed
+            # attempt with the wrong device id must not poison pending/current tokens.
+            if pending_expires <= now:
                 raise ConnectorError("UNAUTHORIZED", "Authentication failed")
-            record.update(
+            if not pending_device_id or not hmac.compare_digest(
+                pending_device_id, device_id,
+            ):
+                raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+            candidate = dict(record)
+            candidate.update(
                 {
-                    "device_id": str(record.get("pending_device_id", device_id)),
+                    "device_id": pending_device_id,
                     "token_hash": pending_hash,
                     "scopes": record.get("pending_scopes", list(TOKEN_SCOPES)),
-                    "expires_at": expires_at,
+                    "expires_at": pending_expires,
                     "ttl_seconds": record.get("pending_ttl_seconds", TOKEN_TTL_SECONDS),
                     "url": record.get("pending_url", ""),
                 },
@@ -253,23 +283,131 @@ class TokenStore:
                 "pending_url",
                 "pending_device_id",
             ):
-                record.pop(key, None)
-            self._write(record)
+                candidate.pop(key, None)
+            record = candidate
+            pending_promoted = True
         else:
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
-        if not hmac.compare_digest(str(record.get("device_id", "")), device_id):
+        if not pending_promoted and not hmac.compare_digest(
+            str(record.get("device_id", "")), device_id,
+        ):
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
         record.setdefault("scopes", list(TOKEN_SCOPES))
         record.setdefault("ttl_seconds", TOKEN_TTL_SECONDS)
         expires_at = float(record.get("expires_at", 0))
-        now = time.time()
         if expires_at <= now:
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
         ttl = int(record.get("ttl_seconds", TOKEN_TTL_SECONDS))
+        changed = pending_promoted
         if renew and expires_at - now < min(TOKEN_RENEW_WINDOW, ttl // 2):
             record["expires_at"] = now + ttl
+            changed = True
+        if changed:
             self._write(record)
         return _record_public(record)
+
+    def clear_pending(self) -> None:
+        record = self.load()
+        changed = False
+        for key in (
+            "pending_token_hash",
+            "pending_expires_at",
+            "pending_scopes",
+            "pending_ttl_seconds",
+            "pending_url",
+            "pending_device_id",
+        ):
+            if key in record:
+                record.pop(key, None)
+                changed = True
+        if changed:
+            self._write(record)
+
+    def current_key(self) -> str:
+        """Token-hash verifier key for the active token, or raise."""
+        record = self.load()
+        key = str(record.get("token_hash", ""))
+        if not key:
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        return key
+
+    def verify_proof(
+        self,
+        proof: str,
+        message: str,
+        device_id: str,
+        *,
+        renew: bool = True,
+    ) -> tuple[dict[str, Any], str]:
+        """Verify HMAC(secret_key, message) for current or pending token.
+
+        The host stores only token hashes; the device derives the HMAC key by
+        hashing its token, so the plaintext token never leaves the device.
+        Returns the public record and the verifier key used.
+        """
+        record = self.load()
+        now = time.time()
+        current_hash = str(record.get("token_hash", ""))
+        pending_hash = str(record.get("pending_token_hash", ""))
+        matched_kind: str | None = None
+        verifier_key = ""
+        if current_hash and hmac.compare_digest(proof, _hmac_hex(current_hash, message)):
+            matched_kind = "current"
+            verifier_key = current_hash
+        elif pending_hash and hmac.compare_digest(
+            proof, _hmac_hex(pending_hash, message),
+        ):
+            matched_kind = "pending"
+            verifier_key = pending_hash
+        if matched_kind is None:
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        if matched_kind == "current":
+            if not hmac.compare_digest(str(record.get("device_id", "")), device_id):
+                raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        else:
+            pending_expires = float(record.get("pending_expires_at", 0))
+            pending_device_id = str(record.get("pending_device_id", ""))
+            if pending_expires <= now:
+                raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+            if not pending_device_id or not hmac.compare_digest(
+                pending_device_id, device_id,
+            ):
+                raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+            record = dict(record)
+            record.update(
+                {
+                    "device_id": pending_device_id,
+                    "token_hash": pending_hash,
+                    "scopes": record.get("pending_scopes", list(TOKEN_SCOPES)),
+                    "expires_at": pending_expires,
+                    "ttl_seconds": record.get(
+                        "pending_ttl_seconds", TOKEN_TTL_SECONDS,
+                    ),
+                    "url": record.get("pending_url", ""),
+                },
+            )
+            for key in (
+                "pending_token_hash",
+                "pending_expires_at",
+                "pending_scopes",
+                "pending_ttl_seconds",
+                "pending_url",
+                "pending_device_id",
+            ):
+                record.pop(key, None)
+        record.setdefault("scopes", list(TOKEN_SCOPES))
+        record.setdefault("ttl_seconds", TOKEN_TTL_SECONDS)
+        expires_at = float(record.get("expires_at", 0))
+        if expires_at <= now:
+            raise ConnectorError("UNAUTHORIZED", "Authentication failed")
+        ttl = int(record.get("ttl_seconds", TOKEN_TTL_SECONDS))
+        changed = matched_kind == "pending"
+        if renew and expires_at - now < min(TOKEN_RENEW_WINDOW, ttl // 2):
+            record["expires_at"] = now + ttl
+            changed = True
+        if changed:
+            self._write(record)
+        return _record_public(record), verifier_key
 
     def rotate(
         self,
@@ -435,14 +573,18 @@ class DeviceSession:
         auth = result.get("auth") or {}
         if not isinstance(auth, dict):
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
-        code = str(auth.get("pairingCode", ""))
-        presented = str(auth.get("deviceToken", ""))
+        code_proof = str(auth.get("pairingCodeProof", ""))
+        token_proof = str(auth.get("deviceTokenProof", ""))
+        hello_msg = _hello_message(nonce, device_id)
         token_value: str | None = None
         record: dict[str, Any] | None = None
+        verifier_key = ""
         pairing = bool(
             pairing_code
-            and code
-            and hmac.compare_digest(code, pairing_code)
+            and code_proof
+            and hmac.compare_digest(
+                code_proof, _hmac_hex(pairing_code, hello_msg),
+            )
         )
         if pairing:
             token_value, record = self._store.make_token(
@@ -451,10 +593,13 @@ class DeviceSession:
                 scopes=self._scopes,
                 ttl=self._token_ttl_seconds,
             )
-        elif presented:
+            verifier_key = str(pairing_code)
+        elif token_proof:
             # Renew the expiry before sending it so the device receives the new
             # value; only the TTL changes here, not the token hash.
-            record = self._store.verify(presented, device_id, renew=True)
+            record, verifier_key = self._store.verify_proof(
+                token_proof, hello_msg, device_id, renew=True,
+            )
         if record is None:
             raise ConnectorError("UNAUTHORIZED", "Authentication failed")
         if token_value is not None:
@@ -470,6 +615,13 @@ class DeviceSession:
             "deviceId": device_id,
             "expiresAt": record["expiresAt"],
             "scopes": list(record["scopes"]),
+            "nonce": nonce,
+            "hostProof": _hmac_hex(
+                verifier_key,
+                _authenticated_message(
+                    nonce, device_id, str(record["expiresAt"]), record["scopes"],
+                ),
+            ),
         }
         if token_value is not None:
             params_out["deviceToken"] = token_value
@@ -479,6 +631,8 @@ class DeviceSession:
             timeout=5.0,
         )
         if not bool(ack.get("saved", False)):
+            if token_value is not None:
+                self._store.clear_pending()
             raise ConnectorError("UNAUTHORIZED", "Device did not confirm the token")
         if token_value is not None:
             self._store.save(
@@ -665,31 +819,50 @@ class DeviceSession:
                     continue
                 if not isinstance(message, dict):
                     continue
-                request_id = message.get("id")
-                key = str(request_id) if request_id is not None else None
-                if key is not None and key in self._pending:
-                    future = self._pending[key]
-                    if future.done():
-                        continue
-                    if "error" in message:
-                        future.set_exception(self._parse_error(message["error"]))
-                    else:
-                        future.set_result(dict(message.get("result") or {}))
+                try:
+                    await self._handle_frame(message)
+                except Exception:
+                    # One malformed frame must never kill the reader for the
+                    # whole live session.
                     continue
-                if message.get("method"):
-                    event = Event.from_dict(message)
-                    await self._events.put(event)
-                    if self._handler_task is not None:
-                        # A slow handler must not block the reader; overflow is
-                        # dropped for the handler but remains in next_event.
-                        with contextlib.suppress(asyncio.QueueFull):
-                            self._handler_queue.put_nowait(event)
         except ConnectionClosed:
             pass
         finally:
             self._closed = True
             self._fail_pending()
             self._handler_stop.set()
+
+    async def _handle_frame(self, message: dict[str, Any]) -> None:
+        request_id = message.get("id")
+        key = str(request_id) if request_id is not None else None
+        if key is not None and key in self._pending:
+            future = self._pending[key]
+            if future.done():
+                return
+            if "error" in message:
+                future.set_exception(self._parse_error(message["error"]))
+                return
+            result = message.get("result")
+            if result is None:
+                result = {}
+            if not isinstance(result, dict):
+                future.set_exception(
+                    ConnectorError("INTERNAL", "Malformed response"),
+                )
+                return
+            future.set_result(dict(result))
+            return
+        if message.get("method"):
+            params = message.get("params")
+            if params is not None and not isinstance(params, dict):
+                return
+            event = Event.from_dict(message)
+            await self._events.put(event)
+            if self._handler_task is not None:
+                # A slow handler must not block the reader; overflow is
+                # dropped for the handler but remains in next_event.
+                with contextlib.suppress(asyncio.QueueFull):
+                    self._handler_queue.put_nowait(event)
 
     def _fail_pending(self) -> None:
         error = ConnectorError(
@@ -706,15 +879,30 @@ class DeviceSession:
     def _parse_error(error: Any) -> ConnectorError:
         if not isinstance(error, dict):
             return ConnectorError("INTERNAL", "Malformed error")
-        data = error.get("data") or {}
-        code = str(data.get("code") or "INTERNAL")
+        raw_data = error.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        raw_rpc_code = error.get("code", -32603)
+        try:
+            rpc_code = int(raw_rpc_code)
+        except (TypeError, ValueError):
+            rpc_code = -32603
+        default_codes = {
+            -32700: "PARSE_ERROR",
+            -32600: "INVALID_REQUEST",
+            -32601: "METHOD_NOT_FOUND",
+            -32602: "INVALID_PARAMS",
+            -32603: "INTERNAL",
+        }
+        code = str(data.get("code") or default_codes.get(rpc_code, "INTERNAL"))
         message = str(error.get("message") or "Unknown error")
+        raw_details = data.get("details")
+        details = raw_details if isinstance(raw_details, dict) else {}
         return ConnectorError(
             code,
             message,
-            rpc_code=int(error.get("code", -32603)),
+            rpc_code=rpc_code,
             retryable=bool(data.get("retryable", False)),
-            details=dict(data.get("details") or {}),
+            details=details,
         )
 
     async def next_event(self, timeout: float | None = None) -> Event:
@@ -926,8 +1114,11 @@ class DeviceSession:
         )
         return bool(result.get("ok", False))
 
-    async def press_key(self, key: str) -> bool:
-        result = await self.request("input.key", {"key": key})
+    async def press_key(self, snapshot_id: int, key: str) -> bool:
+        result = await self.request(
+            "input.key",
+            {"snapshotId": snapshot_id, "key": key},
+        )
         return bool(result.get("ok", False))
 
     async def launch_app(self, snapshot_id: int, package: str) -> bool:
@@ -1108,11 +1299,23 @@ class ConnectorHost:
         if active is None or active.info is None:
             raise ConnectorError("BUSY", "No active device to rotate the token for")
         effective_scopes = tuple(scopes or active.scopes or self.scopes)
+        old_key = self.token_store.current_key()
         token, record = self.token_store.make_token(
             active.info.device_id,
             self.url,
             scopes=effective_scopes,
             ttl=self.token_ttl_seconds,
+        )
+        nonce = secrets.token_urlsafe(32)
+        # Persist as pending before the device stores it: if the ACK is lost,
+        # the device presents the new token on reconnection and verify() promotes it.
+        self.token_store.save_pending(
+            token,
+            active.info.device_id,
+            self.url,
+            scopes=record["scopes"],
+            expires_at=float(record["expires_at"]),
+            ttl_seconds=int(record["ttl_seconds"]),
         )
         ack = await active.request(
             "connector.authenticated",
@@ -1121,10 +1324,21 @@ class ConnectorHost:
                 "deviceToken": token,
                 "expiresAt": record["expiresAt"],
                 "scopes": list(record["scopes"]),
+                "nonce": nonce,
+                "hostProof": _hmac_hex(
+                    old_key,
+                    _authenticated_message(
+                        nonce,
+                        active.info.device_id,
+                        str(record["expiresAt"]),
+                        record["scopes"],
+                    ),
+                ),
             },
             timeout=5.0,
         )
         if not bool(ack.get("saved", False)):
+            self.token_store.clear_pending()
             raise ConnectorError("UNAUTHORIZED", "Device did not confirm the token")
         self.token_store.save(
             token,

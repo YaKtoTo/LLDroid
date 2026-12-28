@@ -402,6 +402,7 @@ class SubagentOrchestrator(
         @Volatile var scheduled: ScheduledFuture<*>? = null
     }
 
+    @Volatile private var closed = false
     private val sequence = AtomicInteger(0)
     private val runningCount = AtomicInteger(0)
     private val sessions = ConcurrentHashMap<String, SessionState>()
@@ -446,6 +447,17 @@ class SubagentOrchestrator(
             else -> parentId
         }
         val parentState = effectiveParentId?.let { sessions[it] }
+        // Внешний parentId (например, id чата) — это корневой родитель с depth=0.
+        // Завершённый/терминальный родитель-сабагент не должен принимать детей.
+        if (parentState != null && parentState.terminal != null) {
+            throw SubagentException(
+                SubagentError(
+                    SubagentErrorCodes.INVALID_PARENT,
+                    "Parent subagent '$effectiveParentId' has already finished",
+                    "Omit parentId or pass a running parent session id",
+                ),
+            )
+        }
         val depth = if (parentState != null) parentState.depth + 1 else 0
         if (depth > config.maxDepth) {
             throw SubagentException(
@@ -559,34 +571,52 @@ class SubagentOrchestrator(
         synchronized(state.lock) {
             state.terminal?.let { return it }
             if (!state.started) {
-                var acquired = false
-                while (true) {
-                    val cur = runningCount.get()
-                    if (cur >= config.maxParallel) break
-                    if (runningCount.compareAndSet(cur, cur + 1)) {
-                        acquired = true
-                        break
-                    }
-                }
-                if (!acquired) {
+                if (closed) {
                     rejected = SubagentError(
-                        SubagentErrorCodes.MAX_PARALLEL,
-                        "Parallel subagent limit ${config.maxParallel} reached",
-                        "Wait for a running subagent to finish or raise maxParallel",
-                        retryable = true,
+                        SubagentErrorCodes.RUNNER_ERROR,
+                        "Subagent runner is closed",
+                        "Create a new SubagentOrchestrator",
                     )
                 } else {
-                    state.started = true
-                    state.runningCounted = true
-                    state.status = SubagentStatus.RUNNING
-                    state.startedAt = clock()
-                    val delay = state.spec.timeoutMs.coerceAtLeast(1L)
-                    state.scheduled = scheduler.schedule(
-                        { onTimeout(state) },
-                        delay,
-                        TimeUnit.MILLISECONDS,
-                    )
-                    workers.execute { runWorker(state) }
+                    var acquired = false
+                    while (true) {
+                        val cur = runningCount.get()
+                        if (cur >= config.maxParallel) break
+                        if (runningCount.compareAndSet(cur, cur + 1)) {
+                            acquired = true
+                            break
+                        }
+                    }
+                    if (!acquired) {
+                        rejected = SubagentError(
+                            SubagentErrorCodes.MAX_PARALLEL,
+                            "Parallel subagent limit ${config.maxParallel} reached",
+                            "Wait for a running subagent to finish or raise maxParallel",
+                            retryable = true,
+                        )
+                    } else {
+                        state.started = true
+                        state.runningCounted = true
+                        state.status = SubagentStatus.RUNNING
+                        state.startedAt = clock()
+                        val delay = state.spec.timeoutMs.coerceAtLeast(1L)
+                        try {
+                            state.scheduled = scheduler.schedule(
+                                { onTimeout(state) },
+                                delay,
+                                TimeUnit.MILLISECONDS,
+                            )
+                            workers.execute { runWorker(state) }
+                        } catch (e: java.util.concurrent.RejectedExecutionException) {
+                            state.scheduled?.cancel(false)
+                            state.scheduled = null
+                            rejected = SubagentError(
+                                SubagentErrorCodes.RUNNER_ERROR,
+                                "Subagent worker pool rejected the task: ${e.message ?: "closed"}",
+                                "Create a new SubagentOrchestrator",
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1026,6 +1056,7 @@ class SubagentOrchestrator(
     )
 
     override fun close() {
+        closed = true
         scheduler.shutdownNow()
         workers.shutdownNow()
     }

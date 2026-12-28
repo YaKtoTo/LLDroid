@@ -49,7 +49,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -208,11 +210,13 @@ fun V4SettingsScreen(
                     V4Row(
                         icon = V4Icons.Layers,
                         title = AppText.t("Память"),
-                        subtitle = "$memoryCount " + AppText.pluralRu(
+                        subtitle = v4CountLabel(
                             memoryCount,
-                            "факт",
-                            "факта",
-                            "фактов",
+                            ruOne = "факт",
+                            ruFew = "факта",
+                            ruMany = "фактов",
+                            enOne = "fact",
+                            enMany = "facts",
                         ),
                         onClick = { onOpen(V4Screen.MEMORY) },
                         chevron = true,
@@ -306,9 +310,19 @@ fun V4ApiScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var providers by remember { mutableStateOf(SettingsManager.providers()) }
-    var provider by remember { mutableStateOf(SettingsManager.activeProvider()) }
-    var keyInput by remember(provider.id) { mutableStateOf(SettingsManager.apiKey(provider)) }
-    var modelInput by remember(provider.id) { mutableStateOf(SettingsManager.model(provider)) }
+    var selectedId by rememberSaveable {
+        mutableStateOf(SettingsManager.activeProvider().id)
+    }
+    val provider = providers.firstOrNull { it.id == selectedId }
+        ?: providers.firstOrNull()
+        ?: SettingsManager.activeProvider()
+    var savedProviderId by remember { mutableStateOf(SettingsManager.providerId) }
+    var keyInput by remember(provider.id) {
+        mutableStateOf(SettingsManager.apiKey(provider))
+    }
+    var modelInput by rememberSaveable(provider.id) {
+        mutableStateOf(SettingsManager.model(provider))
+    }
     var savedKey by remember(provider.id) { mutableStateOf(SettingsManager.apiKey(provider)) }
     var savedModel by remember(provider.id) { mutableStateOf(SettingsManager.model(provider)) }
     var modelOptions by remember(provider.id) {
@@ -322,12 +336,13 @@ fun V4ApiScreen(onBack: () -> Unit) {
     var modelMenu by remember { mutableStateOf(false) }
 
     fun selectProvider(next: ProviderConfig) {
-        provider = next
-        SettingsManager.providerId = next.id
+        // Только локальный выбор: активный провайдер в prefs меняется
+        // лишь по кнопке «Сохранить» (BUG-XC-001).
+        selectedId = next.id
         keyInput = SettingsManager.apiKey(next)
         modelInput = SettingsManager.model(next)
-        savedKey = keyInput
-        savedModel = modelInput
+        savedKey = SettingsManager.apiKey(next)
+        savedModel = SettingsManager.model(next)
         modelOptions = SettingsManager.models(next.id)
         modelsError = null
         modelMenu = false
@@ -390,7 +405,12 @@ fun V4ApiScreen(onBack: () -> Unit) {
     }
 
     val effectiveModel = modelInput.trim()
-    val changed = keyInput.trim() != savedKey || effectiveModel != savedModel
+    val changed = provider.id != savedProviderId ||
+        keyInput.trim() != savedKey ||
+        effectiveModel != savedModel
+    val keyCorrupted = remember(provider.id, savedKey) {
+        SettingsManager.isApiKeyCorrupted(provider.id)
+    }
     val hapticView = LocalView.current
 
     V4Page(
@@ -401,8 +421,10 @@ fun V4ApiScreen(onBack: () -> Unit) {
                 text = AppText.t("Сохранить"),
                 enabled = changed,
                 onClick = {
+                    SettingsManager.providerId = provider.id
                     SettingsManager.setApiKey(provider, keyInput)
                     SettingsManager.setModel(provider, modelInput)
+                    savedProviderId = SettingsManager.providerId
                     savedKey = SettingsManager.apiKey(provider)
                     savedModel = SettingsManager.model(provider)
                     keyInput = savedKey
@@ -560,10 +582,14 @@ fun V4ApiScreen(onBack: () -> Unit) {
                 )
                 V4Caption(AppText.t("Ключ хранится только на устройстве."))
                 V4Caption(
-                    if (savedKey.isBlank()) {
-                        AppText.t("Ключ не задан")
-                    } else {
-                        AppText.t("Ключ сохранён")
+                    when {
+                        keyCorrupted -> if (AppText.isRu) {
+                            "Сохранённый ключ повреждён — введите ключ заново"
+                        } else {
+                            "Stored key is damaged — enter it again"
+                        }
+                        savedKey.isBlank() -> AppText.t("Ключ не задан")
+                        else -> AppText.t("Ключ сохранён")
                     },
                 )
             }
@@ -577,6 +603,7 @@ fun V4ApiScreen(onBack: () -> Unit) {
             onSaved = { config ->
                 providers = SettingsManager.providers()
                 SettingsManager.markModelsStale(config.id)
+                savedProviderId = SettingsManager.providerId
                 selectProvider(config)
                 modelOptions = SettingsManager.models(config.id)
                 providerDialog = false
@@ -595,6 +622,7 @@ fun V4ApiScreen(onBack: () -> Unit) {
             onConfirm = {
                 SettingsManager.removeCustomProvider(target.id)
                 providers = SettingsManager.providers()
+                savedProviderId = SettingsManager.providerId
                 selectProvider(SettingsManager.activeProvider())
                 deleteProvider = null
             },
@@ -625,10 +653,10 @@ fun V4WebSearchScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var provider by remember { mutableStateOf(SettingsManager.searchProvider) }
     var endpoint by remember(provider) { mutableStateOf(SettingsManager.searchEndpoint) }
-    var apiKey by remember(provider) { mutableStateOf(SettingsManager.searchApiKey) }
+    var apiKey by remember(provider) { mutableStateOf(SettingsManager.searchApiKey(provider)) }
     var savedProvider by remember { mutableStateOf(SettingsManager.searchProvider) }
     var savedEndpoint by remember { mutableStateOf(SettingsManager.searchEndpoint) }
-    var savedKey by remember { mutableStateOf(SettingsManager.searchApiKey) }
+    var savedKey by remember { mutableStateOf(SettingsManager.searchApiKey(savedProvider)) }
     val view = LocalView.current
     var allowLocalWeb by remember { mutableStateOf(SettingsManager.allowLocalWeb) }
 
@@ -652,10 +680,10 @@ fun V4WebSearchScreen(onBack: () -> Unit) {
                 onClick = {
                     SettingsManager.searchProvider = provider
                     SettingsManager.searchEndpoint = endpoint
-                    SettingsManager.searchApiKey = apiKey
+                    SettingsManager.setSearchApiKey(provider, apiKey)
                     savedProvider = SettingsManager.searchProvider
                     savedEndpoint = SettingsManager.searchEndpoint
-                    savedKey = SettingsManager.searchApiKey
+                    savedKey = SettingsManager.searchApiKey(provider)
                     Toast.makeText(context, AppText.t("Сохранено"), Toast.LENGTH_SHORT).show()
                 },
             )
@@ -1107,7 +1135,11 @@ fun V4ShellRightsScreen(onBack: () -> Unit) {
                     V4SwitchRow(
                         icon = V4Icons.Shield,
                         title = "Shizuku",
-                        subtitle = "Shell-права ADB без root · " + AppText.t(shizukuStatus),
+                        subtitle = (if (AppText.isRu) {
+                            "Shell-права ADB без root"
+                        } else {
+                            "ADB shell privileges without root"
+                        }) + " · " + AppText.t(shizukuStatus),
                         checked = useShizuku && shizukuOk,
                         enabled = shizukuOk,
                         onCheckedChange = {
@@ -1416,13 +1448,18 @@ private fun android.content.Context.readV4LegalAsset(name: String): String =
 fun V4LicensesScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val texts = remember {
-        runCatching {
-            Triple(
-                context.readV4LegalAsset("LICENSE"),
-                context.readV4LegalAsset("NOTICE"),
-                context.readV4LegalAsset("THIRD_PARTY_NOTICES.txt"),
-            )
+    var texts by remember {
+        mutableStateOf<Result<Triple<String, String, String>>?>(null)
+    }
+    LaunchedEffect(Unit) {
+        texts = withContext(Dispatchers.IO) {
+            runCatching {
+                Triple(
+                    context.readV4LegalAsset("LICENSE"),
+                    context.readV4LegalAsset("NOTICE"),
+                    context.readV4LegalAsset("THIRD_PARTY_NOTICES.txt"),
+                )
+            }
         }
     }
     var opened by remember { mutableStateOf<V4LegalDocument?>(null) }
@@ -1473,7 +1510,12 @@ fun V4LicensesScreen(onBack: () -> Unit) {
                 color = V4Colors.OnVar,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
-            texts.onSuccess { value ->
+            val loaded = texts
+            if (loaded == null) {
+                V4Caption(AppText.t("Загрузка…"))
+                return@Column
+            }
+            loaded.onSuccess { value ->
                 val documents = listOf(
                     V4LegalDocument(
                         title = AppText.t("Лицензия LLDroid"),
@@ -1522,11 +1564,36 @@ fun V4TerminalScreen(onBack: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val scroll = rememberScrollState()
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    var stickToBottom by remember(session?.id) { mutableStateOf(true) }
+    var programmaticScroll by remember { mutableStateOf(false) }
 
-    LaunchedEffect(session?.text, session?.running) {
-        if (session?.running == true) {
+    LaunchedEffect(session?.id) {
+        stickToBottom = true
+        androidx.compose.runtime.withFrameNanos { }
+        programmaticScroll = true
+        try {
             scroll.scrollTo(scroll.maxValue)
+        } finally {
+            programmaticScroll = false
         }
+    }
+    LaunchedEffect(session?.text, session?.running) {
+        if (!stickToBottom) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        programmaticScroll = true
+        try {
+            scroll.scrollTo(scroll.maxValue)
+        } finally {
+            programmaticScroll = false
+        }
+    }
+    LaunchedEffect(session?.id) {
+        snapshotFlow { Triple(scroll.isScrollInProgress, scroll.value, scroll.maxValue) }
+            .collect { (scrolling, value, max) ->
+                if (scrolling && !programmaticScroll) {
+                    stickToBottom = max == 0 || max - value <= 16
+                }
+            }
     }
 
     Box(
@@ -1656,8 +1723,12 @@ fun V4ChatsScreen(
         AgentSession.init(ctx)
         AgentSession.refreshChatsNow()
     }
-    LaunchedEffect(chats) {
-        val snapshot = chats.take(60)
+    val searching = query.trim().isNotEmpty()
+    LaunchedEffect(chats, searching) {
+        val sorted = chats.sortedByDescending { it.updatedAt }
+        // В обычном списке достаточно последних 60; при поиске по тексту
+        // подгружаем превью всех чатов, чтобы старые тоже находились.
+        val snapshot = if (searching) sorted else sorted.take(60)
         previews = withContext(Dispatchers.IO) {
             snapshot.associate { meta ->
                 val preview = runCatching {

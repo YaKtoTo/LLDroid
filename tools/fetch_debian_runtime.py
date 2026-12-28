@@ -288,6 +288,37 @@ def elf_dynamic(data: bytes) -> tuple[list[str], str | None, list[int]]:
     return needed, soname, aligns
 
 
+def _manifest_pins() -> dict[str, set[tuple[str, str]]]:
+    """Pinned (version, SHA256) from the checked-in manifest, if present."""
+    if not MANIFEST.is_file():
+        return {}
+    try:
+        data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    pins: dict[str, set[tuple[str, str]]] = {}
+    for target in data.get("qemu", {}).get("targets", []):
+        for package in target.get("packages", []):
+            name = package.get("name")
+            version = package.get("version")
+            digest = package.get("sha256")
+            if isinstance(name, str) and isinstance(version, str) and isinstance(digest, str):
+                pins.setdefault(name, set()).add((version, digest))
+    return pins
+
+
+_MANIFEST_PINS = _manifest_pins()
+
+
+def _verify_pin(name: str, fields: dict[str, str]) -> None:
+    pinned = _MANIFEST_PINS.get(name)
+    if pinned and (fields.get("Version"), fields.get("SHA256")) not in pinned:
+        raise SystemExit(
+            f"{name}: package {fields.get('Version')} ({fields.get('SHA256')}) "
+            "is not pinned in tools/debian-runtime.json; refresh the manifest explicitly"
+        )
+
+
 def load_termux_libs(
     packages: list[str], index: dict[str, dict[str, str]]
 ) -> tuple[dict[str, bytes], dict[str, bytes], dict[str, str], list[dict[str, str]]]:
@@ -301,6 +332,7 @@ def load_termux_libs(
     provenance: list[dict[str, str]] = []
     for package in packages:
         fields = index[package]
+        _verify_pin(package, fields)
         url = "https://packages.termux.dev/apt/termux-main/" + fields["Filename"]
         deb = download(url, CACHE / Path(fields["Filename"]).name)
         actual = sha256(deb)
@@ -343,6 +375,7 @@ def resolve_qemu_files(
     packages = package_closure(index, [root])
     by_soname, by_name, owner, provenance = load_termux_libs(packages, index)
     # The emulator executable itself.
+    _verify_pin(root, index[root])
     deb_url = "https://packages.termux.dev/apt/termux-main/" + index[root]["Filename"]
     deb = download(deb_url, CACHE / Path(index[root]["Filename"]).name)
     if sha256(deb) != index[root].get("SHA256"):

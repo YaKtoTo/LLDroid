@@ -1,5 +1,9 @@
 package com.lldroid.agent.connector
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -126,24 +130,42 @@ object ConnectorShell {
                 }
             }
             "getprop" -> {
-                val prop = argv.getOrNull(1).orEmpty()
+                if (argv.size != 2) {
+                    throw invalid("getprop requires exactly one property name")
+                }
+                val prop = argv[1]
+                if (prop.isBlank() || prop.startsWith("-")) {
+                    throw invalid("getprop requires exactly one property name")
+                }
                 if (GETPROP_DENIED_PREFIXES.any { prop.startsWith(it) }) {
                     throw forbidden("Property is not allowed: $prop")
                 }
             }
             "logcat" -> {
-                val hasDump = argv.drop(1).any { it == "-d" || it == "-t" || it.startsWith("-t") }
+                val args = argv.drop(1)
+                val hasDump = args.any { it == "-d" || it == "-t" || it.startsWith("-t") }
                 if (!hasDump) throw invalid("logcat requires -d or -t")
+                for (arg in args) {
+                    // Пишущие/очищающие опции logcat: -f (файл), -c (clear),
+                    // -r (rotate), -n (count), -G (set size). Длинные --regex
+                    // и т.п. не трогаем.
+                    if (arg.startsWith("-") && !arg.startsWith("--")) {
+                        val flags = arg.substring(1)
+                        if (flags.any { it in "fcrnG" }) {
+                            throw forbidden("logcat option is not allowed: $arg")
+                        }
+                    }
+                }
             }
         }
     }
 
-    fun exec(
+    suspend fun exec(
         workDir: File,
         argv: List<String>,
         timeoutMs: Long,
         maxChars: Int = 16000,
-    ): Result {
+    ): Result = withContext(Dispatchers.IO) {
         val proc = ProcessBuilder(argv)
             .directory(workDir)
             .redirectErrorStream(false)
@@ -153,52 +175,84 @@ object ConnectorShell {
         var outTruncated = false
         var errTruncated = false
 
-        fun drain(stream: java.io.InputStream, sb: StringBuilder, mark: (Boolean) -> Unit): Thread =
-            Thread {
-                try {
-                    stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
-                        synchronized(sb) {
-                            if (sb.length < maxChars) {
-                                sb.appendLine(line)
-                                if (sb.length >= maxChars) mark(true)
-                            } else {
-                                mark(true)
-                            }
+        fun drain(
+            stream: java.io.InputStream,
+            sb: StringBuilder,
+            mark: () -> Unit,
+        ): Thread = Thread {
+            try {
+                stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
+                    synchronized(sb) {
+                        if (sb.length < maxChars) {
+                            sb.appendLine(line)
+                            if (sb.length > maxChars) mark()
+                        } else {
+                            mark()
                         }
                     }
-                } catch (_: Exception) {
-                } finally {
-                    try { stream.close() } catch (_: Exception) {}
                 }
+            } catch (_: Exception) {
+            } finally {
+                try { stream.close() } catch (_: Exception) {}
             }
+        }
 
-        val t1 = drain(proc.inputStream, out) { outTruncated = it }
-        val t2 = drain(proc.errorStream, err) { errTruncated = it }
+        val t1 = drain(proc.inputStream, out) { outTruncated = true }
+        val t2 = drain(proc.errorStream, err) { errTruncated = true }
         t1.start()
         t2.start()
-        if (!proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-            proc.destroyForcibly()
+        var timedOut = false
+        try {
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(0L))
+            while (true) {
+                if (!isActive) {
+                    throw CancellationException("Shell command cancelled")
+                }
+                val remaining = deadlineNanos - System.nanoTime()
+                if (remaining <= 0L) {
+                    timedOut = true
+                    break
+                }
+                val sliceMs = minOf(TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1L), 50L)
+                if (proc.waitFor(sliceMs, TimeUnit.MILLISECONDS)) break
+            }
+        } finally {
+            if (proc.isAlive) {
+                proc.destroyForcibly()
+                try {
+                    proc.waitFor(2000, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
+        if (timedOut) {
             try { proc.inputStream.close() } catch (_: Exception) {}
             try { proc.errorStream.close() } catch (_: Exception) {}
             t1.join(2000)
             t2.join(2000)
             val note = "timed out after ${timeoutMs}ms"
-            return Result(
-                out.toString().take(maxChars),
-                (err.toString().trim() + "\n" + note).trim(),
-                124,
-                outTruncated,
-                true,
+            val rawOut = synchronized(out) { out.toString() }
+            val rawErr = synchronized(err) { err.toString() }
+            val fullErr = (rawErr.trim() + "\n" + note).trim()
+            return@withContext Result(
+                stdout = rawOut.take(maxChars),
+                stderr = fullErr.take(maxChars),
+                exitCode = 124,
+                stdoutTruncated = outTruncated || rawOut.length > maxChars,
+                stderrTruncated = errTruncated || fullErr.length > maxChars,
             )
         }
         t1.join()
         t2.join()
-        return Result(
-            out.toString().take(maxChars),
-            err.toString().take(maxChars),
-            proc.exitValue(),
-            outTruncated,
-            errTruncated,
+        val rawOut = synchronized(out) { out.toString() }
+        val rawErr = synchronized(err) { err.toString() }
+        Result(
+            stdout = rawOut.take(maxChars),
+            stderr = rawErr.take(maxChars),
+            exitCode = proc.exitValue(),
+            stdoutTruncated = outTruncated || rawOut.length > maxChars,
+            stderrTruncated = errTruncated || rawErr.length > maxChars,
         )
     }
 

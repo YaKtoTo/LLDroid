@@ -63,4 +63,27 @@ class TerminalBufferTest {
         assertEquals("ok", TerminalBuffer.sanitize("\u001b[32mok\u001b[0m"))
         assertFalse(TerminalBuffer.sanitize("").contains("\u001b"))
     }
+
+    @Test
+    fun crlfIsLineBreakNotCarriageReturn() {
+        val buffer = TerminalBuffer()
+        buffer.append("hello\r\nworld\r\n")
+        assertEquals("hello\nworld\n", buffer.text())
+    }
+
+    @Test
+    fun splitCrLfAcrossChunks() {
+        val buffer = TerminalBuffer()
+        buffer.append("hello\r")
+        buffer.append("\nworld")
+        assertEquals("hello\nworld", buffer.text())
+    }
+
+    @Test
+    fun longLineWithoutNewlineKeepsTail() {
+        val buffer = TerminalBuffer(maxChars = 10)
+        buffer.append("a".repeat(50))
+        assertTrue(buffer.truncated)
+        assertEquals("a".repeat(10), buffer.text())
+    }
 }

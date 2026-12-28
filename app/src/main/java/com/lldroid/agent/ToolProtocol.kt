@@ -75,6 +75,17 @@ internal object ToolProtocol {
         retryable: Boolean = false,
     ): String = errorMessage(Failure(code, reason, hint, retryable))
 
+    /** commands может прийти как JSONArray или строкой с JSON-массивом. */
+    internal fun commandsArray(params: JSONObject): JSONArray? {
+        params.optJSONArray("commands")?.let { return it }
+        val raw = params.opt("commands") as? String ?: return null
+        return try {
+            JSONArray(raw.trim())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun validateBatchStep(name: String, params: JSONObject): Failure? {
         if (name == "done" || name == "reply") {
             return Failure(
@@ -96,7 +107,12 @@ internal object ToolProtocol {
         }
         fun str(key: String): String = params.optString(key, "").trim()
         fun has(key: String): Boolean = params.has(key) && !params.isNull(key)
-        fun positive(key: String): Boolean = params.optDouble(key, 0.0) > 0.0
+        fun number(key: String): Boolean = when (val value = params.opt(key)) {
+            is Number -> value.toDouble().isFinite()
+            is String -> value.trim().toDoubleOrNull()?.isFinite() == true
+            else -> false
+        }
+        fun positive(key: String): Boolean = number(key) && params.optDouble(key, 0.0) > 0.0
         fun invalid(reason: String, hint: String): Failure =
             Failure("INVALID_PARAMS", "$name: $reason", hint)
 
@@ -104,18 +120,28 @@ internal object ToolProtocol {
             "tap" -> {
                 val locator = str("text").isNotBlank() || str("rid").isNotBlank() || has("node")
                 val coords = has("x") && has("y")
-                if (!locator && !coords) {
-                    invalid("missing target", "Pass node, text, rid, or both x and y.")
-                } else null
+                when {
+                    has("node") && !number("node") ->
+                        invalid("node must be a number", "Pass node as an integer index from the UI tree.")
+                    !locator && !coords ->
+                        invalid("missing target", "Pass node, text, rid, or both x and y.")
+                    coords && (!number("x") || !number("y")) ->
+                        invalid("x and y must be numbers", "Pass screen coordinates as integers.")
+                    else -> null
+                }
             }
             "swipe", "drag" -> {
                 if (!has("x1") || !has("y1") || !has("x2") || !has("y2")) {
                     invalid("missing coordinates", "Pass x1, y1, x2, y2 (screen pixels).")
+                } else if (!number("x1") || !number("y1") || !number("x2") || !number("y2")) {
+                    invalid("coordinates must be numbers", "Pass x1, y1, x2, y2 as screen pixels.")
                 } else null
             }
             "long_press" -> {
                 if (!has("x") || !has("y")) {
                     invalid("missing coordinates", "Pass x and y (screen pixels).")
+                } else if (!number("x") || !number("y")) {
+                    invalid("coordinates must be numbers", "Pass x and y as screen pixels.")
                 } else null
             }
             "input_text", "paste_text", "clipboard_set" -> {
@@ -155,7 +181,7 @@ internal object ToolProtocol {
                 } else null
             }
             "shell_parallel" -> {
-                val commands = params.optJSONArray("commands")
+                val commands = commandsArray(params)
                 if (commands == null || commands.length() == 0) {
                     invalid("missing commands", "Pass commands: an array of 1-5 command strings or {cmd:...} objects.")
                 } else if (commands.length() > 5) {
@@ -224,8 +250,18 @@ internal object ToolProtocol {
                 } else null
             }
             "request_permission" -> {
-                if (str("kind") !in setOf("files", "accessibility", "overlay", "notifications")) {
-                    invalid("unsupported kind '${str("kind")}'", "Use kind: files, accessibility, overlay or notifications.")
+                if (str("kind") !in setOf(
+                        "files",
+                        "accessibility",
+                        "overlay",
+                        "notifications",
+                        "write_settings",
+                    )
+                ) {
+                    invalid(
+                        "unsupported kind '${str("kind")}'",
+                        "Use kind: files, accessibility, overlay, notifications or write_settings.",
+                    )
                 } else null
             }
             "system" -> {
@@ -330,7 +366,7 @@ internal object ToolProtocol {
             "shell" -> listOf(params.optString("cmd"))
             "shell_session_send" -> listOf(params.optString("cmd"))
             "shell_parallel" -> {
-                val arr = params.optJSONArray("commands")
+                val arr = commandsArray(params)
                 val list = ArrayList<String>()
                 if (arr != null) {
                     for (i in 0 until minOf(arr.length(), 5)) {

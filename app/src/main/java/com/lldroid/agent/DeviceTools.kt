@@ -26,6 +26,7 @@ object DeviceTools {
     }
 
     fun clipboardSet(text: String): String {
+        if (text.isBlank()) return "ERROR: text is empty"
         val ctx = LldroidAccessibilityService.instance ?: return "ERROR: service unavailable"
         return try {
             val cm = ctx.getSystemService(ClipboardManager::class.java)
@@ -54,10 +55,12 @@ object DeviceTools {
                 }
             }
             "accessibility", "a11y" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            "overlay", "bubble" -> Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${ctx.packageName}"),
-            )
+            "overlay", "bubble" -> {
+                if (LldroidAccessibilityService.instance != null) {
+                    return "Accessibility service is running; overlay uses TYPE_ACCESSIBILITY_OVERLAY, no extra permission is needed."
+                }
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            }
             "write_settings", "brightness" -> Intent(
                 Settings.ACTION_MANAGE_WRITE_SETTINGS,
                 Uri.parse("package:${ctx.packageName}"),

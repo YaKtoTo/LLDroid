@@ -124,4 +124,67 @@ class ConnectorRedactionTest {
         assertEquals("hello", ConnectorRedaction.text(false, "hello"))
         assertEquals("", ConnectorRedaction.text(false, null))
     }
+
+    @Test
+    fun camelCaseViewIdsAreRedacted() {
+        assertTrue(
+            ConnectorRedaction.isSensitive(
+                ConnectorFieldHints(
+                    isEditable = true,
+                    inputType = number,
+                    viewId = "com.example:id/otpEditText",
+                ),
+            ),
+        )
+        assertTrue(
+            ConnectorRedaction.isSensitive(
+                ConnectorFieldHints(
+                    isEditable = true,
+                    viewId = "etPassword",
+                ),
+            ),
+        )
+        assertTrue(
+            ConnectorRedaction.isSensitive(
+                ConnectorFieldHints(
+                    isEditable = true,
+                    contentDescription = "OTPEditText",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun explicitOtpPhraseWinsOverBenignNumericPhrase() {
+        assertTrue(
+            ConnectorRedaction.isSensitive(
+                ConnectorFieldHints(
+                    isEditable = true,
+                    inputType = number,
+                    maxTextLength = -1,
+                    hintText = "Enter phone verification code",
+                ),
+            ),
+        )
+        assertTrue(
+            ConnectorRedaction.isSensitive(
+                ConnectorFieldHints(
+                    isEditable = true,
+                    inputType = number,
+                    maxTextLength = -1,
+                    hintText = "SMS code",
+                ),
+            ),
+        )
+        assertFalse(
+            ConnectorRedaction.isSensitive(
+                ConnectorFieldHints(
+                    isEditable = true,
+                    inputType = number,
+                    maxTextLength = 5,
+                    hintText = "ZIP code",
+                ),
+            ),
+        )
+    }
 }

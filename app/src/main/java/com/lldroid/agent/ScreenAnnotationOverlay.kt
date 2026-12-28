@@ -16,6 +16,7 @@ import android.view.WindowManager
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 /**
@@ -368,7 +369,9 @@ class ScreenAnnotationOverlay(
         val holder = arrayOfNulls<Any?>(1)
         val failure = arrayOfNulls<Throwable>(1)
         val latch = CountDownLatch(1)
-        val posted = handler.post {
+        val cancelled = AtomicBoolean(false)
+        val runnable = Runnable {
+            if (cancelled.get()) return@Runnable
             try {
                 holder[0] = block()
             } catch (t: Throwable) {
@@ -377,8 +380,11 @@ class ScreenAnnotationOverlay(
                 latch.countDown()
             }
         }
+        val posted = handler.post(runnable)
         if (!posted) throw IllegalStateException("main looper is not accepting tasks")
         if (!latch.await(3, TimeUnit.SECONDS)) {
+            cancelled.set(true)
+            handler.removeCallbacks(runnable)
             throw IllegalStateException("main thread did not respond in time")
         }
         failure[0]?.let { throw it }

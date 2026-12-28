@@ -22,6 +22,7 @@ object SettingsManager {
     private const val KEY_SEARCH_PROVIDER = "search_provider"
     private const val KEY_SEARCH_ENDPOINT = "search_endpoint"
     private const val KEY_SEARCH_API_KEY = "search_api_key"
+    private const val KEY_SEARCH_API_KEY_PREFIX = "search_api_key_"
     private const val KEY_CUSTOM_PROVIDERS = "custom_providers"
     private const val KEY_DEBIAN_SHELL_DEFAULT = "debian_shell_default"
     private const val KEY_DEBIAN_USE_PRIVILEGES = "debian_use_privileges"
@@ -50,6 +51,7 @@ object SettingsManager {
             prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             migrateLegacyApiKey()
             migrateKeysToEncrypted()
+            migrateSearchKeyToPerProvider()
             migrateDeepSeekModel()
             migrateBubbleClose()
         }
@@ -144,7 +146,9 @@ object SettingsManager {
         if (!isInitialized || model.isBlank()) return
         val key = reasoningOptionsKey(providerId, model)
         val editor = prefs.edit()
-        if (options == null) {
+        // Временный «unsupported» из кривого /models не должен навсегда
+        // перекрывать каталог models.dev и семейные эвристики.
+        if (options == null || !options.supported) {
             editor.remove(key)
         } else {
             editor.putString(key, options.toCompactJson().toString())
@@ -170,7 +174,9 @@ object SettingsManager {
      */
     fun reasoningOptions(provider: ProviderConfig, model: String): ReasoningOptions {
         if (model.isBlank()) return ReasoningOptions.UNSUPPORTED
-        savedReasoningOptions(provider.id, model)?.let { return it }
+        savedReasoningOptions(provider.id, model)
+            ?.takeIf { it.supported }
+            ?.let { return it }
         ModelsDevCatalog.reasoningFor(provider, model)?.let { return it }
         return if (ModelSupport.supportsReasoning(provider, model)) {
             ReasoningOptions.DEFAULT
@@ -179,17 +185,18 @@ object SettingsManager {
         }
     }
 
-    /** Приводит выбранный уровень к допустимому для модели и сохраняет при изменении. */
+    /**
+     * Приводит уровень к допустимому для конкретной модели, не перезаписывая
+     * глобальную настройку: иначе выбор не-reasoning модели навсегда сбрасывал
+     * бы HIGH в OFF при возврате к reasoning-модели.
+     */
     fun normalizeReasoningLevel(provider: ProviderConfig, model: String): ReasoningLevel {
         val options = reasoningOptions(provider, model)
-        val current = reasoningLevel
-        val normalized = if (!options.supported) {
+        return if (!options.supported) {
             ReasoningLevel.OFF
         } else {
-            options.normalize(current)
+            options.normalize(reasoningLevel)
         }
-        if (normalized.id != current.id) reasoningLevel = normalized
-        return normalized
     }
 
     /** JSON-конфиг MCP-серверов клиента (см. McpConfigCodec). */
@@ -226,6 +233,7 @@ object SettingsManager {
             }
         }
         set(value) {
+            if (!isInitialized) return
             val stored = if (value == UNLIMITED_ACTION_LIMIT) {
                 UNLIMITED_ACTION_LIMIT
             } else {
@@ -351,33 +359,53 @@ object SettingsManager {
             prefs.edit().putString(KEY_SEARCH_ENDPOINT, value.trim()).apply()
         }
 
+    internal fun searchKeySlot(provider: SearchProvider): String =
+        KEY_SEARCH_API_KEY_PREFIX + provider.id
+
+    fun searchApiKey(provider: SearchProvider): String {
+        try {
+            if (!isInitialized) return ""
+            val stored = prefs.getString(searchKeySlot(provider), null)
+                ?: if (provider == searchProvider) {
+                    prefs.getString(KEY_SEARCH_API_KEY, null)
+                } else {
+                    null
+                }
+            return SecretCipher.readSecret(stored ?: "")
+        } catch (_: Exception) {
+            return ""
+        }
+    }
+
+    fun setSearchApiKey(provider: SearchProvider, value: String) {
+        if (!isInitialized) return
+        val trimmed = value.trim()
+        val stored = if (trimmed.isEmpty()) "" else SecretCipher.storeSecret(trimmed)
+        val editor = prefs.edit().putString(searchKeySlot(provider), stored)
+        if (provider == searchProvider) editor.remove(KEY_SEARCH_API_KEY)
+        editor.apply()
+    }
+
+    /** Ключ текущего поискового провайдера (совместимость со старым API). */
     var searchApiKey: String
         get() {
             try {
                 if (!isInitialized) return ""
-                return SecretCipher.readSecret(
-                    prefs.getString(KEY_SEARCH_API_KEY, "") ?: "",
-                )
+                return searchApiKey(searchProvider)
             } catch (_: Exception) {
                 return ""
             }
         }
         set(value) {
             if (!isInitialized) return
-            val trimmed = value.trim()
-            prefs.edit()
-                .putString(
-                    KEY_SEARCH_API_KEY,
-                    if (trimmed.isEmpty()) "" else SecretCipher.storeSecret(trimmed),
-                )
-                .apply()
+            setSearchApiKey(searchProvider, value)
         }
 
     fun isSearchConfigured(provider: SearchProvider = searchProvider): Boolean = when {
         provider == SearchProvider.DUCKDUCKGO -> true
         provider == SearchProvider.DEEPSEEK -> hasApiKey(LlmProvider.DEEPSEEK)
         provider.needsEndpoint && searchEndpoint.isBlank() -> false
-        provider.needsKey && searchApiKey.isBlank() -> false
+        provider.needsKey && searchApiKey(provider).isBlank() -> false
         else -> true
     }
 
@@ -439,6 +467,7 @@ object SettingsManager {
             .remove(KEY_MODEL_PREFIX + id)
             .remove(KEY_MODELS_PREFIX + id)
             .remove(KEY_MODELS_FETCHED_PREFIX + id)
+            .remove(KEY_TOKEN_RATIO_PREFIX + id)
         prefs.all.keys
             .filter {
                 it.startsWith(KEY_CONTEXT_PREFIX + id + "|") ||
@@ -539,6 +568,15 @@ object SettingsManager {
         prefs.edit().remove(KEY_MODELS_FETCHED_PREFIX + providerId).apply()
     }
 
+    /** Полностью сбрасывает список моделей (например, при смене baseUrl). */
+    fun clearModels(providerId: String) {
+        if (!isInitialized) return
+        prefs.edit()
+            .remove(KEY_MODELS_PREFIX + providerId)
+            .remove(KEY_MODELS_FETCHED_PREFIX + providerId)
+            .apply()
+    }
+
     fun apiKey(provider: ProviderConfig): String = apiKey(provider.id)
 
     fun apiKey(provider: LlmProvider): String = apiKey(provider.id)
@@ -551,6 +589,16 @@ object SettingsManager {
             )
         } catch (_: Exception) {
             return ""
+        }
+    }
+
+    /** Сохранённый enc1:-ключ есть, но не расшифровывается. */
+    fun isApiKeyCorrupted(id: String): Boolean {
+        if (!isInitialized) return false
+        return try {
+            SecretCipher.isCorrupted(prefs.getString(KEY_API_KEY_PREFIX + id, null))
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -614,7 +662,8 @@ object SettingsManager {
             for ((key, value) in prefs.all) {
                 if (value !is String || value.isEmpty()) continue
                 val secretSlot = key.startsWith(KEY_API_KEY_PREFIX) ||
-                    key == KEY_SEARCH_API_KEY
+                    key == KEY_SEARCH_API_KEY ||
+                    key.startsWith(KEY_SEARCH_API_KEY_PREFIX)
                 if (!secretSlot) continue
                 if (SecretCipher.isEncrypted(value)) continue
                 try {
@@ -627,6 +676,20 @@ object SettingsManager {
             if (changed) editor.apply()
         } catch (e: Exception) {
             Log.w("LLDroid", "key encryption migration error: ${e.message}")
+        }
+    }
+
+    /** Старый единый search_api_key переносим в слот текущего провайдера. */
+    private fun migrateSearchKeyToPerProvider() {
+        try {
+            val legacy = prefs.getString(KEY_SEARCH_API_KEY, null)
+            if (legacy.isNullOrEmpty()) return
+            val slot = searchKeySlot(searchProvider)
+            val editor = prefs.edit().remove(KEY_SEARCH_API_KEY)
+            if (!prefs.contains(slot)) editor.putString(slot, legacy)
+            editor.apply()
+        } catch (_: Exception) {
+            // Битые prefs не должны ронять запуск.
         }
     }
 

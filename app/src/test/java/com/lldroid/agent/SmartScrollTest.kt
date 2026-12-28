@@ -403,7 +403,7 @@ class SmartScrollTest {
     }
 
     @Test
-    fun backwardScrollToSeenPageIsNotTreatedAsReverse() {
+    fun backwardScrollToSeenPageIsDetectedAsReverse() {
         val eng = engine()
         assertPlan(eng.start(ScrollDirection.FORWARD, "A", nowMs = 0))
         assertAwait(eng.onGestureResult(true, nowMs = 1000))
@@ -419,7 +419,7 @@ class SmartScrollTest {
         assertAwait(eng.onFrame(ScrollFrame(3100, 28, 28, "A")))
         assertAwait(eng.onFrame(ScrollFrame(3200, 28, 0, "A")))
         val back = assertDone(eng.onFrame(ScrollFrame(3300, 28, 0, "A")))
-        assertEquals(ScrollOutcome.STABILIZED, back.outcome)
+        assertEquals(ScrollOutcome.REVERSED, back.outcome)
         assertEquals(ScrollDirection.BACKWARD, back.direction)
     }
 

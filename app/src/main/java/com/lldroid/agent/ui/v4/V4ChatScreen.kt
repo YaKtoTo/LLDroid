@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -119,9 +120,11 @@ import com.lldroid.agent.RunCheckpointStore
 import com.lldroid.agent.SettingsManager
 import com.lldroid.agent.SlashCommand
 import com.lldroid.agent.SlashCommands
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -152,7 +155,7 @@ fun V4ChatScreen(
     var queueInput by remember { mutableStateOf("") }
     var searchOpen by remember(AgentSession.currentId) { mutableStateOf(false) }
     var searchQuery by remember(AgentSession.currentId) { mutableStateOf("") }
-    var searchIdx by remember(AgentSession.currentId) { mutableIntStateOf(0) }
+    var searchIdx by remember(AgentSession.currentId) { mutableIntStateOf(-1) }
     var selectionMode by remember(AgentSession.currentId) { mutableStateOf(false) }
     val selectedIds = remember(AgentSession.currentId) { mutableStateListOf<Long>() }
     var confirmDeleteSelection by remember { mutableStateOf(false) }
@@ -161,15 +164,22 @@ fun V4ChatScreen(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val attachment = v4CopyAttachment(ctx, uri)
-            if (attachment != null) {
-                pendingAttachments = pendingAttachments + attachment
-            } else {
-                Toast.makeText(
-                    ctx,
-                    AppText.t("Не удалось прикрепить файл"),
-                    Toast.LENGTH_SHORT,
-                ).show()
+            val targetChat = AgentSession.currentId
+            scope.launch {
+                val attachment = withContext(Dispatchers.IO) {
+                    v4CopyAttachment(ctx, uri)
+                }
+                if (attachment != null) {
+                    if (AgentSession.currentId == targetChat) {
+                        pendingAttachments = pendingAttachments + attachment
+                    }
+                } else {
+                    Toast.makeText(
+                        ctx,
+                        AppText.t("Не удалось прикрепить файл"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
@@ -182,7 +192,7 @@ fun V4ChatScreen(
     val agentManager = remember(ctx) { AgentManager(ctx) }
     val listState = rememberLazyListState()
     val isListDragged by listState.interactionSource.collectIsDraggedAsState()
-    var stickToBottom by remember { mutableStateOf(true) }
+    var stickToBottom by rememberSaveable { mutableStateOf(true) }
     var unread by remember { mutableIntStateOf(0) }
     var lastSeen by remember { mutableIntStateOf(messages.size) }
     var lastScrollVisible by remember {
@@ -198,16 +208,21 @@ fun V4ChatScreen(
     } else {
         emptyList()
     }
-    LaunchedEffect(searchTerm) { searchIdx = 0 }
+    LaunchedEffect(searchTerm) { searchIdx = -1 }
     LaunchedEffect(AgentSession.currentId) {
         searchOpen = false
         searchQuery = ""
-        searchIdx = 0
+        searchIdx = -1
         selectionMode = false
         selectedIds.clear()
         confirmDeleteSelection = false
+        pendingAttachments = emptyList()
     }
-    val hitPosition = if (searchHits.isEmpty()) -1 else searchIdx.coerceIn(0, searchHits.size - 1)
+    val hitPosition = if (searchHits.isEmpty() || searchIdx < 0) {
+        -1
+    } else {
+        searchIdx.coerceIn(0, searchHits.size - 1)
+    }
     val highlightedId = if (hitPosition >= 0) {
         visibleMessages.getOrNull(searchHits[hitPosition])?.id
     } else {
@@ -227,7 +242,11 @@ fun V4ChatScreen(
 
     fun stepSearch(delta: Int) {
         if (searchHits.isEmpty()) return
-        searchIdx = (searchIdx + delta + searchHits.size) % searchHits.size
+        searchIdx = if (searchIdx < 0) {
+            if (delta >= 0) 0 else searchHits.size - 1
+        } else {
+            (searchIdx + delta + searchHits.size) % searchHits.size
+        }
         val itemIndex = searchHits[searchIdx]
         stickToBottom = false
         scope.launch { listState.animateScrollToItem(itemIndex) }
@@ -261,12 +280,16 @@ fun V4ChatScreen(
         }
     }
 
+    var lastScrolledChatId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(AgentSession.currentId) {
-        stickToBottom = true
-        unread = 0
-        lastSeen = messages.count { it.id != 0L }
-        lastScrollVisible = lastSeen
-        scrollToBottom(animate = false)
+        if (lastScrolledChatId != AgentSession.currentId) {
+            lastScrolledChatId = AgentSession.currentId
+            stickToBottom = true
+            unread = 0
+            lastSeen = messages.count { it.id != 0L }
+            lastScrollVisible = lastSeen
+            scrollToBottom(animate = false)
+        }
         coroutineScope {
             launch {
                 snapshotFlow {
@@ -459,6 +482,7 @@ fun V4ChatScreen(
                 Toast.LENGTH_SHORT,
             ).show()
         } else {
+            pendingAttachments = emptyList()
             stickToBottom = true
         }
     }
@@ -1091,7 +1115,7 @@ private fun V4Capsule(
         .let { if (used > 0 && it == 0) 1 else it }
     val supported = ModelSupport.supportsReasoning(provider, model)
     val meta = if (supported) {
-        "${provider.label} · ${AppText.t(reasoning.label)}"
+        "${provider.label} · ${v4ReasoningLabel(reasoning)}"
     } else {
         provider.label
     }

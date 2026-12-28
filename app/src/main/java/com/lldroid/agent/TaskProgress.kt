@@ -51,6 +51,7 @@ data class TaskProgress(
     val running: Boolean = false,
     val startedAtMs: Long = 0L,
     val finishedAtMs: Long = 0L,
+    val runFailed: Boolean = false,
 ) {
     val total: Int get() = steps.size
 
@@ -420,6 +421,7 @@ object TaskProgressReducer {
                         running = false,
                         startedAtMs = start ?: end,
                         finishedAtMs = end,
+                        runFailed = event.failed,
                     )
                     if (next == current) current else next
                 }

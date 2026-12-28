@@ -70,7 +70,7 @@ class TestWithRetry:
 
     @pytest.mark.asyncio
     async def test_success_after_retries(self) -> None:
-        impl = AsyncMock(side_effect=[ValueError("fail1"), ValueError("fail2"), "ok"])
+        impl = AsyncMock(side_effect=[ConnectionError("fail1"), ConnectionError("fail2"), "ok"])
 
         @with_retry(max_retries=3, base_delay=0.01)
         async def func() -> str:
@@ -82,13 +82,13 @@ class TestWithRetry:
 
     @pytest.mark.asyncio
     async def test_all_retries_fail(self) -> None:
-        impl = AsyncMock(side_effect=ValueError("always fail"))
+        impl = AsyncMock(side_effect=ConnectionError("always fail"))
 
         @with_retry(max_retries=3, base_delay=0.01)
         async def func() -> str:
             return await impl()
 
-        with pytest.raises(ValueError, match="always fail"):
+        with pytest.raises(ConnectionError, match="always fail"):
             await func()
         assert impl.call_count == 3
 
@@ -145,3 +145,4 @@ class TestNvidiaClient:
         config = Config(gemini_api_key="", nvidia_api_key="test", llm_model="nvidia")
         client = create_llm_client(config)
         assert client._client.base_url.host == "integrate.api.nvidia.com"  # type: ignore[union-attr]
+

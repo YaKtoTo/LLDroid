@@ -18,9 +18,13 @@ import com.lldroid.agent.debian.DebianManager
 import com.lldroid.agent.debian.DebianPaths
 import com.lldroid.agent.debian.DebianRuntime
 import com.lldroid.agent.debian.ProotCommand
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 object ActionExecutor {
     private val a11y: LldroidAccessibilityService?
@@ -150,10 +154,11 @@ object ActionExecutor {
                     ),
                 )
                 .build()
-            srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            val dispatched = srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(desc: GestureDescription?) { callback(true) }
                 override fun onCancelled(desc: GestureDescription?) { callback(false) }
             }, null)
+            if (!dispatched) callback(false)
         } catch (e: Exception) {
             LldroidAccessibilityService.healthGuard.recordException(e)
             Log.w("LLDroid", "longPress($cx,$cy) failed: ${e.message}")
@@ -202,10 +207,11 @@ object ActionExecutor {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
                 .build()
-            srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            val dispatched = srv.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(desc: GestureDescription?) { callback(true) }
                 override fun onCancelled(desc: GestureDescription?) { callback(false) }
             }, null)
+            if (!dispatched) callback(false)
         } catch (e: Exception) {
             LldroidAccessibilityService.healthGuard.recordException(e)
             Log.w("LLDroid", "swipe($ax,$ay->$bx,$by) failed: ${e.message}")
@@ -344,7 +350,10 @@ object ActionExecutor {
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             val found = findClickableByLabel(child, labels, depth + 1)
-            if (found != null) return found
+            if (found != null) {
+                if (found !== child) child.recycle()
+                return found
+            }
             child.recycle()
         }
         return null
@@ -689,21 +698,37 @@ object ActionExecutor {
         !isBlocked(command, allowSudo = allowSudo)
 
     private val SHELL_DENY_RE = listOf(
-        Regex("""\brm\s+(?:-[^\s]*\s+)*/(?:\s|$|;)"""),
+        // rm с рекурсией/удалением по корню, /storage, /sdcard, /data и т.п.
+        Regex(
+            """\brm\s+(?:[^\n;|&]*\s)?(?:-[a-z]*(?:r|f)[a-z]*|--recursive|--force)(?:\s+[^\n;|&]*)?\s+/(?:\s|$|[;|&*]|(?:storage|sdcard|system|data|etc|vendor|product|root|proc|sys|dev|mnt|boot|odm|oem|bin|sbin|usr|var|opt|home|apex|cache|config|metadata|persist|efs|linkerconfig|acct|debug_ramdisk|second_stage_resources))""",
+            RegexOption.IGNORE_CASE,
+        ),
+        Regex("""\brm\s+.*--no-preserve-root\b""", RegexOption.IGNORE_CASE),
         Regex("""\bdd\b""", RegexOption.IGNORE_CASE),
         Regex("""\bsu\b"""),
         Regex("""\b(run-as)\b"""),
         Regex("""\b(reboot|shutdown|halt|poweroff|mkfs|mke2fs|mount|umount)\b""", RegexOption.IGNORE_CASE),
         Regex(""":\s*\(\s*\)\s*\{"""),
         Regex("""\b(chmod|chown)\s+.*\s+/(?:\s|$|;)"""),
+        Regex("""\bfind\s+[^\n;|&]*\s-delete\b""", RegexOption.IGNORE_CASE),
     )
     private val SUDO_RE = Regex("""\b(sudo|run-as)\b""")
+    private val BRIDGE_DENY_RE = listOf(
+        Regex("""\b(?:sh|bash|dash|zsh|ksh|ash)\s+-c\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:eval|xargs|env|bash)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\$\{?ifs\}?""", RegexOption.IGNORE_CASE),
+        Regex("""\$\{?path\}?""", RegexOption.IGNORE_CASE),
+    )
 
     /** Команды, которым нужны привилегии — авто-эскалация на root/Shizuku. */
     private val PRIVILEGED_PREFIXES = listOf("logcat")
 
     private fun normCmd(s: String): String =
-        s.lowercase().replace(Regex("""['"`\\]+"""), "").replace(Regex("""\s+"""), " ")
+        s.lowercase()
+            .replace("${'$'}{ifs}", " ")
+            .replace("${'$'}ifs", " ")
+            .replace(Regex("""['"`\\]+"""), "")
+            .replace(Regex("""\s+"""), " ")
 
     private fun isBlocked(command: String, allowSudo: Boolean = false): Boolean {
         val n = " ${normCmd(command)} "
@@ -712,7 +737,11 @@ object ActionExecutor {
     }
 
     /** Policy check used by the Debian → Android privilege bridge. */
-    fun isBridgeBlocked(command: String): Boolean = isBlocked(command)
+    fun isBridgeBlocked(command: String): Boolean {
+        if (isBlocked(command)) return true
+        val n = " ${normCmd(command)} "
+        return BRIDGE_DENY_RE.any { it.containsMatchIn(n) }
+    }
 
     @Volatile private var rootCache: Boolean? = null
     @Volatile private var rootCacheAt = 0L
@@ -754,6 +783,49 @@ object ActionExecutor {
         return "plain"
     }
 
+    private fun killProcessOnCancel(job: Job?, proc: Process): DisposableHandle? {
+        if (job == null) return null
+        return job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { ProcessTree.killTree(proc.pid()) }
+                runCatching { proc.destroyForcibly() }
+            }
+        }
+    }
+
+    /** Поток-читатель с ограничением накопления (не читает бесконечную строку целиком). */
+    private fun drainBounded(
+        stream: java.io.InputStream,
+        sb: StringBuilder,
+        maxChars: Int,
+        onChunk: (String) -> Unit,
+        markTruncated: (Boolean) -> Unit,
+    ): Thread = Thread {
+        try {
+            val reader = stream.bufferedReader(Charsets.UTF_8)
+            val buf = CharArray(4096)
+            while (true) {
+                val n = reader.read(buf)
+                if (n < 0) break
+                if (n == 0) continue
+                val chunk = String(buf, 0, n)
+                onChunk(chunk)
+                synchronized(sb) {
+                    if (sb.length < maxChars) {
+                        val take = minOf(n, maxChars - sb.length)
+                        sb.append(buf, 0, take)
+                        if (take < n) markTruncated(true)
+                    } else {
+                        markTruncated(true)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { stream.close() } catch (_: Exception) {}
+        }
+    }
+
     fun shell(
         command: String,
         timeoutMs: Long = 15000L,
@@ -763,6 +835,7 @@ object ActionExecutor {
         requestedBackend: String = "auto",
         show: Boolean = false,
         pty: Boolean = false,
+        cancelJob: Job? = null,
     ): ShellResult {
         if (command.isBlank()) return ShellResult("", "empty command", 1)
         val request = requestedBackend.trim().lowercase()
@@ -794,7 +867,7 @@ object ActionExecutor {
             return ShellResult("", "blocked by policy: ${command.take(120)}", 126)
         }
         if (useDebian) {
-            return shellDebian(command, timeoutMs, maxChars, cwd, show, pty)
+            return shellDebian(command, timeoutMs, maxChars, cwd, show, pty, cancelJob)
         }
 
         val srv = a11y ?: return ShellResult("", "service unavailable", 1)
@@ -837,6 +910,7 @@ object ActionExecutor {
         val effectiveBackend = if (backend == "shizuku") "plain" else backend
         val session = TerminalStore.start(title, command, effectiveBackend)
         if (show) TerminalStore.requestOpen(session.id)
+        var cancelHandle: DisposableHandle? = null
         return try {
             val proc = when (effectiveBackend) {
                 "root" -> ProcessBuilder(
@@ -851,58 +925,53 @@ object ActionExecutor {
                     .redirectErrorStream(false)
                     .start()
             }
-            session.cancel = { proc.destroyForcibly() }
+            cancelHandle = killProcessOnCancel(cancelJob, proc)
+            session.cancel = {
+                runCatching { ProcessTree.killTree(proc.pid()) }
+                proc.destroyForcibly()
+            }
             val out = StringBuilder()
             val err = StringBuilder()
             var outTruncated = false
             var errTruncated = false
-            fun drain(
-                stream: java.io.InputStream, sb: StringBuilder,
-                markTruncated: (Boolean) -> Unit,
-            ): Thread = Thread {
-                try {
-                    stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
-                        session.append(line + "\n")
-                        synchronized(sb) {
-                            if (sb.length < maxChars) {
-                                sb.appendLine(line)
-                                if (sb.length >= maxChars) markTruncated(true)
-                            } else {
-                                markTruncated(true)
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    try { stream.close() } catch (_: Exception) {}
-                }
+            val t1 = drainBounded(proc.inputStream, out, maxChars, { session.append(it) }) {
+                outTruncated = it
             }
-            val t1 = drain(proc.inputStream, out) { outTruncated = it }
-            val t2 = drain(proc.errorStream, err) { errTruncated = it }
+            val t2 = drainBounded(proc.errorStream, err, maxChars, { session.append(it) }) {
+                errTruncated = it
+            }
             t1.start()
             t2.start()
             if (!proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                runCatching { ProcessTree.killTree(proc.pid()) }
                 proc.destroyForcibly()
                 try { proc.inputStream.close() } catch (_: Exception) {}
                 try { proc.errorStream.close() } catch (_: Exception) {}
                 t1.join(2000)
                 t2.join(2000)
                 val timeoutNote = "timed out after ${timeoutMs}ms"
-                val errText = (err.toString().trim() + "\n" + timeoutNote).trim()
+                val outText = synchronized(out) { out.toString().take(maxChars) }
+                val errText = synchronized(err) {
+                    (err.toString().take(maxChars).trim() + "\n" + timeoutNote).trim()
+                }
                 session.append("\n" + timeoutNote + "\n")
                 session.finish(124, wasTimedOut = true)
                 return ShellResult(
-                    out.toString(),
+                    outText,
                     errText,
                     124,
                     effectiveBackend,
+                    outTruncated,
+                    errTruncated,
                     terminalId = session.id,
                 )
             }
             t1.join()
             t2.join()
-            var o = out.toString().take(maxChars)
-            var e = err.toString().take(maxChars)
+            val outSnap = synchronized(out) { out.toString().take(maxChars) }
+            val errSnap = synchronized(err) { err.toString().take(maxChars) }
+            var o = outSnap
+            var e = errSnap
             if (outTruncated) o += "\n...[stdout truncated at $maxChars chars]"
             if (errTruncated) e += "\n...[stderr truncated at $maxChars chars]"
             session.finish(proc.exitValue())
@@ -911,6 +980,8 @@ object ActionExecutor {
             session.append("\nexec error: ${e.message}\n")
             session.finish(1)
             ShellResult("", "exec error: ${e.message}", 1, effectiveBackend, terminalId = session.id)
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
@@ -921,6 +992,7 @@ object ActionExecutor {
         cwd: String?,
         show: Boolean,
         pty: Boolean = false,
+        cancelJob: Job? = null,
     ): ShellResult {
         val abi = DebianAbi.forDevice()
             ?: return ShellResult("", "unsupported ABI", 126)
@@ -933,6 +1005,12 @@ object ActionExecutor {
         session.cancel = {
             DebianRuntime.cancel(session.id)
             PrivilegeBridge.cancel(session.id)
+        }
+        val cancelHandle = cancelJob?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { DebianRuntime.cancel(session.id) }
+                runCatching { PrivilegeBridge.cancel(session.id) }
+            }
         }
         if (show) TerminalStore.requestOpen(session.id)
         PrivilegeBridge.ensureStarted(DebianManager.applicationContext())
@@ -964,10 +1042,16 @@ object ActionExecutor {
                 backend = "debian",
                 terminalId = session.id,
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { DebianRuntime.cancel(session.id) }
+            runCatching { PrivilegeBridge.cancel(session.id) }
+            throw e
         } catch (e: Exception) {
             session.append("\nexec error: ${e.message}\n")
             session.finish(1)
             ShellResult("", "exec error: ${e.message}", 1, "debian", terminalId = session.id)
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
@@ -1156,6 +1240,7 @@ object ActionExecutor {
         timeoutMs: Long = 15000L,
         maxChars: Int = 16000,
         onStart: ((Process) -> Unit)? = null,
+        cancelJob: Job? = null,
     ): ShellResult {
         if (command.isBlank()) return ShellResult("", "empty command", 1)
         if (isBlocked(command)) {
@@ -1163,57 +1248,40 @@ object ActionExecutor {
             return ShellResult("", "blocked by policy", 126)
         }
         val dir = a11y?.filesDir
+        var cancelHandle: DisposableHandle? = null
         return try {
             val builder = ProcessBuilder("sh", "-c", command).redirectErrorStream(false)
             if (dir != null) builder.directory(dir)
             val proc = builder.start()
             onStart?.invoke(proc)
+            cancelHandle = killProcessOnCancel(cancelJob, proc)
             val out = StringBuilder()
             val err = StringBuilder()
             var outTruncated = false
             var errTruncated = false
-
-            fun drain(
-                stream: java.io.InputStream,
-                sb: StringBuilder,
-                mark: (Boolean) -> Unit,
-            ): Thread = Thread {
-                try {
-                    stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
-                        synchronized(sb) {
-                            if (sb.length < maxChars) {
-                                sb.appendLine(line)
-                                if (sb.length >= maxChars) mark(true)
-                            } else {
-                                mark(true)
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    try { stream.close() } catch (_: Exception) {}
-                }
-            }
-
-            val t1 = drain(proc.inputStream, out) { outTruncated = it }
-            val t2 = drain(proc.errorStream, err) { errTruncated = it }
+            val t1 = drainBounded(proc.inputStream, out, maxChars, {}, { outTruncated = it })
+            val t2 = drainBounded(proc.errorStream, err, maxChars, {}, { errTruncated = it })
             t1.start()
             t2.start()
             if (!proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                runCatching { ProcessTree.killTree(proc.pid()) }
                 proc.destroyForcibly()
                 try { proc.inputStream.close() } catch (_: Exception) {}
                 try { proc.errorStream.close() } catch (_: Exception) {}
                 t1.join(2000)
                 t2.join(2000)
                 val note = "timed out after ${timeoutMs}ms"
-                val errText = (err.toString().trim() + "\n" + note).trim()
-                return ShellResult(out.toString(), errText, 124, "plain", outTruncated, true)
+                val outText = synchronized(out) { out.toString().take(maxChars) }
+                val errText = synchronized(err) {
+                    (err.toString().take(maxChars).trim() + "\n" + note).trim()
+                }
+                return ShellResult(outText, errText, 124, "plain", outTruncated, errTruncated)
             }
             t1.join()
             t2.join()
             ShellResult(
-                out.toString().take(maxChars),
-                err.toString().take(maxChars),
+                synchronized(out) { out.toString().take(maxChars) },
+                synchronized(err) { err.toString().take(maxChars) },
                 proc.exitValue(),
                 "plain",
                 outTruncated,
@@ -1221,26 +1289,32 @@ object ActionExecutor {
             )
         } catch (e: Exception) {
             ShellResult("", "exec error: ${e.message}", 1)
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
     /** Снимок экрана в Bitmap. Вызывающий обязан recycle(). */
     fun captureScreenshotBitmap(timeoutMs: Long = 4000L): Bitmap? {
         val srv = a11y ?: return null
-        var bmp: Bitmap? = null
+        val ref = AtomicReference<Bitmap?>(null)
+        val done = AtomicBoolean(false)
         val latch = CountDownLatch(1)
-        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
         srv.takeScreenshotBitmap { b ->
-            if (timedOut.get()) {
+            if (done.compareAndSet(false, true)) {
+                ref.set(b)
+                latch.countDown()
+            } else {
                 b?.recycle()
-                return@takeScreenshotBitmap
             }
-            bmp = b
-            latch.countDown()
         }
         val ok = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-        timedOut.set(true)
-        return if (ok) bmp else null
+        if (!ok) {
+            done.set(true)
+            ref.getAndSet(null)?.let { runCatching { it.recycle() } }
+            return null
+        }
+        return ref.get()
     }
 
     /**

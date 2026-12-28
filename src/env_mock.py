@@ -36,8 +36,10 @@ class MockEnvironment(Environment):
     def exec_adb(self, command: str, timeout: int = 10) -> str:
         result = self.run_shell(f"adb shell {command}", timeout)
         if result.returncode != 0:
-            raise RuntimeError(result.stderr)
-        return result.stdout
+            raise RuntimeError(
+                result.stderr.strip() or result.stdout.strip() or "adb shell failed",
+            )
+        return result.stdout + (result.stderr if result.stderr else "")
 
     def get_screenshot(self) -> bytes:
         return self._screenshot

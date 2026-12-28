@@ -193,7 +193,8 @@ class McpBridgeHttpTest {
         assertEquals(200, combined.status)
         val combinedJson = JSONObject(combined.body)
         assertTrue(combinedJson.has("daemon"))
-        assertFalse(combinedJson.getJSONObject("run").getBoolean("running"))
+        assertFalse(combinedJson.getBoolean("running"))
+        assertEquals("done", combinedJson.getJSONObject("run").getString("status"))
 
         val doctor = handler.handle(McpHttpRequest("GET", "/doctor", auth))
         assertEquals(200, doctor.status)
@@ -252,6 +253,14 @@ class McpBridgeHttpTest {
             assertEquals(200, daemon.first)
             assertEquals("lldroid-mcp", JSONObject(daemon.second).getJSONObject("daemon").getString("name"))
 
+            val initialize = request(
+                port,
+                "POST",
+                "/mcp",
+                "Authorization" to "Bearer secret",
+                body = """{"jsonrpc":"2.0","id":4,"method":"initialize","params":{}}""",
+            )
+            assertEquals(200, initialize.first)
             val tools = request(
                 port,
                 "POST",
@@ -263,6 +272,75 @@ class McpBridgeHttpTest {
             assertEquals(6, JSONObject(tools.second).getJSONObject("result").getJSONArray("tools").length())
         } finally {
             http.stop()
+        }
+    }
+
+    @Test
+    fun stopReportsNotStoppedWhenNothingStopped() = runBlocking {
+        val transport = TransportFake()
+        val bridge = LacpDeviceBridge(transport) { false }
+        val runOnly = bridge.stop(JSONObject().put("target", "run"))
+        assertFalse(runOnly.getBoolean("stopped"))
+        assertFalse(runOnly.getBoolean("runStopped"))
+        assertFalse(runOnly.getBoolean("ok"))
+
+        var response = JSONObject().put("stopped", false)
+        val falseTransport = object : McpLacpTransport {
+            override suspend fun request(method: String, params: JSONObject): JSONObject = response
+        }
+        val connectorOnly = LacpDeviceBridge(falseTransport).stop(
+            JSONObject().put("target", "connector"),
+        )
+        assertFalse(connectorOnly.getBoolean("stopped"))
+        assertFalse(connectorOnly.getBoolean("connectorStopped"))
+        response = JSONObject().put("stopped", true)
+        assertTrue(
+            LacpDeviceBridge(falseTransport)
+                .stop(JSONObject().put("target", "connector"))
+                .getBoolean("stopped"),
+        )
+    }
+
+    @Test
+    fun httpServerAcceptsChunkedPost() {
+        val transport = TransportFake()
+        val bridge = LacpDeviceBridge(transport)
+        val policy = McpPolicy(authToken = "secret")
+        val server = McpServer(bridge, McpServerConfig(policy = policy), McpRuntimeState())
+        val status = McpStatusService(server.bridge, server.state, server.policy)
+        val http = McpHttpServer(McpHttpHandler(server, status))
+        val port = http.start()
+        try {
+            val initBody = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"""
+            val init = chunkedRequest(port, initBody)
+            assertEquals(200, init.first)
+            val toolsBody = """{"jsonrpc":"2.0","id":2,"method":"tools/list"}"""
+            val tools = chunkedRequest(port, toolsBody)
+            assertEquals(200, tools.first)
+            assertEquals(6, JSONObject(tools.second).getJSONObject("result").getJSONArray("tools").length())
+        } finally {
+            http.stop()
+        }
+    }
+
+    private fun chunkedRequest(port: Int, body: String): Pair<Int, String> {
+        val connection = URL("http://127.0.0.1:$port/mcp").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.instanceFollowRedirects = false
+            connection.doOutput = true
+            connection.setChunkedStreamingMode(8)
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Authorization", "Bearer secret")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code < 400) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            return code to text
+        } finally {
+            connection.disconnect()
         }
     }
 

@@ -1,5 +1,7 @@
 package com.lldroid.agent
 
+import java.util.Locale
+
 /**
  * Lightweight syntax highlighter for fenced code blocks. Produces token ranges
  * only, so the UI can map them to the current Material color scheme. Unknown
@@ -224,7 +226,7 @@ internal object CodeHighlighter {
     }
 
     fun spans(code: String, language: String): List<CodeSpan> {
-        val key = language.trim().lowercase().substringBefore(' ')
+        val key = language.trim().lowercase(Locale.ROOT).substringBefore(' ')
         val spec = specs[key] ?: return emptyList()
         if (code.isEmpty()) return emptyList()
         val out = ArrayList<CodeSpan>()
@@ -327,7 +329,7 @@ internal object CodeHighlighter {
             if (c.isLetter() || c == '_') {
                 var j = i + 1
                 while (j < code.length && (code[j].isLetterOrDigit() || code[j] == '_')) j++
-                val lower = code.substring(i, j).lowercase()
+                val lower = code.substring(i, j).lowercase(Locale.ROOT)
                 val kind = when {
                     lower in spec.keywords -> CodeTokenKind.KEYWORD
                     spec.propertyKeys && nextNonSpace(code, j) == ':' -> CodeTokenKind.PROPERTY

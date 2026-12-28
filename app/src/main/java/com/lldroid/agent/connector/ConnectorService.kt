@@ -127,9 +127,10 @@ class ConnectorService : Service() {
             val message = try {
                 JSONObject(text)
             } catch (_: Exception) {
-                sendRaw(
+                sendError(
                     webSocket,
-                    """{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}""",
+                    null,
+                    ConnectorException(ConnectorErrors.PARSE_ERROR, "Parse error"),
                 )
                 return
             }
@@ -153,10 +154,10 @@ class ConnectorService : Service() {
             }
             if (method.isBlank()) {
                 if (id != null) {
-                    sendRaw(
+                    sendError(
                         webSocket,
-                        """{"jsonrpc":"2.0","id":${JSONObject.quote(id.toString())},""" +
-                            """"error":{"code":-32600,"message":"Invalid request"}}""",
+                        id,
+                        ConnectorException(ConnectorErrors.INVALID_REQUEST, "Invalid request"),
                     )
                 }
                 return
@@ -313,8 +314,8 @@ class ConnectorService : Service() {
         updateNotification()
         val previous = webSocket
         webSocket = null
-        previous?.cancel()
         val generation = socketGeneration.incrementAndGet()
+        previous?.cancel()
         webSocket = client.newWebSocket(
             Request.Builder().url(url).build(),
             createListener(generation),
@@ -407,16 +408,70 @@ class ConnectorService : Service() {
 
     private fun handleAuthenticated(socket: WebSocket, id: Any?, params: JSONObject) {
         synchronized(sessionLock) {
-            val current = session ?: return
-            if (sessionSocket !== socket) return
+            val current = session
+            if (current == null) {
+                Log.w("LLDroid", "connector: authenticated without active handshake")
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Authentication required"),
+                )
+                return
+            }
+            if (sessionSocket !== socket) {
+                Log.w("LLDroid", "connector: authenticated from a stale socket")
+                sendError(
+                    socket,
+                    id,
+                    ConnectorException(ConnectorErrors.UNAUTHORIZED, "Session mismatch"),
+                )
+                socket.close(4003, "unauthorized")
+                return
+            }
             if (id == null) {
                 socket.close(4003, "auth ack required")
                 return
             }
             val wasAuthorized = current.authorized
             val hadToken = ConnectorSettings.token.isNotBlank()
-            val deviceId = params.optString("deviceId", "")
-            if (deviceId.isNotBlank() && deviceId != ConnectorSettings.deviceId) {
+            try {
+                ConnectorRequestValidation.rejectUnknown(
+                    params,
+                    setOf(
+                        "deviceId", "deviceToken", "expiresAt", "scopes",
+                        "nonce", "hostProof",
+                    ),
+                )
+            } catch (e: ConnectorException) {
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    e.message,
+                    e.code,
+                )
+                return
+            }
+            val nonceValue = params.opt("nonce")
+            val hostProofValue = params.opt("hostProof")
+            if (nonceValue !is String || nonceValue.isBlank() ||
+                hostProofValue !is String || hostProofValue.isBlank()
+            ) {
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    "Host proof is required",
+                )
+                return
+            }
+            val nonce = nonceValue
+            val hostProof = hostProofValue
+            val deviceIdValue = params.opt("deviceId")
+            val deviceId = (deviceIdValue as? String).orEmpty()
+            if (deviceId.isBlank() || deviceId != ConnectorSettings.deviceId) {
                 Log.w("LLDroid", "connector: authenticated for a different device")
                 rejectAuth(
                     socket,
@@ -427,9 +482,32 @@ class ConnectorService : Service() {
                 )
                 return
             }
-            val token = params.optString("deviceToken", "")
-            val expiresAt = params.optString("expiresAt", "")
-            val scopes = ConnectorAuthPayload.parseScopes(params.optJSONArray("scopes"))
+            val tokenValue = params.opt("deviceToken")
+            if (tokenValue != null && tokenValue != JSONObject.NULL && tokenValue !is String) {
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    "deviceToken must be a string",
+                    ConnectorErrors.INVALID_PARAMS,
+                )
+                return
+            }
+            val token = (tokenValue as? String).orEmpty()
+            if (token.isNotEmpty() && token.length !in 8..256) {
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    "deviceToken length must be 8..256",
+                    ConnectorErrors.INVALID_PARAMS,
+                )
+                return
+            }
+            val expiresValue = params.opt("expiresAt")
+            val expiresAt = (expiresValue as? String).orEmpty()
             if (expiresAt.isBlank()) {
                 rejectAuth(
                     socket,
@@ -438,6 +516,53 @@ class ConnectorService : Service() {
                     "connector.authenticated",
                     "expiresAt is required",
                     ConnectorErrors.INVALID_PARAMS,
+                )
+                return
+            }
+            val scopesValue = params.opt("scopes")
+            if (scopesValue !is JSONArray) {
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    "scopes must be an array",
+                    ConnectorErrors.INVALID_PARAMS,
+                )
+                return
+            }
+            val requestedScopes = ConnectorAuthPayload.parseScopes(scopesValue)
+            val knownScopes = setOf("read", "input", "shell")
+            val existingScopes = ConnectorSettings.tokenScopes
+            // Без нового токена хост не может расширять скоупы: только
+            // пересечение с уже выданными (метаданные renew).
+            val scopes = if (token.isNotBlank()) {
+                requestedScopes.filter { it in knownScopes }.toSet()
+            } else {
+                requestedScopes.filter { it in knownScopes && it in existingScopes }.toSet()
+            }
+            if (expiresAt.isBlank()) {
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    "expiresAt is required",
+                    ConnectorErrors.INVALID_PARAMS,
+                )
+                return
+            }
+            if (!current.verifyHostProof(
+                    nonce, hostProof, deviceId, expiresAt, requestedScopes,
+                )
+            ) {
+                Log.w("LLDroid", "connector: invalid host proof")
+                rejectAuth(
+                    socket,
+                    id,
+                    params,
+                    "connector.authenticated",
+                    "Authentication failed",
                 )
                 return
             }
@@ -463,8 +588,10 @@ class ConnectorService : Service() {
             }
             try {
                 if (token.isNotBlank()) {
-                    ConnectorSettings.storeToken(token, expiresAt, scopes)
-                    ConnectorSettings.clearPairingCode()
+                    current.runTokenUpdate {
+                        ConnectorSettings.storeToken(token, expiresAt, scopes)
+                        ConnectorSettings.clearPairingCode()
+                    }
                 } else {
                     ConnectorSettings.updateTokenMeta(expiresAt, scopes)
                 }
@@ -479,6 +606,7 @@ class ConnectorService : Service() {
                 return
             }
             sendResult(socket, id, JSONObject().put("saved", true))
+            current.clearPendingHandshake()
             current.markAuthorized()
             authLimiter.success()
             if (wasAuthorized) {
@@ -533,6 +661,11 @@ class ConnectorService : Service() {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             handleRequest(socket, session, id, method, params, cacheKey, gateToken)
         }
+        job.invokeOnCompletion {
+            synchronized(inFlightLock) {
+                if (inFlight?.token == gateToken) inFlight = null
+            }
+        }
         synchronized(inFlightLock) {
             val current = inFlight
             if (current != null) {
@@ -574,9 +707,8 @@ class ConnectorService : Service() {
             inFlight?.takeIf { it.requestId == target }
         }
         if (entry != null) {
-            synchronized(inFlightLock) {
-                if (inFlight?.token == entry.token) inFlight = null
-            }
+            // BUSY-гейт снимется в invokeOnCompletion после фактического
+            // завершения корутины (и убийства shell-процесса), а не здесь.
             ConnectorApprovals.cancelAll()
             entry.job.cancel(CancellationException("Cancelled by host"))
         }
@@ -683,7 +815,14 @@ class ConnectorService : Service() {
         error: ConnectorException,
     ) {
         val text = ConnectorErrors.toJson(id, error).toString()
-        cacheAndSend(socket, cacheKey, gateToken, text)
+        if (error.retryable) {
+            // Retryable-ошибки (TIMEOUT/CANCELLED/...) не кэшируем, иначе
+            // повтор с тем же id навсегда вернёт прошлый отказ.
+            if (cacheKey != null) responseCache.remove(cacheKey)
+            sendRaw(socket, text)
+        } else {
+            cacheAndSend(socket, cacheKey, gateToken, text)
+        }
         ConnectorAudit.log(
             method,
             id,
@@ -731,9 +870,13 @@ class ConnectorService : Service() {
     }
 
     private fun onDisconnected(disconnected: WebSocket, generation: Int) {
-        if (generation != socketGeneration.get()) {
+        if (generation != socketGeneration.get() || disconnected !== webSocket) {
             Log.d("LLDroid", "connector: ignoring stale socket ${disconnected.hashCode()}")
             return
+        }
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
         }
         helloTimeoutJob?.cancel()
         eventJob?.cancel()

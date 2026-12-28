@@ -51,7 +51,7 @@ class Environment(ABC):
 
 
 def create_environment(config: Config) -> Environment:
-    env_type = config.environment
+    env_type = (config.environment or "auto").strip().lower()
 
     if env_type == "auto":
         import os
@@ -90,3 +90,4 @@ def _adb_available() -> bool:
         return any("\tdevice" in line for line in result.stdout.split("\n")[1:])
     except Exception:
         return False
+

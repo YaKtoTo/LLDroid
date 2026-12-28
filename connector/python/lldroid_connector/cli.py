@@ -305,7 +305,8 @@ async def _repl(session: DeviceSession) -> None:
                 if not rest:
                     print("usage: key BACK|HOME|ENTER|RECENTS")
                     continue
-                print(f"ok={await session.press_key(rest.strip())}")
+                snapshot = await session.ui_snapshot()
+                print(f"ok={await session.press_key(snapshot.snapshot_id, rest.strip())}")
             elif command == "launch":
                 if not rest:
                     print("usage: launch PACKAGE")

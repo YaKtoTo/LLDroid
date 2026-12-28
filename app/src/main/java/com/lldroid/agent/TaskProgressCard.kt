@@ -105,7 +105,7 @@ fun TaskProgressCard(
     val clockMs = nowMs ?: liveNow
     val header = title ?: when {
         progress.running -> AppText.t("Выполняю задачу")
-        progress.failedCount > 0 -> AppText.t("Задача остановлена")
+        progress.failedCount > 0 || progress.runFailed -> AppText.t("Задача остановлена")
         progress.allDone -> AppText.t("Задача выполнена")
         else -> AppText.t("Выполняю задачу")
     }
@@ -124,7 +124,7 @@ fun TaskProgressCard(
         label = "taskProgressArrow",
     )
     val progressColor by animateColorAsState(
-        targetValue = if (!progress.running && progress.failedCount > 0) {
+        targetValue = if (!progress.running && (progress.failedCount > 0 || progress.runFailed)) {
             MaterialTheme.colorScheme.error
         } else {
             MaterialTheme.colorScheme.primary
@@ -157,7 +157,7 @@ fun TaskProgressCard(
                         .size(28.dp)
                         .clip(CircleShape)
                         .background(
-                            if (!progress.running && progress.failedCount > 0) {
+                            if (!progress.running && (progress.failedCount > 0 || progress.runFailed)) {
                                 MaterialTheme.colorScheme.errorContainer
                             } else {
                                 MaterialTheme.colorScheme.primaryContainer
@@ -166,13 +166,13 @@ fun TaskProgressCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (!progress.running && progress.failedCount > 0) {
+                        imageVector = if (!progress.running && (progress.failedCount > 0 || progress.runFailed)) {
                             Icons.Default.Close
                         } else {
                             Icons.Default.Check
                         },
                         contentDescription = null,
-                        tint = if (!progress.running && progress.failedCount > 0) {
+                        tint = if (!progress.running && (progress.failedCount > 0 || progress.runFailed)) {
                             MaterialTheme.colorScheme.onErrorContainer
                         } else {
                             MaterialTheme.colorScheme.onPrimaryContainer

@@ -10,9 +10,16 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import okhttp3.HttpUrl
+import okhttp3.Response
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URLEncoder
+import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,6 +31,7 @@ object WebTools {
     data class SearchResult(val title: String, val url: String, val snippet: String)
 
     private const val MAX_PAGE_BYTES = 2_000_000
+    private const val MAX_REDIRECTS = 5
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
@@ -32,8 +40,11 @@ object WebTools {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
+
+    private class BlockedHostException(message: String) : IOException(message)
 
     suspend fun search(query: String, maxResults: Int = 5): List<SearchResult> =
         withContext(Dispatchers.IO) {
@@ -277,16 +288,15 @@ object WebTools {
                 .header("Accept", "image/*")
                 .build()
             try {
-                client.newCall(request).execute().use { response ->
+                executeChecked(request, allowLocal = false).use { response ->
                     if (!response.isSuccessful) return@withContext null
-                    if (isPrivateHost(response.request.url.host)) return@withContext null
                     val type = response.header("Content-Type").orEmpty()
                     if (!type.startsWith("image/", ignoreCase = true)) {
                         return@withContext null
                     }
                     val body = response.body ?: return@withContext null
                     if (body.contentLength() > maxBytes) return@withContext null
-                    val bytes = readLimited(body.byteStream(), maxBytes)
+                    val bytes = readLimited(body.byteStream(), maxBytes + 1)
                     if (bytes.size > maxBytes) return@withContext null
                     bytes
                 }
@@ -296,8 +306,56 @@ object WebTools {
         }
 
     private fun execute(request: Request): Pair<Int, String> {
-        return client.newCall(request).execute().use { response ->
-            response.code to (response.body?.string() ?: "")
+        return executeChecked(request, allowLocal = true).use { response ->
+            val raw = response.body
+            if (raw == null) return response.code to ""
+            val bytes = readLimited(raw.byteStream(), MAX_PAGE_BYTES + 1)
+            if (bytes.size > MAX_PAGE_BYTES) {
+                throw IOException("Search response is too large (limit $MAX_PAGE_BYTES bytes)")
+            }
+            response.code to bytes.toString(Charsets.UTF_8)
+        }
+    }
+
+    private fun validateHost(url: HttpUrl, allowLocal: Boolean, redirect: Boolean) {
+        if (url.scheme != "http" && url.scheme != "https") {
+            throw BlockedHostException("Only http/https URLs are allowed")
+        }
+        if (!allowLocal && isPrivateHost(url.host)) {
+            throw BlockedHostException(
+                if (redirect) {
+                    "Redirect to a local/private host is blocked"
+                } else {
+                    "Local/private network URLs are blocked. " +
+                        "Enable Settings → Web → Allow local hosts."
+                },
+            )
+        }
+    }
+
+    /** Executes a GET request, validating every redirect hop before connecting. */
+    private fun executeChecked(request: Request, allowLocal: Boolean): Response {
+        var current = request
+        var redirects = 0
+        while (true) {
+            validateHost(current.url, allowLocal, redirect = redirects > 0)
+            val response = client.newCall(current).execute()
+            val location = response.header("Location")
+            val code = response.code
+            if (code in 300..399 && code != 304 && !location.isNullOrBlank()) {
+                response.close()
+                if (++redirects > MAX_REDIRECTS) {
+                    throw IOException("Too many redirects")
+                }
+                if (current.method != "GET" && current.method != "HEAD") {
+                    throw IOException("Redirect for non-GET request")
+                }
+                val next = current.url.resolve(location)
+                    ?: throw IOException("Invalid redirect URL")
+                current = current.newBuilder().url(next).build()
+                continue
+            }
+            return response
         }
     }
 
@@ -308,7 +366,8 @@ object WebTools {
             if (parsed.scheme != "http" && parsed.scheme != "https") {
                 return@withContext "ERROR: Only http/https URLs are allowed"
             }
-            if (isPrivateHost(parsed.host) && !SettingsManager.allowLocalWeb) {
+            val allowLocal = SettingsManager.allowLocalWeb
+            if (!allowLocal && isPrivateHost(parsed.host)) {
                 return@withContext "ERROR: Local/private network URLs are blocked. " +
                     "Enable Settings → Web → Allow local hosts."
             }
@@ -318,13 +377,9 @@ object WebTools {
                 .header("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
                 .build()
             try {
-                client.newCall(request).execute().use { response ->
+                executeChecked(request, allowLocal).use { response ->
                     if (!response.isSuccessful) {
                         return@withContext "ERROR: HTTP ${response.code} for ${response.request.url}"
-                    }
-                    val finalHost = response.request.url.host
-                    if (isPrivateHost(finalHost) && !SettingsManager.allowLocalWeb) {
-                        return@withContext "ERROR: Redirect to a local/private host is blocked"
                     }
                     val contentType = response.header("Content-Type").orEmpty()
                     val body = response.body ?: return@withContext "ERROR: Empty response"
@@ -332,7 +387,7 @@ object WebTools {
                         return@withContext "ERROR: Page is too large (${body.contentLength()} bytes)"
                     }
                     val bytes = readLimited(body.byteStream(), MAX_PAGE_BYTES)
-                    val text = bytes.toString(Charsets.UTF_8)
+                    val text = decodeBytes(bytes, contentType)
                     val limit = maxChars.coerceIn(500, 20000)
                     if (contentType.contains("html", ignoreCase = true) ||
                         text.trimStart().startsWith("<")
@@ -360,10 +415,26 @@ object WebTools {
                     text.take(limit) +
                         if (text.length > limit) "\n...[truncated at $limit chars]" else ""
                 }
+            } catch (e: BlockedHostException) {
+                "ERROR: ${e.message}"
             } catch (e: Exception) {
                 "ERROR: Fetch failed: ${e.message}"
             }
         }
+
+    private fun decodeBytes(bytes: ByteArray, contentType: String): String {
+        val charsetName = Regex("""charset\s*=\s*["']?([A-Za-z0-9._-]+)""", RegexOption.IGNORE_CASE)
+            .find(contentType)?.groupValues?.getOrNull(1)
+            ?: Regex("""charset\s*=\s*["']?([A-Za-z0-9._-]+)""", RegexOption.IGNORE_CASE)
+                .find(String(bytes, 0, minOf(bytes.size, 2048), Charsets.ISO_8859_1))
+                ?.groupValues?.getOrNull(1)
+        val charset: Charset = if (charsetName != null) {
+            runCatching { Charset.forName(charsetName) }.getOrElse { Charsets.UTF_8 }
+        } else {
+            Charsets.UTF_8
+        }
+        return bytes.toString(charset)
+    }
 
     private fun duckDuckGo(query: String): List<SearchResult> {
         val url = "https://html.duckduckgo.com/html/?q=" +
@@ -440,12 +511,16 @@ object WebTools {
             .header("User-Agent", USER_AGENT)
             .header("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
             .build()
-        return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body ?: return null
-            if (body.contentLength() > MAX_PAGE_BYTES) return null
-            readLimited(body.byteStream(), MAX_PAGE_BYTES).toString(Charsets.UTF_8)
-        }
+        return runCatching {
+            executeChecked(request, allowLocal = false).use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body ?: return null
+                if (body.contentLength() > MAX_PAGE_BYTES) return null
+                val bytes = readLimited(body.byteStream(), MAX_PAGE_BYTES + 1)
+                if (bytes.size > MAX_PAGE_BYTES) return null
+                decodeBytes(bytes, response.header("Content-Type").orEmpty())
+            }
+        }.getOrNull()
     }
 
     private fun resolveDuckDuckGo(href: String): String {
@@ -456,18 +531,63 @@ object WebTools {
     }
 
     private fun isPrivateHost(host: String): Boolean {
-        val h = host.lowercase()
-        if (h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "0.0.0.0") return true
-        if (h.endsWith(".local") || h.endsWith(".internal")) return true
-        if (h.startsWith("10.") || h.startsWith("127.") || h.startsWith("169.254.")) {
+        val h = host.trim().trim('[', ']').trimEnd('.').lowercase()
+        if (h.isEmpty()) return true
+        if (h == "localhost" || h.endsWith(".localhost") ||
+            h.endsWith(".local") || h.endsWith(".internal") ||
+            h.endsWith(".home.arpa")
+        ) {
             return true
         }
-        if (h.startsWith("192.168.")) return true
-        if (h.startsWith("172.")) {
-            val second = h.split(".").getOrNull(1)?.toIntOrNull() ?: return false
-            return second in 16..31
+        // Literal IPv4/IPv6 or a DNS name resolving to private addresses.
+        val addresses = try {
+            InetAddress.getAllByName(h)
+        } catch (_: java.net.UnknownHostException) {
+            return false
+        } catch (_: Exception) {
+            return true
         }
-        return false
+        if (addresses.isEmpty()) return true
+        return addresses.any { isPrivateAddress(it) }
+    }
+
+    private fun isPrivateAddress(address: InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            address.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = address.address
+        if (address is Inet4Address && bytes.size == 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0 || b0 == 10 || b0 == 127) return true
+            if (b0 == 169 && b1 == 254) return true
+            if (b0 == 172 && b1 in 16..31) return true
+            if (b0 == 192 && b1 == 168) return true
+            if (b0 == 100 && b1 in 64..127) return true // CGNAT
+            if (b0 == 198 && (b1 == 18 || b1 == 19)) return true
+            if (b0 >= 224) return true
+            return false
+        }
+        if (address is Inet6Address && bytes.size == 16) {
+            // IPv4-mapped / IPv4-compatible addresses.
+            val prefixZero = (0 until 10).all { bytes[it].toInt() == 0 }
+            val mapped = prefixZero &&
+                ((bytes[10].toInt() and 0xFF) == 0xFF || (bytes[10].toInt() == 0 && bytes[11].toInt() == 0))
+            if (mapped && (bytes[10].toInt() and 0xFF) == 0xFF) {
+                val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                return isPrivateAddress(v4)
+            }
+            val first = bytes[0].toInt() and 0xFF
+            // Unique local fc00::/7
+            if ((first and 0xFE) == 0xFC) return true
+            // Link-local fe80::/10
+            if (first == 0xFE && ((bytes[1].toInt() and 0xC0) == 0x80)) return true
+            return false
+        }
+        return true
     }
 
     private fun readLimited(input: InputStream, max: Int): ByteArray {

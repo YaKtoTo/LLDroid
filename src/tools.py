@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import logging
+from typing import TYPE_CHECKING, cast
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .executor import Executor
@@ -170,6 +173,20 @@ TOOLS_SCHEMA: list[dict[str, object]] = [
 ]
 
 
+def _tool_names() -> frozenset[str]:
+    names: set[str] = set()
+    for entry in TOOLS_SCHEMA:
+        func = entry.get("function")
+        if isinstance(func, dict):
+            name = func.get("name")
+            if isinstance(name, str):
+                names.add(name)
+    return frozenset(names)
+
+
+ALLOWED_TOOL_NAMES = _tool_names()
+
+
 class ToolsRegistry:
     def __init__(self, executor: Executor) -> None:
         self._executor = executor
@@ -178,14 +195,27 @@ class ToolsRegistry:
         return TOOLS_SCHEMA
 
     async def execute_tool(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
-        method_name = name
-        handler = getattr(self._executor, method_name, None)
-        if handler is None:
+        if name not in ALLOWED_TOOL_NAMES:
             return {"error": f"Unknown tool: {name}"}
-        result = await handler(**arguments)
+        if not isinstance(arguments, dict):
+            return {"error": "Tool arguments must be an object"}
+        try:
+            from .executor import Action, ActionType
+
+            if name not in (
+                "tap", "swipe", "long_press", "input_text", "press_key",
+                "launch_app", "wait", "screenshot", "shell", "done", "fail",
+            ):
+                return {"error": f"Unknown tool: {name}"}
+            action = Action(action=cast(ActionType, name), params=arguments)
+            result = await self._executor.execute(action)
+        except Exception as e:
+            logger.exception("Tool %s failed: %s", name, e)
+            return {"success": False, "output": "", "error": str(e), "duration_ms": 0.0}
         return {
             "success": result.success,
             "output": result.output,
             "error": result.error,
             "duration_ms": result.duration_ms,
         }
+

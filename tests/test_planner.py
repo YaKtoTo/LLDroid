@@ -229,7 +229,12 @@ class TestPlannerIntegration:
         env: MockEnvironment, executor: Executor,
     ) -> None:
         planner._guard = Guard(safety_mode="normal")
+        planner._guard.request_user_confirmation = lambda action: False  # type: ignore[method-assign]
         env.set_ui_dump(_home_xml())
+        env.mock_command(
+            "reboot",
+            ShellResult(stdout="rebooted", stderr="", returncode=0),
+        )
 
         responses = [
             LLMResponse(
@@ -246,7 +251,11 @@ class TestPlannerIntegration:
         mock_llm.send_message = AsyncMock(side_effect=responses)
 
         result = await planner.run("Test with blocked action")
-        assert result.success is True
+        assert result.success is False
+        assert result.final_state == "denied"
+        assert result.context is not None
+        assert result.context.steps[0].result.success is False
+        assert mock_llm.send_message.await_count == 1
 
     @pytest.mark.asyncio
     async def test_format_result(self, planner: Planner, mock_llm: AsyncMock) -> None:
@@ -260,3 +269,4 @@ class TestPlannerIntegration:
         assert "SUCCESS" in output
         assert "Open app" in output
         assert "Steps: 2" in output
+

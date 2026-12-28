@@ -6,7 +6,14 @@ import logging
 
 from openai import AsyncOpenAI
 
-from .llm_client import LLMClient, LLMResponse, TokenUsage, parse_json_safe, with_retry
+from .llm_client import (
+    LLMClient,
+    LLMResponse,
+    TokenUsage,
+    llm_timeout,
+    parse_json_safe,
+    with_retry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +23,12 @@ BASE_URL = "https://api.deepseek.com"
 
 class DeepSeekClient(LLMClient):
     def __init__(self, api_key: str, default_model: str = "deepseek-chat") -> None:
-        self._client = AsyncOpenAI(api_key=api_key, base_url=BASE_URL)
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=BASE_URL,
+            timeout=llm_timeout(),
+            max_retries=0,
+        )
         self._default_model = default_model
 
     @with_retry(max_retries=3, base_delay=1.0)
@@ -47,3 +59,6 @@ class DeepSeekClient(LLMClient):
             usage=usage,
             model=model_name,
         )
+
+    async def aclose(self) -> None:
+        await self._client.close()

@@ -107,10 +107,8 @@ object ShellJobs {
         return try {
             builder.redirectErrorStream(true)
             builder.redirectOutput(ProcessBuilder.Redirect.appendTo(job.logFile))
-            val before = ProcessTree.directChildren(android.os.Process.myPid())
             val proc = builder.start()
-            val after = ProcessTree.directChildren(android.os.Process.myPid())
-            job.pid = (after - before).firstOrNull()
+            job.pid = runCatching { proc.pid().toInt() }.getOrNull()
             job.process = proc
             val watcher = Thread({
                 var code = 1

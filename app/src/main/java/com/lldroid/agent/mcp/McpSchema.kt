@@ -144,7 +144,19 @@ object McpSchemaValidator {
         }
     }
 
-    private fun isIntegerValue(value: Any?): Boolean = value is Int || value is Long || value is Short || value is Byte
+    private fun isIntegerValue(value: Any?): Boolean = when (value) {
+        is Int, is Long, is Short, is Byte -> true
+        // JSON-клиенты (JS/Python) иногда присылают целые как Double (1.0).
+        is Double -> value.isFinite() &&
+            value == Math.rint(value) &&
+            value >= Long.MIN_VALUE.toDouble() &&
+            value <= Long.MAX_VALUE.toDouble()
+        is Float -> value.isFinite() &&
+            value.toDouble() == Math.rint(value.toDouble()) &&
+            value >= Long.MIN_VALUE.toFloat() &&
+            value <= Long.MAX_VALUE.toFloat()
+        else -> false
+    }
 
     private fun validateInteger(
         schema: JSONObject,

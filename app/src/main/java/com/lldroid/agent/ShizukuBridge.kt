@@ -99,6 +99,14 @@ object ShizukuBridge {
             if (nl <= 0) return ExecResult(1, "", "bad service response")
             val code = raw.substring(0, nl).trim().toIntOrNull() ?: 1
             val rest = raw.substring(nl + 1)
+            val second = rest.indexOf('\n')
+            val outLen = if (second >= 0) rest.substring(0, second).trim().toIntOrNull() else null
+            if (outLen != null && outLen >= 0 && second + 1 + outLen <= rest.length) {
+                val out = rest.substring(second + 1, second + 1 + outLen)
+                val err = rest.substring(second + 1 + outLen)
+                return ExecResult(code, out.trim(), err.trim())
+            }
+            // Backward-compatible fallback for the old marker protocol.
             val marker = "\n<<<ERR>>>\n"
             val idx = rest.indexOf(marker)
             if (idx >= 0) {

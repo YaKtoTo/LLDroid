@@ -403,7 +403,9 @@ fun Modifier.v4Background(): Modifier {
  */
 internal class V4GlassSlot {
     var layer: GraphicsLayer? = null
-    var shader: RuntimeShader? = null
+    // Any?, а не RuntimeShader?: поле класса с типом API 33 приводит к
+    // NoClassDefFoundError на Android 10–12 при загрузке/верификации класса.
+    var shader: Any? = null
     var position: Offset = Offset.Zero
     var size: IntSize = IntSize.Zero
     var density: Density? = null
@@ -463,62 +465,64 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                     backdrop.layer.record(IntSize(width, height)) {
                         this@drawWithContent.drawContent()
                     }
-                    // Каждый стеклянный элемент получает собственную копию
-                    // фона в своих локальных координатах (с полем под
-                    // преломление у кромки), записанную штатным
-                    // ContentDrawScope.record.
-                    backdrop.slots.forEach { slot ->
-                        val layer = slot.layer
-                        val shader = slot.shader
-                        val sw = slot.size.width
-                        val sh = slot.size.height
-                        if (layer == null || shader == null || sw <= 0 || sh <= 0) {
-                            slot.recorded = false
-                            return@forEach
-                        }
-                        try {
-                            val margin = slot.marginPx
-                            val lw = (sw + margin * 2f).toInt().coerceAtLeast(1)
-                            val lh = (sh + margin * 2f).toInt().coerceAtLeast(1)
-                            shader.setFloatUniform("resolution", lw.toFloat(), lh.toFloat())
-                            shader.setFloatUniform("elementOrigin", margin, margin)
-                            shader.setFloatUniform("elementSize", sw.toFloat(), sh.toFloat())
-                            shader.setFloatUniform("cornerRadius", slot.radiusPx)
-                            // Фаска не должна перекрывать весь элемент: для
-                            // компактной капсулы берём ~30% её меньшей стороны.
-                            val band = minOf(
-                                slot.edgeBandPx,
-                                minOf(sw.toFloat(), sh.toFloat()) * 0.30f,
-                            )
-                            shader.setFloatUniform("edgeBand", band)
-                            shader.setFloatUniform("refraction", 0.44f)
-                            shader.setFloatUniform("chromatic", 0.6f)
-                            shader.setFloatUniform("rimStrength", 0.08f)
-                            layer.record(IntSize(lw, lh)) {
-                                translate(
-                                    left = backdrop.positionInRoot.x + margin - slot.position.x,
-                                    top = backdrop.positionInRoot.y + margin - slot.position.y,
-                                ) {
-                                    this@drawWithContent.drawContent()
-                                }
+                    // AGSL RuntimeShader и его uniforms доступны только с API 33;
+                    // на API 31–32 остаётся blur-фолбэк через blurredLayer.
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        backdrop.slots.forEach { slot ->
+                            val layer = slot.layer
+                            val shader = slot.shader as? RuntimeShader
+                            val sw = slot.size.width
+                            val sh = slot.size.height
+                            if (layer == null || shader == null || sw <= 0 || sh <= 0) {
+                                slot.recorded = false
+                                return@forEach
                             }
-                            // Сначала линза-шейдер, затем гладкое GPU-размытие:
-                            // сумма 13 сдвинутых копий давала грязные «двойники».
-                            val lensEffect = RenderEffect.createRuntimeShaderEffect(
-                                shader,
-                                "content",
-                            )
-                            val blurEffect = RenderEffect.createBlurEffect(
-                                slot.blurPx,
-                                slot.blurPx,
-                                Shader.TileMode.CLAMP,
-                            )
-                            layer.renderEffect = RenderEffect
-                                .createChainEffect(blurEffect, lensEffect)
-                                .asComposeRenderEffect()
-                            slot.recorded = true
-                        } catch (_: Throwable) {
-                            slot.recorded = false
+                            try {
+                                val margin = slot.marginPx
+                                val lw = (sw + margin * 2f).toInt().coerceAtLeast(1)
+                                val lh = (sh + margin * 2f).toInt().coerceAtLeast(1)
+                                shader.setFloatUniform("resolution", lw.toFloat(), lh.toFloat())
+                                shader.setFloatUniform("elementOrigin", margin, margin)
+                                shader.setFloatUniform("elementSize", sw.toFloat(), sh.toFloat())
+                                shader.setFloatUniform("cornerRadius", slot.radiusPx)
+                                // Фаска не должна перекрывать весь элемент: для
+                                // капсулы берём ~30% её меньшей стороны.
+                                val band = minOf(
+                                    slot.edgeBandPx,
+                                    minOf(sw.toFloat(), sh.toFloat()) * 0.30f,
+                                )
+                                shader.setFloatUniform("edgeBand", band)
+                                shader.setFloatUniform("refraction", 0.44f)
+                                shader.setFloatUniform("chromatic", 0.6f)
+                                shader.setFloatUniform("rimStrength", 0.08f)
+                                layer.record(IntSize(lw, lh)) {
+                                    translate(
+                                        left = backdrop.positionInRoot.x + margin -
+                                            slot.position.x,
+                                        top = backdrop.positionInRoot.y + margin -
+                                            slot.position.y,
+                                    ) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                }
+                                // Сначала линза-шейдер, затем гладкое GPU-размытие:
+                                // сумма 13 сдвинутых копий давала грязные «двойники».
+                                val lensEffect = RenderEffect.createRuntimeShaderEffect(
+                                    shader,
+                                    "content",
+                                )
+                                val blurEffect = RenderEffect.createBlurEffect(
+                                    slot.blurPx,
+                                    slot.blurPx,
+                                    Shader.TileMode.CLAMP,
+                                )
+                                layer.renderEffect = RenderEffect
+                                    .createChainEffect(blurEffect, lensEffect)
+                                    .asComposeRenderEffect()
+                                slot.recorded = true
+                            } catch (_: Throwable) {
+                                slot.recorded = false
+                            }
                         }
                     }
                     backdrop.blurredLayer.renderEffect =
@@ -628,7 +632,7 @@ fun Modifier.v4Glass(
     val gfx = LocalGraphicsContext.current
     val slot = remember { V4GlassSlot() }
     val glassLayer = remember(gfx) { gfx.createGraphicsLayer() }
-    val lensShader = remember {
+    val lensShader: Any? = remember {
         if (Build.VERSION.SDK_INT >= 33) {
             runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull()
         } else {

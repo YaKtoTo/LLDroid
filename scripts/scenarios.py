@@ -79,6 +79,8 @@ async def main() -> None:
         print(f"{r['name']:<45} {status:<8} {r['steps']:<7} {r['time_s']}s")
     print("-" * 70)
     print(f"Total: {passed}/{len(results)} passed, {total_time:.0f}s total")
+    if passed != len(results):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

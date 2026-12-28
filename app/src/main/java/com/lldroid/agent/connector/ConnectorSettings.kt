@@ -122,6 +122,7 @@ object ConnectorSettings {
             prefs.edit()
                 .putString(KEY_PAIRING_ENC, encrypt(legacy))
                 .remove(KEY_PAIRING)
+                .putLong(KEY_PAIRING_UNTIL, System.currentTimeMillis() + PAIRING_TTL_MS)
                 .apply()
         }
         val envelope = prefs.getString(KEY_PAIRING_ENC, "") ?: ""

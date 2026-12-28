@@ -20,7 +20,7 @@ data class LlmReplyText(
  */
 object LlmReasoning {
     private val thinkTag = Regex(
-        "(?is)<(think|thinking|reasoning)>(.*?)</(think|thinking|reasoning)>",
+        "(?is)<(think|thinking|reasoning)>(.*?)</\\1>",
     )
     private val openThink = Regex("(?is)<(think|thinking|reasoning)>")
 
@@ -31,25 +31,32 @@ object LlmReasoning {
         val content = StringBuilder()
         var last = 0
         for (match in thinkTag.findAll(text)) {
+            if (insideFence(text, match.range.first)) continue
             content.append(text, last, match.range.first)
-            val open = match.groupValues[1]
-            val close = match.groupValues[3]
-            if (open.equals(close, ignoreCase = true)) {
-                val body = match.groupValues[2].trim()
-                if (body.isNotEmpty()) reasoning.append(body).append('\n')
-            }
+            val body = match.groupValues[2].trim()
+            if (body.isNotEmpty()) reasoning.append(body).append('\n')
             last = match.range.last + 1
         }
         content.append(text, last, text.length)
         var clean = content.toString()
-        // Незакрытый тег (ответ обрезан) считаем началом рассуждений.
-        val open = openThink.find(clean)
+        // Незакрытый тег reasoning: только вне fenced-блока кода.
+        val open = openThink.findAll(clean).firstOrNull { !insideFence(clean, it.range.first) }
         if (open != null) {
             val body = clean.substring(open.range.last + 1).trim()
             if (body.isNotEmpty()) reasoning.append(body).append('\n')
             clean = clean.substring(0, open.range.first)
         }
         return clean.trim() to reasoning.toString().trim()
+    }
+
+    private fun insideFence(text: String, index: Int): Boolean {
+        var count = 0
+        var pos = text.indexOf("```")
+        while (pos >= 0 && pos < index) {
+            count++
+            pos = text.indexOf("```", pos + 3)
+        }
+        return count % 2 == 1
     }
 
     /** Рассуждения из message/choice OpenAI-совместимого ответа. */
@@ -75,13 +82,13 @@ object LlmReasoning {
                 is JSONObject -> {
                     val text = item.optString("text").ifBlank {
                         val summary = item.optJSONArray("summary") ?: return@ifBlank ""
-                        buildString {
+                        buildList {
                             for (j in 0 until summary.length()) {
                                 val part = summary.optJSONObject(j) ?: continue
                                 val value = part.optString("text")
-                                if (value.isNotBlank()) append(value)
+                                if (value.isNotBlank()) add(value.trim())
                             }
-                        }
+                        }.joinToString("\n")
                     }
                     if (text.isNotBlank()) sb.append(text.trim()).append('\n')
                 }
@@ -101,13 +108,17 @@ object LlmReasoning {
             ?: return LlmReplyText("", "", promptTokens)
         val content = when (val value = message.opt("content")) {
             is String -> value
-            is JSONArray -> buildString {
+            is JSONArray -> buildList {
                 for (i in 0 until value.length()) {
-                    val part = value.optJSONObject(i) ?: continue
-                    val text = part.optString("text")
-                    if (text.isNotBlank()) append(text)
+                    when (val item = value.opt(i)) {
+                        is JSONObject -> {
+                            val text = item.optString("text")
+                            if (text.isNotBlank()) add(text)
+                        }
+                        is String -> if (item.isNotBlank()) add(item)
+                    }
                 }
-            }
+            }.joinToString("\n")
             else -> ""
         }
         val (clean, tagReasoning) = splitThinkTags(content)
@@ -122,12 +133,15 @@ object LlmReasoning {
         val promptTokens = root.optJSONObject("usage")?.optInt("input_tokens", 0) ?: 0
         val blocks = root.optJSONArray("content")
             ?: return LlmReplyText("", "", promptTokens)
-        val content = StringBuilder()
+        val content = ArrayList<String>()
         val reasoning = StringBuilder()
         for (i in 0 until blocks.length()) {
             val block = blocks.optJSONObject(i) ?: continue
             when (block.optString("type")) {
-                "text" -> content.append(block.optString("text"))
+                "text" -> {
+                    val text = block.optString("text")
+                    if (text.isNotBlank()) content += text
+                }
                 "thinking" -> {
                     val text = block.optString("thinking")
                     if (text.isNotBlank()) reasoning.append(text.trim()).append('\n')
@@ -135,7 +149,7 @@ object LlmReasoning {
             }
         }
         return LlmReplyText(
-            content.toString().trim(),
+            content.joinToString("\n").trim(),
             reasoning.toString().trim(),
             promptTokens,
         )
@@ -152,7 +166,7 @@ object LlmReasoning {
             ?.optJSONObject("content")
             ?.optJSONArray("parts")
             ?: return LlmReplyText("", "", promptTokens)
-        val content = StringBuilder()
+        val content = ArrayList<String>()
         val reasoning = StringBuilder()
         for (i in 0 until parts.length()) {
             val part = parts.optJSONObject(i) ?: continue
@@ -161,11 +175,11 @@ object LlmReasoning {
             if (part.optBoolean("thought", false)) {
                 reasoning.append(text.trim()).append('\n')
             } else {
-                content.append(text)
+                content += text
             }
         }
         return LlmReplyText(
-            content.toString().trim(),
+            content.joinToString("\n").trim(),
             reasoning.toString().trim(),
             promptTokens,
         )

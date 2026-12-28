@@ -86,6 +86,23 @@ object RunCheckpointStore {
         }
     }
 
+    /** Копия messages без секретов: ask_user(secret) и очевидные ключи. */
+    internal fun sanitizeMessages(messages: JSONArray): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until messages.length()) {
+            val m = messages.optJSONObject(i) ?: continue
+            val content = m.optString("content")
+            val safe = when {
+                content.startsWith("Secret value:") -> "Secret value: [redacted]"
+                else -> SecretRedactor.redact(content)
+            }
+            val copy = JSONObject(m.toString())
+            copy.put("content", safe)
+            out.put(copy)
+        }
+        return out
+    }
+
     @Synchronized
     fun save(
         chatId: String,
@@ -100,10 +117,10 @@ object RunCheckpointStore {
         val cp = RunCheckpoint(
             chatId = chatId,
             agentId = agentId,
-            task = task,
-            goal = goal,
-            messagesJson = messages.toString(),
-            evidence = evidence.take(20_000),
+            task = SecretRedactor.redact(task),
+            goal = SecretRedactor.redact(goal),
+            messagesJson = sanitizeMessages(messages).toString(),
+            evidence = SecretRedactor.redact(evidence.take(20_000)),
             actionsDone = actionsDone,
             iterations = iterations,
             updatedAt = System.currentTimeMillis(),

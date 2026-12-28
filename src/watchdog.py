@@ -41,6 +41,10 @@ class Watchdog:
                     self._on_timeout()
                 self.ping()
 
+    @property
+    def timeout(self) -> float:
+        return self._timeout
+
     def stop(self) -> None:
         self._running = False
 
@@ -51,10 +55,17 @@ def with_watchdog(
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
-            task = asyncio.ensure_future(func(*args, **kwargs))
-            while not task.done():
-                watchdog.ping()
-                await asyncio.sleep(0.5)
-            return await task
+            watchdog.ping()
+            try:
+                result = await asyncio.wait_for(func(*args, **kwargs), timeout=watchdog.timeout)
+            except TimeoutError:
+                if timeout_exception is TimeoutError:
+                    raise
+                raise timeout_exception(
+                    f"Watchdog timeout after {watchdog.timeout:.1f}s",
+                ) from None
+            watchdog.ping()
+            return result
         return wrapper
     return decorator
+

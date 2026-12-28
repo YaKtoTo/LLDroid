@@ -81,10 +81,25 @@ object ShellSessions {
         val builder = launch.builder
             ?: return OpenResult(false, null, launch.backend, launch.cwd, launch.error)
         return try {
-            val before = ProcessTree.directChildren(android.os.Process.myPid())
             val process = builder.start()
-            val after = ProcessTree.directChildren(android.os.Process.myPid())
-            val pid = (after - before).firstOrNull()
+            val pid = runCatching { process.pid().toInt() }.getOrNull()
+            // A session with a nonexistent cwd dies immediately; report it
+            // instead of returning ok=true for an already dead process.
+            val exited = runCatching { process.waitFor(100, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (!process.isAlive || exited) {
+                val code = runCatching { process.exitValue() }.getOrNull()
+                val err = runCatching {
+                    process.errorStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(500).trim() }
+                }.getOrNull().orEmpty()
+                runCatching { process.destroyForcibly() }
+                val detail = buildString {
+                    append("session exited immediately (exit=")
+                    append(code?.toString() ?: "?")
+                    append(")")
+                    if (err.isNotEmpty()) append(": $err")
+                }
+                return OpenResult(false, null, launch.backend, launch.cwd, detail)
+            }
             val writer = BufferedWriter(
                 OutputStreamWriter(process.outputStream, Charsets.UTF_8),
             )
@@ -169,7 +184,8 @@ object ShellSessions {
                 append("{\n")
                 append(command)
                 if (!command.endsWith("\n")) append('\n')
-                append("} 2>&1\n")
+                // Children must not consume the completion marker from stdin.
+                append("} 2>&1 < /dev/null\n")
                 append("printf '\\n").append(marker).append(":%s\\n' \"$?\"\n")
             }
             try {

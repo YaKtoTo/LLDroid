@@ -925,26 +925,55 @@ object SkillUrlPolicy {
     private fun isPrivateHost(host: String): Boolean {
         val h = host.removePrefix("[").removeSuffix("]")
         if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
-        if (h == "::1" || h == "::") return true
-        if (h.contains(':') &&
-            (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80"))
+        // Резолвим все адреса (включая 2130706433, 0x7f000001, IPv4-mapped IPv6):
+        // нечисловые/неканонические формы и DNS-ребиндинг не должны обходить запрет.
+        val addresses = try {
+            java.net.InetAddress.getAllByName(h)
+        } catch (_: Exception) {
+            return true
+        }
+        if (addresses.isEmpty()) return true
+        return addresses.any { isPrivateAddress(it) }
+    }
+
+    private fun isPrivateAddress(address: java.net.InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            address.isMulticastAddress
         ) {
             return true
         }
-        val parts = h.split('.')
-        if (parts.size == 4) {
-            val nums = parts.map { it.toIntOrNull() }
-            if (nums.all { it != null && it in 0..255 }) {
-                val a = nums[0] ?: return true
-                val b = nums[1] ?: return true
+        val bytes = address.address
+        if (bytes.size == 4) {
+            val a = bytes[0].toInt() and 0xff
+            val b = bytes[1].toInt() and 0xff
+            if (a == 0 || a == 10 || a == 127) return true
+            if (a == 169 && b == 254) return true
+            if (a == 172 && b in 16..31) return true
+            if (a == 192 && b == 168) return true
+            if (a == 100 && b in 64..127) return true
+            if (a == 198 && (b == 18 || b == 19)) return true
+            return false
+        }
+        if (bytes.size == 16) {
+            val b0 = bytes[0].toInt() and 0xff
+            if ((b0 and 0xfe) == 0xfc) return true
+            if (b0 == 0xfe && (bytes[1].toInt() and 0xc0) == 0x80) return true
+            // IPv4-mapped (::ffff:a.b.c.d)
+            val mapped = bytes.copyOfRange(0, 10).all { it.toInt() == 0 } &&
+                bytes[10].toInt() == 0xff && bytes[11].toInt() == 0xff
+            if (mapped) {
+                val a = bytes[12].toInt() and 0xff
+                val b = bytes[13].toInt() and 0xff
                 if (a == 0 || a == 10 || a == 127) return true
                 if (a == 169 && b == 254) return true
                 if (a == 172 && b in 16..31) return true
                 if (a == 192 && b == 168) return true
                 if (a == 100 && b in 64..127) return true
             }
+            return false
         }
-        return false
+        return true
     }
 }
 

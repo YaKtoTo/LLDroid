@@ -19,6 +19,9 @@ class McpServer(
 ) {
     val policy: McpPolicy get() = config.policy
 
+    @Volatile
+    private var initialized: Boolean = false
+
     fun visibleTools(): List<McpToolSpec> = config.policy.visibleTools(McpToolCatalog.tools)
 
     /** Обрабатывает одно JSON-RPC сообщение. Возвращает null для notification. */
@@ -97,6 +100,16 @@ class McpServer(
             return null
         }
         state.recordRequest()
+        if (!initialized && methodValue in INITIALIZE_REQUIRED_METHODS) {
+            state.recordError(McpErrorCodes.CODE_NOT_READY)
+            return McpJson.errorResponse(
+                id = id,
+                numericCode = McpErrorCodes.NOT_READY,
+                code = McpErrorCodes.CODE_NOT_READY,
+                reason = "Server is not initialized; call initialize first",
+                hint = "Send the MCP initialize request before $methodValue.",
+            )
+        }
         return try {
             val result = dispatch(methodValue, params)
             McpJson.resultResponse(id, result)
@@ -117,7 +130,10 @@ class McpServer(
     }
 
     private suspend fun dispatch(method: String, params: JSONObject): JSONObject = when (method) {
-        "initialize" -> initialize(params)
+        "initialize" -> {
+            initialized = true
+            initialize(params)
+        }
         "ping" -> JSONObject()
         "tools/list" -> toolsList()
         "tools/call" -> toolsCall(params)
@@ -133,6 +149,7 @@ class McpServer(
     private fun initialize(params: JSONObject): JSONObject {
         val requested = params.optString("protocolVersion", "").ifBlank { null }
         val version = McpProtocol.negotiateProtocolVersion(requested)
+        initialized = true
         return JSONObject().apply {
             put("protocolVersion", version)
             put(
@@ -277,7 +294,7 @@ class McpServer(
         }
         val ok = result.optBoolean("ok", true)
         state.recordToolCall(tool.name, ok, System.currentTimeMillis() - started)
-        return McpJson.toolResult(result)
+        return McpJson.toolResult(result, isError = !ok)
     }
 
     private suspend fun execute(name: String, arguments: JSONObject): JSONObject = when (name) {
@@ -291,5 +308,9 @@ class McpServer(
             code = McpErrorCodes.CODE_TOOL_NOT_FOUND,
             message = "Unknown tool '$name'",
         )
+    }
+
+    companion object {
+        private val INITIALIZE_REQUIRED_METHODS = setOf("tools/list", "tools/call")
     }
 }

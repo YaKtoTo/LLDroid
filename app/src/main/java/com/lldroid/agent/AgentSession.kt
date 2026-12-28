@@ -64,6 +64,7 @@ object AgentSession {
     private var chatsJob: kotlinx.coroutines.Job? = null
     @Volatile private var pending: Conversation? = null
     @Volatile private var persistGeneration = 0L
+    private var compactGeneration = 0L
     private val saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     fun init(context: Context) {
@@ -110,6 +111,7 @@ object AgentSession {
         contextUsedTokens = 0
         contextLimitTokens = 0
         contextExact = false
+        compactGeneration++
         compacting = false
         manualCompactRequested = false
         liveContextOverview = null
@@ -141,6 +143,7 @@ object AgentSession {
         contextUsedTokens = conv.contextUsedTokens
         contextLimitTokens = conv.contextLimitTokens
         contextExact = conv.contextExact
+        compactGeneration++
         compacting = false
         manualCompactRequested = false
         liveContextOverview = null
@@ -267,6 +270,8 @@ object AgentSession {
             return null
         }
         if (compacting) return null
+        val chatAtStart = currentId
+        val generation = ++compactGeneration
         compacting = true
         return try {
             val provider = SettingsManager.activeProvider()
@@ -276,6 +281,9 @@ object AgentSession {
             val previous = checkpoint
             val result = withContext(Dispatchers.IO) {
                 ContextCompactor.buildIdleCheckpoint(history, snapshotMessages, previous, model)
+            }
+            if (generation != compactGeneration || currentId != chatAtStart || isRunning) {
+                return null
             }
             when (result) {
                 is ContextCompactor.IdleResult.Success -> {
@@ -295,7 +303,7 @@ object AgentSession {
         } catch (e: Exception) {
             e.message ?: "?"
         } finally {
-            compacting = false
+            if (generation == compactGeneration) compacting = false
         }
     }
 
@@ -464,7 +472,7 @@ object AgentSession {
         update(agentId) { parts ->
             val last = parts.lastOrNull()
             if (last is ChatPart.Text) {
-                parts.dropLast(1) + ChatPart.Text((last.text + "\n" + step).take(4000))
+                parts.dropLast(1) + ChatPart.Text((last.text + "\n" + step).takeLast(4000))
             } else {
                 (parts + ChatPart.Text(step)).takeLast(120)
             }
@@ -512,7 +520,7 @@ object AgentSession {
         fun merge(old: String): String = if (delta) {
             (old + text).takeLast(6000)
         } else {
-            (old + "\n" + text).take(3000)
+            (old + "\n" + text).takeLast(3000)
         }
         val last = parts.lastOrNull()
         if (last is ChatPart.Thinking) {
@@ -544,9 +552,10 @@ object AgentSession {
     /** Ответ пользователя на ask_user; для secret значение уходит только в run. */
     fun answerAsk(answer: String) {
         val ask = pendingAsk ?: return
-        if (AgentCore.submitAnswer(ask.id, answer)) {
-            pendingAsk = null
-        }
+        AgentCore.submitAnswer(ask.id, answer)
+        // Ответ (включая secret) уходит только в run и не остаётся в UI-состоянии;
+        // устаревший pendingAsk тоже очищаем, даже если run уже не ждёт ответа.
+        if (pendingAsk?.id == ask.id) pendingAsk = null
     }
 
     fun cancelAsk() {
@@ -732,13 +741,13 @@ object AgentSession {
         if (isRunning) return 0
         val targets = ids - 0L
         if (targets.isEmpty()) return 0
+        val removedCount = messages.count { it.id in targets }
+        if (removedCount == 0) return 0
         dropCheckpointIfCovered(targets)
-        val removed = messages.removeAll { it.id in targets }
-        if (removed) {
-            refreshContextUsage()
-            saveNow()
-        }
-        return if (removed) targets.size else 0
+        messages.removeAll { it.id in targets }
+        refreshContextUsage()
+        saveNow()
+        return removedCount
     }
 
     fun updateDraft(text: String) {
@@ -789,8 +798,13 @@ object AgentSession {
         if (titleGenerated) return
         if (titleJob?.isActive == true) return
         val conversationId = currentId
+        val titleProvider = SettingsManager.activeProvider()
+        val titleKey = SettingsManager.apiKey(titleProvider)
+        val titleModel = SettingsManager.model(titleProvider)
         titleJob = ioScope.launch {
-            val generated = TitleGenerator.generate(task, reply)
+            val generated = TitleGenerator.generate(
+                task, reply, titleProvider, titleKey, titleModel,
+            )
             if (generated == null) {
                 android.util.Log.d("LLDroid", "TITLE: no title generated")
                 return@launch
