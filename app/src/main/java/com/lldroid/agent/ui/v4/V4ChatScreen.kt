@@ -769,43 +769,22 @@ fun V4ChatScreen(
                 .fillMaxSize()
                 .padding(bottom = bottomInset),
         ) {
-            // Шапка-капсула поверх ленты + быстрый «Новый чат».
-            Row(
+            // Шапка-капсула поверх ленты (без логотипа).
+            V4Capsule(
+                provider = provider,
+                model = model,
+                reasoning = reasoning,
+                used = AgentSession.contextUsedTokens,
+                limit = AgentSession.contextLimitTokens,
+                onModel = { activeSheet = V4Sheet.MODEL },
+                onContext = { activeSheet = V4Sheet.CONTEXT },
+                onMenu = { activeSheet = V4Sheet.MENU },
+                onNewChat = { newChatAction() },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                V4Capsule(
-                    provider = provider,
-                    model = model,
-                    reasoning = reasoning,
-                    used = AgentSession.contextUsedTokens,
-                    limit = AgentSession.contextLimitTokens,
-                    onModel = { activeSheet = V4Sheet.MODEL },
-                    onContext = { activeSheet = V4Sheet.CONTEXT },
-                    onMenu = { activeSheet = V4Sheet.MENU },
-                    modifier = Modifier.weight(1f),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .v4Glass(radius = 26.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) { newChatAction() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = V4Icons.NewChat,
-                        contentDescription = AppText.t("Новый чат"),
-                        tint = accent.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
+            )
 
             Column(
                 modifier = Modifier
@@ -1126,6 +1105,7 @@ private fun V4Capsule(
     onModel: () -> Unit,
     onContext: () -> Unit,
     onMenu: () -> Unit,
+    onNewChat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalV4Accent.current
@@ -1199,15 +1179,29 @@ private fun V4Capsule(
                     .background(accent.primary.copy(alpha = 0.10f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(48.dp)
+                        .clickable(role = Role.Button, onClick = onNewChat),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = V4Icons.NewChat,
+                        contentDescription = AppText.t("Новый чат"),
+                        tint = accent.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(accent.primary.copy(alpha = 0.16f)),
+                )
                 Row(
                     modifier = Modifier
                         .height(48.dp)
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = V4Radius.CapsuleInner,
-                                bottomStart = V4Radius.CapsuleInner,
-                            ),
-                        )
                         .clickable(role = Role.Button, onClick = onContext)
                         .padding(start = 11.dp, end = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1238,12 +1232,6 @@ private fun V4Capsule(
                     modifier = Modifier
                         .width(44.dp)
                         .height(48.dp)
-                        .clip(
-                            RoundedCornerShape(
-                                topEnd = V4Radius.CapsuleInner,
-                                bottomEnd = V4Radius.CapsuleInner,
-                            ),
-                        )
                         .clickable(role = Role.Button, onClick = onMenu),
                     contentAlignment = Alignment.Center,
                 ) {
