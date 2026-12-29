@@ -20,11 +20,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 LLM_TIMEOUT_SECONDS = 30.0
-LLM_CONNECT_TIMEOUT_SECONDS = 10.0
 
 
-def llm_timeout() -> httpx.Timeout:
-    return httpx.Timeout(LLM_TIMEOUT_SECONDS, connect=LLM_CONNECT_TIMEOUT_SECONDS)
+def llm_timeout() -> float:
+    # openai>=3/anthropic>=2 перешли на httpx2, а старые версии ждут httpx;
+    # обычное число секунд принимают оба поколения SDK без конфликта типов.
+    return LLM_TIMEOUT_SECONDS
 
 
 @dataclass
