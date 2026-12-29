@@ -295,7 +295,9 @@ object LlmApi {
         val headers = buildMap {
             if (apiKey.isNotBlank()) put("Authorization", "Bearer ${apiKey.trim()}")
         }
-        val data = getJson(url, headers).optJSONArray("data") ?: return emptyList()
+        val root = getJson(url, headers)
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val rootHint = ContextWindow.parseHint(root)
         val out = ArrayList<ModelEntry>()
         for (i in 0 until data.length()) {
             val item = data.optJSONObject(i) ?: continue
@@ -303,7 +305,7 @@ object LlmApi {
             if (id.isEmpty()) continue
             out += ModelEntry(
                 id,
-                ContextWindow.parseHint(item) ?: 0,
+                ContextWindow.parseHint(item) ?: rootHint ?: 0,
                 ReasoningOptions.parseModel(item),
             )
         }

@@ -141,6 +141,16 @@ internal object ContextWindow {
 
     /** Достаёт размер окна из объекта модели в ответе `/models`. */
     fun parseHint(model: JSONObject): Int? {
+        // llama.cpp /v1/models отдаёт meta.n_ctx — реально настроенный на
+        // сервере контекст. meta.n_ctx_train — тренировочный максимум модели,
+        // его использовать нельзя (иначе 16k сервер считается 131k).
+        val nCtxRaw = model.optJSONObject("meta")?.opt("n_ctx") ?: model.opt("n_ctx")
+        val nCtx = when (nCtxRaw) {
+            is Number -> nCtxRaw.toLong()
+            is String -> nCtxRaw.trim().toLongOrNull()
+            else -> null
+        }
+        normalize(nCtx)?.let { return it }
         val keys = listOf(
             "context_window",
             "context_length",

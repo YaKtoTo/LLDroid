@@ -97,6 +97,21 @@ class TokenBudgetTest {
     }
 
     @Test
+    fun parseLlamaCppMetaNctxInsteadOfTrainingContext() {
+        val item = JSONObject(
+            """{"id":"ggml-org/gemma-4-E4B-it-GGUF:Q4_0","meta":{"n_ctx":16384,"n_ctx_train":131072}}""",
+        )
+        assertEquals(16_384, ContextWindow.parseHint(item))
+        // Только n_ctx_train использовать нельзя: это максимум обучения, а не сервер.
+        assertNull(
+            ContextWindow.parseHint(
+                JSONObject("""{"meta":{"n_ctx_train":131072}}"""),
+            ),
+        )
+        assertEquals(8_192, ContextWindow.parseHint(JSONObject("""{"n_ctx":8192}""")))
+    }
+
+    @Test
     fun heuristicKnowsMajorFamilies() {
         val deepseek = ProviderConfig(
             id = "deepseek",
