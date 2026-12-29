@@ -51,7 +51,7 @@ The project consists of three independent parts.
 
 ### Interface
 
-- OpenCode-style chat: thoughts and tool calls in chronological order.
+- Modern LLDroid UI v4 chat (Material 3): chronological thoughts and tool calls, Liquid Glass header/model capsule, quick "New chat" button, and a model picker that shows only configured providers.
 - Markdown in agent replies: GFM headings, lists, task lists, tables, blockquotes, links, inline styles and fenced code with syntax highlighting and a copy button. Images are loaded inline; raw HTML stays text.
 - Steps between two answers collapse into one line: «12 calls · 3 thoughts — Tap ×5, Shell ×2».
 - Conversation history: Today / Yesterday / Earlier groups, AI-generated short titles, rename and delete.
@@ -141,9 +141,9 @@ flowchart LR
 ## Screenshots
 
 <p align="center">
-  <img src="docs/assets/screenshots/chat-markdown.png" width="32%" alt="Markdown in the chat">
-  <img src="docs/assets/screenshots/chat-markdown-code.png" width="32%" alt="Tables, code blocks and quotes">
-  <img src="docs/assets/screenshots/settings-search.png" width="32%" alt="Web search provider settings">
+  <img src="docs/assets/screenshots/chat-v4.png" width="32%" alt="LLDroid UI v4 chat with Markdown and a code block">
+  <img src="docs/assets/screenshots/model-picker.png" width="32%" alt="Model picker with configured providers and reasoning levels">
+  <img src="docs/assets/screenshots/settings-v4.png" width="32%" alt="LLDroid UI v4 settings">
 </p>
 
 ## Quick start: Android

@@ -51,7 +51,7 @@
 
 ### Интерфейс
 
-- Чат в стиле OpenCode: мысли и вызовы инструментов идут в хронологическом порядке.
+- Чат в современном интерфейсе LLDroid UI v4 (Material 3): мысли и вызовы инструментов в хронологическом порядке, Liquid Glass в шапке и композере, быстрый «Новый чат» и выбор только подключённых провайдеров.
 - Markdown в ответах агента: GFM-заголовки, списки, task list, таблицы, цитаты, ссылки, инлайн-стили и блоки кода с подсветкой синтаксиса и кнопкой копирования. Изображения загружаются и показываются в чате; сырой HTML остаётся текстом.
 - Шаги между двумя ответами сворачиваются в одну строку: «Использовано 12 вызовов · 3 мысли — Тап ×5, Оболочка ×2».
 - История разговоров: группы «Сегодня / Вчера / Ранее», короткие заголовки от ИИ, переименование и удаление.
@@ -139,9 +139,9 @@ flowchart LR
 ## Скриншоты
 
 <p align="center">
-  <img src="docs/assets/screenshots/chat-markdown.png" width="32%" alt="Markdown в чате">
-  <img src="docs/assets/screenshots/chat-markdown-code.png" width="32%" alt="Таблицы, код и цитаты">
-  <img src="docs/assets/screenshots/settings-search.png" width="32%" alt="Настройки провайдера веб-поиска">
+  <img src="docs/assets/screenshots/chat-v4.png" width="32%" alt="Чат LLDroid UI v4 с Markdown и блоком кода">
+  <img src="docs/assets/screenshots/model-picker.png" width="32%" alt="Выбор модели: подключённые провайдеры и уровни рассуждений">
+  <img src="docs/assets/screenshots/settings-v4.png" width="32%" alt="Настройки LLDroid UI v4">
 </p>
 
 ## Быстрый старт: Android

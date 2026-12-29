@@ -13,6 +13,8 @@
 
 ## Аудит 1.0 и стабилизация (28.12.2026)
 
+- **README и скриншоты (30.12.2026):** убрана устаревшая формулировка «чат в стиле OpenCode»; README/README.ru актуализированы под LLDroid UI v4, новые скриншоты (`chat-v4.png`, `model-picker.png`, `settings-v4.png`) на английском, сняты на Poco и обрезаны без системного статус-бара/навигации. Все GitHub Releases приведены к порядку «сначала English, затем `## Русский`» (0.1.0–0.2.0 уже были такими; 0.3.0–0.9.0 переставлены); правило закреплено в `docs/release/notes/README.md`.
+
 - **Release notes с 1.0.0:** описание релиза на GitHub и `docs/release/notes/vX.Y.Z.md` пишем сначала на английском, затем на русском (в 0.9.0 было RU → EN); правило закреплено в `docs/release/notes/README.md`. Issue #20 переведён в работу: метка `bug`, исправление в `feat/1.0.0-final` (`6d7bb11`), закрыть после релиза 1.0.0.
 
 - **Issue #20 (29.12.2026):** исправлено определение контекста custom OpenAI-совместимых провайдеров для llama.cpp: `ContextWindow.parseHint` читает `meta.n_ctx` (реально настроенный на сервере контекст) и не использует `meta.n_ctx_train` (тренировочный максимум); поддержан также `n_ctx` на верхнем уровне и root-level `meta` в ответе `/models`. Добавлен тест `parseLlamaCppMetaNctxInsteadOfTrainingContext`.
