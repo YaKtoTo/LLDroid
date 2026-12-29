@@ -426,6 +426,10 @@ object SettingsManager {
     fun providers(): List<ProviderConfig> =
         LlmProvider.entries.map { ProviderConfig.builtIn(it) } + customProviders()
 
+    /** Провайдер подключён: встроенному нужен сохранённый ключ, кастомный уже добавлен пользователем. */
+    fun isProviderConfigured(provider: ProviderConfig): Boolean =
+        !provider.builtIn || apiKey(provider).isNotBlank()
+
     fun provider(id: String = providerId): ProviderConfig =
         providers().firstOrNull { it.id == id } ?: ProviderConfig.builtIn(LlmProvider.DEEPSEEK)
 

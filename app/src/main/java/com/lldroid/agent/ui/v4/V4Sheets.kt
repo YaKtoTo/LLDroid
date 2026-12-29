@@ -86,7 +86,9 @@ fun V4ModelSheetContent(
     val accent = LocalV4Accent.current
     val scope = rememberCoroutineScope()
     val allProviders = remember(provider.id) {
-        SettingsManager.providers().filter { it.id != provider.id }
+        SettingsManager.providers().filter {
+            it.id != provider.id && SettingsManager.isProviderConfigured(it)
+        }
     }
     var currentModels by remember(provider.id) { mutableStateOf(SettingsManager.models(provider.id)) }
     var reasoningOptions by remember(provider.id, model) {
@@ -96,7 +98,7 @@ fun V4ModelSheetContent(
     var currentError by remember(provider.id) { mutableStateOf("") }
     var otherModels by remember(provider.id) {
         mutableStateOf(
-            SettingsManager.providers().associate { it.id to SettingsManager.models(it.id) },
+            allProviders.associate { it.id to SettingsManager.models(it.id) },
         )
     }
     var expandedId by remember(provider.id) { mutableStateOf<String?>(null) }
@@ -230,116 +232,118 @@ fun V4ModelSheetContent(
             }
         }
 
-        V4Dividers()
+        if (allProviders.isNotEmpty()) {
+            V4Dividers()
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            V4SectionLabel(AppText.t("Другие провайдеры"))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                allProviders.forEach { other ->
-                    val expanded = expandedId == other.id
-                    val models = otherModels[other.id].orEmpty()
-                    val loading = loadingOtherId == other.id
-                    val error = otherErrors[other.id].orEmpty()
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(V4Radius.Control))
-                                .background(
-                                    if (expanded) Color.White.copy(alpha = 0.045f) else Color.Transparent,
-                                )
-                                .clickable {
-                                    expandedId = if (expanded) null else other.id
-                                }
-                                .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = other.label,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = V4Colors.On,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = modelCountLabel(models.size),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = V4Colors.OnVar,
-                                    maxLines = 1,
-                                )
-                            }
-                            Icon(
-                                imageVector = V4Icons.ChevronRight,
-                                contentDescription = null,
-                                tint = V4Colors.OnFaint,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .rotate(if (expanded) 90f else 0f),
-                            )
-                        }
-                        AnimatedVisibility(
-                            visible = expanded,
-                            enter = expandVertically(v4Tween(200)) + fadeIn(v4Tween(180)),
-                            exit = shrinkVertically(v4Tween(160)) + fadeOut(v4Tween(120)),
-                        ) {
-                            Column(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                V4SectionLabel(AppText.t("Другие провайдеры"))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    allProviders.forEach { other ->
+                        val expanded = expandedId == other.id
+                        val models = otherModels[other.id].orEmpty()
+                        val loading = loadingOtherId == other.id
+                        val error = otherErrors[other.id].orEmpty()
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(V4Radius.Control))
+                                    .background(
+                                        if (expanded) Color.White.copy(alpha = 0.045f) else Color.Transparent,
+                                    )
+                                    .clickable {
+                                        expandedId = if (expanded) null else other.id
+                                    }
+                                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (models.isEmpty()) {
-                                    V4Caption(
-                                        if (loading) {
-                                            AppText.t("Загрузка…")
-                                        } else {
-                                            AppText.t("Модели не загружены — откройте Настройки → API")
-                                        },
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = AppText.t("Загрузить модели"),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = accent.primary,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable(enabled = !loading) { loadOther(other) }
-                                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                                        )
-                                        if (loading) {
-                                            SpinnerRing(size = 16.dp, strokeWidth = 2.dp)
-                                        }
-                                    }
-                                } else {
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        models.distinct().forEach { id ->
-                                            V4ModelChip(
-                                                title = id,
-                                                selected = false,
-                                                onClick = { onSelectProviderModel(other, id) },
-                                                modifier = Modifier.widthIn(max = 280.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                if (error.isNotBlank()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = error,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
+                                        text = other.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = V4Colors.On,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                    Text(
+                                        text = modelCountLabel(models.size),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = V4Colors.OnVar,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = V4Icons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = V4Colors.OnFaint,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .rotate(if (expanded) 90f else 0f),
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = expanded,
+                                enter = expandVertically(v4Tween(200)) + fadeIn(v4Tween(180)),
+                                exit = shrinkVertically(v4Tween(160)) + fadeOut(v4Tween(120)),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (models.isEmpty()) {
+                                        V4Caption(
+                                            if (loading) {
+                                                AppText.t("Загрузка…")
+                                            } else {
+                                                AppText.t("Модели не загружены — откройте Настройки → API")
+                                            },
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = AppText.t("Загрузить модели"),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = accent.primary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable(enabled = !loading) { loadOther(other) }
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            )
+                                            if (loading) {
+                                                SpinnerRing(size = 16.dp, strokeWidth = 2.dp)
+                                            }
+                                        }
+                                    } else {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            models.distinct().forEach { id ->
+                                                V4ModelChip(
+                                                    title = id,
+                                                    selected = false,
+                                                    onClick = { onSelectProviderModel(other, id) },
+                                                    modifier = Modifier.widthIn(max = 280.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (error.isNotBlank()) {
+                                        Text(
+                                            text = error,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
                                 }
                             }
                         }

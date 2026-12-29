@@ -769,21 +769,43 @@ fun V4ChatScreen(
                 .fillMaxSize()
                 .padding(bottom = bottomInset),
         ) {
-            // Шапка-капсула поверх ленты (без логотипа).
-            V4Capsule(
-                provider = provider,
-                model = model,
-                reasoning = reasoning,
-                used = AgentSession.contextUsedTokens,
-                limit = AgentSession.contextLimitTokens,
-                onModel = { activeSheet = V4Sheet.MODEL },
-                onContext = { activeSheet = V4Sheet.CONTEXT },
-                onMenu = { activeSheet = V4Sheet.MENU },
+            // Шапка-капсула поверх ленты + быстрый «Новый чат».
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, top = 4.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                V4Capsule(
+                    provider = provider,
+                    model = model,
+                    reasoning = reasoning,
+                    used = AgentSession.contextUsedTokens,
+                    limit = AgentSession.contextLimitTokens,
+                    onModel = { activeSheet = V4Sheet.MODEL },
+                    onContext = { activeSheet = V4Sheet.CONTEXT },
+                    onMenu = { activeSheet = V4Sheet.MENU },
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .v4Glass(radius = 26.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { newChatAction() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = V4Icons.NewChat,
+                        contentDescription = AppText.t("Новый чат"),
+                        tint = accent.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
 
             Column(
                 modifier = Modifier
