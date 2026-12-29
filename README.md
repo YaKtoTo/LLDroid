@@ -1,14 +1,15 @@
 <div align="center">
   <img src="docs/assets/logo.png" width="112" alt="LLDroid">
   <h1>LLDroid</h1>
-  <p><b>Autonomous AI agent for Android</b><br>
-  Sees the screen, taps, types, runs commands, and explains every step in chat.</p>
+  <p><b>Autonomous AI agent for Android with a built-in Debian 13 environment</b><br>
+  Sees the screen, taps, types, runs commands, runs full Linux tools without root, and explains every step in chat.</p>
 
   <p>
     <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square" alt="Android 10+">
     <img src="https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=flat-square" alt="Kotlin 1.9.24">
     <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square" alt="Jetpack Compose">
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
+    <img src="https://img.shields.io/badge/Debian-13%20trixie-A81D33?style=flat-square" alt="Debian 13">
     <a href="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml"><img src="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/YaKtoTo/LLDroid/releases/latest"><img src="https://img.shields.io/github/v/release/YaKtoTo/LLDroid?style=flat-square&label=release" alt="Release"></a>
   </p>
@@ -24,6 +25,8 @@
 
 **LLDroid** is an experimental agent that controls an Android device through the Accessibility API. The model receives the UI tree (and can request OCR, the full XML tree or a screenshot), decides what to do next, and performs actions: taps, swipes, text input, app launches, and shell commands. Every step is visible in the chat.
 
+It also ships with a **built-in Debian 13 (trixie) environment**: PRoot runs a full Linux userland on the phone without root, with `apt`, `gcc`, `git`, Python, `/workspace` and `/sdcard`; on 16 KB page-size devices a bundled qemu-user runs the 4 KB Debian userland.
+
 The project consists of three independent parts.
 
 | Part | Runs on | What it does |
@@ -31,6 +34,13 @@ The project consists of three independent parts.
 | **Android app** | Phone | Full agent loop without a PC: chat, vision, actions, conversation history |
 | **Python core** | PC or Termux | CLI for the autonomous agent, phone control over ADB, pluggable LLM providers |
 | **Connector SDK** | PC or server | Host adapter for external agents: outgoing WSS, JSON-RPC 2.0, typed device commands |
+
+## Highlights
+
+- **Built-in Debian 13 environment** — PRoot for `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`, no root required; `apt`, compilers, Python, git, `/workspace`, `/sdcard`; bundled qemu-user on 16 KB devices; privileged host commands via the root/Shizuku bridge.
+- **Autonomous on-device agent** — Accessibility UI tree, OCR/vision, gestures, files, web and shell with per-step verification; multiple LLM providers and a custom OpenAI-compatible provider.
+- **Extensible** — MCP client, local skills, subagent/task modules, Python core, and a secure WSS connector SDK for external agents.
+- **Modern UI v4** — Jetpack Compose, Material 3, Liquid Glass header/composer, quick New chat, model picker with configured providers, RU/EN.
 
 ## Features
 
@@ -122,6 +132,7 @@ flowchart LR
     E --> G["Gestures and input"]
     E --> P["Apps and keys"]
     E --> H["Shell: plain, root, Shizuku"]
+    E --> DB["Debian 13: PRoot / qemu-user"]
     S --> R["Chat history in JSON"]
 ```
 

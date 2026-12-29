@@ -1,14 +1,15 @@
 <div align="center">
   <img src="docs/assets/logo.png" width="112" alt="LLDroid">
   <h1>LLDroid</h1>
-  <p><b>Автономный ИИ-агент для Android</b><br>
-  Видит экран, нажимает, вводит текст, выполняет команды и объясняет каждый шаг в чате.</p>
+  <p><b>Автономный ИИ-агент для Android со встроенной Debian 13</b><br>
+  Видит экран, нажимает, вводит текст, выполняет команды, запускает полноценный Linux без root и объясняет каждый шаг в чате.</p>
 
   <p>
     <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square" alt="Android 10+">
     <img src="https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=flat-square" alt="Kotlin 1.9.24">
     <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square" alt="Jetpack Compose">
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
+    <img src="https://img.shields.io/badge/Debian-13%20trixie-A81D33?style=flat-square" alt="Debian 13">
     <a href="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml"><img src="https://github.com/YaKtoTo/LLDroid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/YaKtoTo/LLDroid/releases/latest"><img src="https://img.shields.io/github/v/release/YaKtoTo/LLDroid?style=flat-square&label=release" alt="Release"></a>
   </p>
@@ -24,6 +25,8 @@
 
 **LLDroid** — экспериментальный агент, который управляет Android-устройством через Accessibility API. Модель получает дерево интерфейса (и может запросить OCR, полное XML-дерево или скриншот), решает, что делать дальше, и выполняет действия: тапы, свайпы, drag, long press, ввод текста, запуск приложений, shell-команды. Каждый шаг виден в чате.
 
+Внутри также есть **встроенная Debian 13 (trixie)**: PRoot запускает полноценный Linux на телефоне без root — `apt`, `gcc`, `git`, Python, `/workspace` и `/sdcard`; на устройствах с 16 KB страницами 4 KB-окружение Debian запускается через встроенный qemu-user.
+
 Проект состоит из трёх независимых частей.
 
 | Часть | Где работает | Что делает |
@@ -31,6 +34,13 @@
 | **Android-приложение** | На телефоне | Полный цикл агента без ПК: чат, зрение, действия, история разговоров |
 | **Python-ядро** | На ПК или в Termux | CLI автономного агента, управление телефоном через ADB, подключаемые LLM-провайдеры |
 | **Connector SDK** | На ПК или сервере | Host-адаптер для внешних агентов: исходящий WSS, JSON-RPC 2.0, типизированные команды |
+
+## Главное
+
+- **Встроенная Debian 13** — PRoot для `arm64-v8a`, `armeabi-v7a`, `x86` и `x86_64`, root не требуется; `apt`, компиляторы, Python, git, `/workspace`, `/sdcard`; встроенный qemu-user на 16 KB-устройствах; привилегированные host-команды через root/Shizuku-мост.
+- **Автономный агент на телефоне** — Accessibility-дерево, OCR/зрение, жесты, файлы, веб и shell с проверкой результата; несколько LLM-провайдеров и свой OpenAI-совместимый провайдер.
+- **Расширяемость** — MCP-клиент, локальные скиллы, модули субагентов/очереди задач, Python-ядро и защищённый WSS Connector SDK для внешних агентов.
+- **Современный UI v4** — Jetpack Compose, Material 3, Liquid Glass в шапке/композере, быстрый «Новый чат», выбор только подключённых провайдеров, RU/EN.
 
 ## Возможности
 
@@ -120,6 +130,7 @@ flowchart LR
     E --> G["Жесты и ввод"]
     E --> P["Приложения и клавиши"]
     E --> H["Shell: обычный, root, Shizuku"]
+    E --> DB["Debian 13: PRoot / qemu-user"]
     S --> R["История чатов в JSON"]
 ```
 
