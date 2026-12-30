@@ -359,28 +359,28 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     messages.put(msg("system", memoryBlock))
                 }
                 val skillsBlock = SkillsRuntime.repository()?.indexForTask(task).orEmpty()
-                if (skillsBlock.isNotBlank()) {
-                    messages.put(
-                        msg(
-                            "system",
-                            "Available skills (load with skill {\"name\":...}):\n$skillsBlock",
-                        ),
-                    )
-                }
+                messages.put(
+                    msg(
+                        "system",
+                        "Available skills (load with skill {\"name\":...}):\n" + skillsBlock.ifBlank {
+                            "No local skills installed. Use skill_install to add one from URL, file path or inline text."
+                        },
+                    ),
+                )
                 try {
                     McpRuntime.connectIfNeeded()
                 } catch (_: Exception) {
                     // MCP-серверы недоступны — работаем без них.
                 }
                 val mcpBlock = McpRuntime.promptSection()
-                if (mcpBlock.isNotBlank()) {
-                    messages.put(
-                        msg(
-                            "system",
-                            "Available MCP tools (call with mcp_call):\n$mcpBlock",
-                        ),
-                    )
-                }
+                messages.put(
+                    msg(
+                        "system",
+                        "Available MCP tools (call with mcp_call):\n" + mcpBlock.ifBlank {
+                            "No connected MCP servers. Use mcp_install to add a Streamable HTTP/SSE server."
+                        },
+                    ),
+                )
                 for (turn in history.takeLast(200)) {
                     val role = if (turn.role == "user") "user" else "assistant"
                     val text = if (turn.isCheckpoint) turn.text else turn.text.take(12_000)
@@ -3425,13 +3425,19 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "annotate" -> "annotate(${params.optString("action", "items")})"
         "todo_write" -> "todo_write(${params.optJSONArray("todos")?.length() ?: 0})"
         "doctor" -> "doctor"
-        "skill" -> "skill(${params.optString("name")})"
-        "skill_file" -> "skill_file(${params.optString("name")}/${params.optString("file")})"
+        "skill" -> AppText.f("Использовано: {0}", params.optString("name"))
+        "skill_file" -> AppText.f(
+            "Файл скилла: {0}",
+            "${params.optString("name")}/${params.optString("file")}",
+        )
         "mcp_call" -> "mcp_call(${params.optString("server")}/${params.optString("tool")})"
         "mcp_install" -> "mcp_install(${params.optString("name")})"
         "mcp_remove" -> "mcp_remove(${params.optString("name")})"
-        "skill_install" -> "skill_install(${params.optString("name", params.optString("url", "package")).take(60)})"
-        "skill_remove" -> "skill_remove(${params.optString("name")})"
+        "skill_install" -> AppText.f(
+            "Установка скилла: {0}",
+            params.optString("name", params.optString("url", params.optString("path", "package"))).take(60),
+        )
+        "skill_remove" -> AppText.f("Удалён скилл: {0}", params.optString("name"))
         "press_recents" -> "press_recents"
         "done" -> "done"
         else -> "$name()"

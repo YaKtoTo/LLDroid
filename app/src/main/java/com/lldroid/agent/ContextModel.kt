@@ -58,6 +58,10 @@ internal object ContextInspector {
                 role == "system" -> {
                     if (content.startsWith("<conversation-checkpoint>")) {
                         "checkpoint"
+                    } else if (content.startsWith("Available skills")) {
+                        "skills"
+                    } else if (content.startsWith("Available MCP tools")) {
+                        "mcp"
                     } else if (!systemSeen) {
                         systemSeen = true
                         "system"
@@ -102,6 +106,8 @@ internal object ContextInspector {
         limitTokens: Int,
         exact: Boolean,
         autoTriggerTokens: Int,
+        skillsBlock: String = "",
+        mcpBlock: String = "",
     ): ContextOverview {
         val entries = ArrayList<ContextEntry>()
         var idx = 0
@@ -113,6 +119,32 @@ internal object ContextInspector {
                 preview = preview(systemPrompt),
                 chars = systemPrompt.length,
                 tokens = TokenBudget.estimateText(systemPrompt) + 2,
+            ),
+        )
+        val skillsText = "Available skills (load with skill {\"name\":...}):\n" + skillsBlock.ifBlank {
+            "No local skills installed. Use skill_install to add one from URL, file path or inline text."
+        }
+        entries.add(
+            ContextEntry(
+                index = idx++,
+                role = "system",
+                kind = "skills",
+                preview = preview(skillsText),
+                chars = skillsText.length,
+                tokens = TokenBudget.estimateText(skillsText) + 2,
+            ),
+        )
+        val mcpText = "Available MCP tools (call with mcp_call):\n" + mcpBlock.ifBlank {
+            "No connected MCP servers. Use mcp_install to add a Streamable HTTP/SSE server."
+        }
+        entries.add(
+            ContextEntry(
+                index = idx++,
+                role = "system",
+                kind = "mcp",
+                preview = preview(mcpText),
+                chars = mcpText.length,
+                tokens = TokenBudget.estimateText(mcpText) + 2,
             ),
         )
         for (turn in history) {

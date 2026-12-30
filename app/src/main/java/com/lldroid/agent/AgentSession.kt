@@ -227,6 +227,8 @@ object AgentSession {
             limitTokens = limit,
             exact = exact,
             autoTriggerTokens = trigger,
+            skillsBlock = SkillsRuntime.repository()?.index().orEmpty(),
+            mcpBlock = McpRuntime.promptSection(),
         )
     }
 

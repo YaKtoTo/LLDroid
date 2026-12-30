@@ -700,6 +700,11 @@ object AppText {
         "Скиллов: {0}" to "Skills: {0}",
         "Авто" to "Auto",
         "Авто следует системному акценту Material You (Android 12+)." to "Auto follows the system Material You accent (Android 12+).",
+        "Пока LLDroid — только MCP-клиент: приложение подключается к внешним или локальным (например, в Debian/термуксе) MCP-серверам и вызывает их инструменты; собственный MCP-сервер приложение пока не поднимает." to "LLDroid is currently an MCP client only: the app connects to external or local (for example in Debian/Termux) MCP servers and calls their tools; it does not host its own MCP server yet.",
+        "Использовано: {0}" to "Used: {0}",
+        "Файл скилла: {0}" to "Skill file: {0}",
+        "Установка скилла: {0}" to "Installing skill: {0}",
+        "Удалён скилл: {0}" to "Removed skill: {0}",
     )
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(
