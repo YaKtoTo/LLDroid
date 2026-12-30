@@ -230,7 +230,7 @@ fun V4McpScreen(onBack: () -> Unit) {
                                     )
                                     else -> mcpStatusLabel(status)
                                 },
-                                icon = V4Icons.Link,
+                                icon = V4Icons.Mcp,
                                 enabled = server.enabled && busyName == null,
                                 onClick = {
                                     busyName = server.name
@@ -583,7 +583,7 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                                     append(skill.triggers.take(4).joinToString(", "))
                                 }
                             },
-                            icon = V4Icons.Layers,
+                            icon = V4Icons.Skill,
                             onClick = { selected = skill },
                             chevron = true,
                             trailing = {

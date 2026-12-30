@@ -171,6 +171,10 @@ You have these tools — reply with ONE tool call per message, or a batch (see b
 - skill {"name":str} — load instructions of an available local skill by name (the available list is in the system block).
 - skill_file {"name":str,"file":str} — read a resource file of a skill listed in its files array.
 - mcp_call {"server":str,"tool":str,"arguments":{...}} — call a tool of a connected MCP server (the available tools are listed in the system block).
+- mcp_install {"name":str,"url":str,"auth_token":str?,"display_name":str?} — install/update a Streamable HTTP/SSE MCP server, save it in settings, connect and return its tools for mcp_call. Use this when the user asks the agent to install/configure an MCP server itself.
+- mcp_remove {"name":str} — remove a configured MCP server.
+- skill_install {"url":str?,"path":str?,"text":str?,"filename":str?,"overwrite":bool?} — install a local agent skill from URL, an absolute file path (zip/SKILL.md/JSON), or inline text. The skill becomes available immediately via skill/skill_file.
+- skill_remove {"name":str} — delete a local skill.
 - system {"kind":"notifications|quick_settings|power_dialog|lock_screen|split_screen|settings|open_url|share|volume_up|volume_down|mute|unmute|brightness","panel":str?,"url":str?,"text":str?,"value":int?} — safe system panels/actions; no root.
 - memory_save {"text":str,"tags":[str]?,"pinned":bool?} — remember a durable fact, preference or path. NEVER save passwords, tokens, 2FA codes or card data.
 - memory_search {"query":str,"limit":int?} — find saved facts.
@@ -239,7 +243,7 @@ Rules: 2-10 UI steps, use node/text/rid (not guessed coordinates), no done/reply
 In OCR mode elements are text fragments (TYPE is always TXT, nothing is marked clickable): tap by coordinates, WxH after @ is the fragment size. Prefer tapping the center of the matching fragment.
 
 Previous chat history may contain plain-text lines like "history tool trace (context only, not a reply format): ..." or earlier card summaries. They are only context from previous runs — NEVER imitate that style and NEVER reply with "[tool(...)] (OK)" or prose. Every assistant message in this run must be one JSON object: either a single action or a batch.
-Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|wait_event|events_recent|ui_diff|screen_diff|annotate|todo_write|doctor|skill|skill_file|mcp_call|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
+Reply ONLY with JSON: {"thinking":"...","action":"tap|swipe|drag|long_press|input_text|paste_text|scroll|scroll_to|clipboard_get|clipboard_set|request_permission|press_key|bubble|launch_app|press_recents|wait|wait_for|wait_gone|wait_stable|wait_for_change|wait_event|events_recent|ui_diff|screen_diff|annotate|todo_write|doctor|skill|skill_file|skill_install|skill_remove|mcp_call|mcp_install|mcp_remove|system|memory_save|memory_search|memory_list|memory_delete|ask_user|shell|shell_logs|shell_kill|shell_jobs|shell_parallel|shell_session_open|shell_session_send|shell_session_close|file_list|file_read|file_grep|file_tail|file_write|file_move|file_copy|file_mkdir|web_search|webfetch|screenshot|ocr|ocr_region|ui_tree|ui_dump|check_permission|see|see_file|see_region|see_grid|done|reply","params":{...}}
 Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, ...]}
 """.trimIndent()
     }
@@ -1901,6 +1905,27 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
+                if (actionName in setOf(
+                        "mcp_install", "mcp_remove", "skill_install", "skill_remove",
+                    )
+                ) {
+                    val result = ExtensionTools.execute(actionName, params)
+                    val ok = result.optBoolean("ok", false)
+                    onEvent(
+                        AgentEvent.ToolCall(
+                            formatAction(actionName, params),
+                            if (ok) AppText.t("OK") else AppText.t("Не сработало"),
+                            ok,
+                        ),
+                    )
+                    messages.put(msg("user", "$actionName result:\n${result.toString().take(12000)}"))
+                    evidence.appendLine(
+                        "$actionName: " + if (ok) "OK" else result.optString("error").take(120),
+                    )
+                    actionsDone++
+                    continue
+                }
+
                 if (actionName == "mcp_call") {
                     val json = McpRuntime.call(params)
                     val ok = runCatching { JSONObject(json).optBoolean("ok", false) }.getOrDefault(false)
@@ -3403,6 +3428,10 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "skill" -> "skill(${params.optString("name")})"
         "skill_file" -> "skill_file(${params.optString("name")}/${params.optString("file")})"
         "mcp_call" -> "mcp_call(${params.optString("server")}/${params.optString("tool")})"
+        "mcp_install" -> "mcp_install(${params.optString("name")})"
+        "mcp_remove" -> "mcp_remove(${params.optString("name")})"
+        "skill_install" -> "skill_install(${params.optString("name", params.optString("url", "package")).take(60)})"
+        "skill_remove" -> "skill_remove(${params.optString("name")})"
         "press_recents" -> "press_recents"
         "done" -> "done"
         else -> "$name()"

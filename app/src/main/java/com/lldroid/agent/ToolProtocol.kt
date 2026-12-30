@@ -34,6 +34,7 @@ internal object ToolProtocol {
         "file_mkdir", "web_search", "webfetch", "screenshot", "ocr", "ocr_region",
         "ui_tree", "see", "see_file", "see_region", "see_grid", "done", "reply",
         "annotate", "todo_write", "doctor", "skill", "skill_file", "mcp_call",
+        "mcp_install", "mcp_remove", "skill_install", "skill_remove",
     )
 
     private val DANGEROUS_SHELL: List<Pair<Regex, String>> = listOf(
@@ -287,6 +288,21 @@ internal object ToolProtocol {
             "mcp_call" -> {
                 if (str("server").isBlank() || str("tool").isBlank()) {
                     invalid("missing server or tool", "Pass server, tool and arguments (JSON object).")
+                } else null
+            }
+            "mcp_install" -> {
+                if (str("name").isBlank() || str("url").isBlank()) {
+                    invalid("missing name or url", "Pass name and url (optional auth_token/display_name).")
+                } else null
+            }
+            "mcp_remove", "skill_remove" -> {
+                if (str("name").isBlank()) {
+                    invalid("missing name", "Pass name of the MCP server or skill.")
+                } else null
+            }
+            "skill_install" -> {
+                if (str("url").isBlank() && str("path").isBlank() && str("text").isBlank()) {
+                    invalid("missing source", "Pass url, path (absolute) or text (SKILL.md/JSON).")
                 } else null
             }
             else -> null

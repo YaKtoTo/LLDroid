@@ -231,7 +231,7 @@ fun V4SettingsScreen(
                         chevron = true,
                     )
                     V4Row(
-                        icon = V4Icons.Link,
+                        icon = V4Icons.Mcp,
                         title = "MCP",
                         subtitle = if (mcpCount == 0) {
                             AppText.t("Не настроены")
@@ -242,7 +242,7 @@ fun V4SettingsScreen(
                         chevron = true,
                     )
                     V4Row(
-                        icon = V4Icons.Layers,
+                        icon = V4Icons.Skill,
                         title = AppText.t("Скиллы"),
                         subtitle = if (skillCount == 0) {
                             AppText.t("Нет скиллов")
@@ -285,7 +285,7 @@ fun V4SettingsScreen(
                     V4Row(
                         icon = V4Icons.Palette,
                         title = AppText.t("Оформление"),
-                        subtitle = "${AppText.t("Системный акцент")} · ${accent.label}",
+                        subtitle = "${AppText.t("Системный акцент")} · ${if (accent == V4Accent.AUTO) AppText.t("Авто") else accent.label}",
                         onClick = { onOpen(V4Screen.APPEARANCE) },
                         chevron = true,
                     )
@@ -1335,9 +1335,11 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 V4SectionLabel(AppText.t("Системный акцент"))
                 V4Group {
+                    val activeAccent = LocalV4Accent.current
                     V4Accent.entries.forEach { accent ->
+                        val preview = if (accent == V4Accent.AUTO) activeAccent.primary else accent.primary
                         V4RadioRow(
-                            title = accent.label,
+                            title = if (accent == V4Accent.AUTO) AppText.t("Авто") else accent.label,
                             selected = V4Appearance.accent == accent,
                             onClick = {
                                 Haptics.tick(view)
@@ -1348,7 +1350,7 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(accent.primary)
+                                        .background(preview)
                                         .border(
                                             1.dp,
                                             Color.White.copy(alpha = 0.22f),
@@ -1361,7 +1363,7 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                                     Icon(
                                         imageVector = V4Icons.Check,
                                         contentDescription = null,
-                                        tint = accent.primary,
+                                        tint = preview,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }

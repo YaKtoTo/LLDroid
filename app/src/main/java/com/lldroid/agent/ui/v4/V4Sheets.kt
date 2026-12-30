@@ -431,14 +431,14 @@ fun V4MenuSheetContent(
                 V4Row(
                     title = "MCP",
                     subtitle = AppText.t("Серверы и инструменты MCP"),
-                    icon = V4Icons.Link,
+                    icon = V4Icons.Mcp,
                     onClick = onMcp,
                     chevron = true,
                 )
                 V4Row(
                     title = AppText.t("Скиллы"),
                     subtitle = AppText.t("Локальные инструкции для агента"),
-                    icon = V4Icons.Layers,
+                    icon = V4Icons.Skill,
                     onClick = onSkills,
                     chevron = true,
                 )

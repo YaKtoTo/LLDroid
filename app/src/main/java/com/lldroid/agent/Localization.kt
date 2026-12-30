@@ -698,6 +698,8 @@ object AppText {
         "Серверов: {0}" to "Servers: {0}",
         "Нет скиллов" to "No skills",
         "Скиллов: {0}" to "Skills: {0}",
+        "Авто" to "Auto",
+        "Авто следует системному акценту Material You (Android 12+)." to "Auto follows the system Material You accent (Android 12+).",
     )
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(

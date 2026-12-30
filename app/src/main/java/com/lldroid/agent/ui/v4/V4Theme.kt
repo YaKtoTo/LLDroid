@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -66,6 +67,13 @@ import androidx.compose.ui.unit.sp
  * акцентом, матовым стеклом на плавающих слоях и концентричными радиусами.
  */
 
+data class V4AccentColors(
+    val primary: Color,
+    val onPrimary: Color,
+    val bubbleBg: Color,
+    val bubbleText: Color,
+)
+
 enum class V4Accent(
     val id: String,
     val label: String,
@@ -74,6 +82,14 @@ enum class V4Accent(
     val bubbleBg: Color,
     val bubbleText: Color,
 ) {
+    AUTO(
+        id = "auto",
+        label = "Auto",
+        primary = Color(0xFFADC6FF),
+        onPrimary = Color(0xFF0B2F63),
+        bubbleBg = Color(0xFF1E3557),
+        bubbleText = Color(0xFFE3ECFF),
+    ),
     BLUE(
         id = "blue",
         label = "Blue",
@@ -108,8 +124,10 @@ enum class V4Accent(
     ),
     ;
 
+    fun colors(): V4AccentColors = V4AccentColors(primary, onPrimary, bubbleBg, bubbleText)
+
     companion object {
-        fun fromId(id: String?): V4Accent = entries.firstOrNull { it.id == id } ?: BLUE
+        fun fromId(id: String?): V4Accent = entries.firstOrNull { it.id == id } ?: AUTO
     }
 }
 
@@ -119,14 +137,21 @@ object V4Appearance {
     private const val KEY_ACCENT = "accent"
     private var prefs: SharedPreferences? = null
 
-    var accent by mutableStateOf(V4Accent.BLUE)
+    var accent by mutableStateOf(V4Accent.AUTO)
         private set
 
     fun init(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
-        accent = V4Accent.fromId(p.getString(KEY_ACCENT, V4Accent.BLUE.id))
+        val stored = p.getString(KEY_ACCENT, null)
+        // Старый дефолт "blue" мигрируем на Auto, чтобы акцент следовал системе.
+        accent = if (stored == null || stored == V4Accent.BLUE.id) {
+            V4Accent.AUTO
+        } else {
+            V4Accent.fromId(stored)
+        }
+        if (stored != accent.id) p.edit().putString(KEY_ACCENT, accent.id).apply()
     }
 
     fun select(value: V4Accent) {
@@ -156,7 +181,7 @@ object V4Colors {
     val OnError = Color(0xFF3B1210)
 }
 
-val LocalV4Accent = compositionLocalOf { V4Accent.BLUE }
+val LocalV4Accent = compositionLocalOf { V4Accent.AUTO.colors() }
 val LocalV4ReducedMotion = compositionLocalOf { false }
 
 val V4Ease = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
@@ -323,8 +348,26 @@ private fun readReducedMotion(context: Context): Boolean = try {
 
 @Composable
 fun V4Theme(content: @Composable () -> Unit) {
-    val accent = V4Appearance.accent
+    val selectedAccent = V4Appearance.accent
+    val context = LocalContext.current
     val reduced = rememberReducedMotion()
+    val dynamicScheme = remember(selectedAccent, context) {
+        if (selectedAccent == V4Accent.AUTO && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { dynamicDarkColorScheme(context) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val accent = if (dynamicScheme != null) {
+        V4AccentColors(
+            primary = dynamicScheme.primary,
+            onPrimary = dynamicScheme.onPrimary,
+            bubbleBg = dynamicScheme.primaryContainer,
+            bubbleText = dynamicScheme.onPrimaryContainer,
+        )
+    } else {
+        selectedAccent.colors()
+    }
     val scheme = darkColorScheme(
         primary = accent.primary,
         onPrimary = accent.onPrimary,

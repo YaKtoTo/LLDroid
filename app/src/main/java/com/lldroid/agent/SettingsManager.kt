@@ -54,6 +54,7 @@ object SettingsManager {
             migrateSearchKeyToPerProvider()
             migrateDeepSeekModel()
             migrateBubbleClose()
+            initLanguageFirstLaunch()
         }
         ModelsDevCatalog.init(context.applicationContext)
     }
@@ -65,6 +66,14 @@ object SettingsManager {
      * у всех, кто закрыл индикатор. В 0.8 крестик скрывает только до следующего
      * запуска, поэтому один раз возвращаем индикатор и даём выключить его снова.
      */
+    /** Первый запуск: язык интерфейса из системного; неподдерживаемый → English. */
+    private fun initLanguageFirstLaunch() {
+        if (prefs.contains(KEY_LANGUAGE)) return
+        val sys = java.util.Locale.getDefault().language.lowercase(java.util.Locale.ROOT)
+        val selected = if (sys == "ru") AppLanguage.RU else AppLanguage.EN
+        prefs.edit().putString(KEY_LANGUAGE, selected.code).apply()
+    }
+
     private fun migrateBubbleClose() {
         if (prefs.getBoolean(KEY_BUBBLE_CLOSE_MIGRATED, false)) return
         prefs.edit()
@@ -319,8 +328,8 @@ object SettingsManager {
     var language: AppLanguage
         get() {
             try {
-                if (!isInitialized) return AppLanguage.RU
-                return AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.RU.code))
+                if (!isInitialized) return AppLanguage.EN
+                return AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.EN.code))
             } catch (_: Exception) {
                 return AppLanguage.RU
             }
