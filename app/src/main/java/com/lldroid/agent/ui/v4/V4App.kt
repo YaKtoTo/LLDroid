@@ -32,6 +32,8 @@ enum class V4Screen {
     API,
     WEBSEARCH,
     MEMORY,
+    MCP,
+    SKILLS,
     CONNECTOR,
     SHELL,
     APPEARANCE,
@@ -127,6 +129,8 @@ fun V4App(onEnableAccessibility: () -> Unit) {
                     onChats = { push(V4Screen.CHATS) },
                     onSettings = { push(V4Screen.SETTINGS) },
                     onMemory = { push(V4Screen.MEMORY) },
+                    onMcp = { push(V4Screen.MCP) },
+                    onSkills = { push(V4Screen.SKILLS) },
                     onEnableAccessibility = onEnableAccessibility,
                 )
                 V4Screen.CHATS -> V4ChatsScreen(
@@ -141,6 +145,8 @@ fun V4App(onEnableAccessibility: () -> Unit) {
                 V4Screen.API -> V4ApiScreen(onBack = { pop() })
                 V4Screen.WEBSEARCH -> V4WebSearchScreen(onBack = { pop() })
                 V4Screen.MEMORY -> V4MemoryScreen(onBack = { pop() })
+                V4Screen.MCP -> V4McpScreen(onBack = { pop() })
+                V4Screen.SKILLS -> V4SkillsScreen(onBack = { pop() })
                 V4Screen.CONNECTOR -> V4ConnectorScreen(onBack = { pop() })
                 V4Screen.SHELL -> V4ShellRightsScreen(onBack = { pop() })
                 V4Screen.APPEARANCE -> V4AppearanceScreen(onBack = { pop() })

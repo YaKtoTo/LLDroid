@@ -43,12 +43,17 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Release signing secrets are not configured; signed APK build is skipped"
+            if [ "${REF_TYPE:-}" = "tag" ]; then
+              echo "::error::Release tag requires RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD"
+              exit 1
+            fi
+            echo "::warning::Release signing secrets are not configured; signed APK build is skipped for non-tag run"
           fi
 
   release-apk:
@@ -214,14 +219,21 @@ jobs:
             echo "::error::APK version does not match ${VERSION_NAME} (${VERSION_CODE})"
             exit 1
           fi
-          if unzip -l "$APK" | grep -q "assets/legal/THIRD_PARTY_NOTICES.txt" && \
-             unzip -l "$APK" | grep -q "lib/arm64-v8a/libqemu-user.so" && \
-             unzip -l "$APK" | grep -q "assets/tessdata/rus.traineddata"; then
-            echo "APK contents OK"
-          else
-            echo "::error::Required assets/native runtime missing from APK"
-            exit 1
-          fi
+          LISTING="$(unzip -Z1 "$APK")"
+          REQUIRED="assets/legal/THIRD_PARTY_NOTICES.txt assets/tessdata/rus.traineddata assets/tessdata/eng.traineddata"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            REQUIRED="$REQUIRED lib/$abi/libproot.so lib/$abi/libproot_loader.so lib/$abi/libtalloc.so lib/$abi/libandroid-shmem.so"
+          done
+          for abi in arm64-v8a x86_64; do
+            REQUIRED="$REQUIRED lib/$abi/libqemu-user.so"
+          done
+          for entry in $REQUIRED; do
+            if ! printf '%s\n' "$LISTING" | grep -qx "$entry"; then
+              echo "::error::Required APK entry missing: $entry"
+              exit 1
+            fi
+          done
+          echo "APK contents OK"
           (cd app/build/outputs/apk/release && sha256sum app-release.apk > app-release.apk.sha256)
 
       - name: Upload release APK artifact

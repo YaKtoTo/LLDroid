@@ -326,7 +326,6 @@ LLDroid/
 - "Off" for reasoning is best-effort: o-series, Gemini 2.5 Pro/3.x/4.x and Claude 5.x cannot always disable thinking, so the field is omitted and the model may still reason. The UI notes this in the model menu.
 - Privileged shell needs root or Shizuku enabled in Settings; destructive commands stay blocked.
 - Debian arm64 16 KB live testing is still pending a physical device; x86_64 16 KB is verified.
-- A long-lived shell session with a persistent `cwd`/TTY and task resume after process death are planned for 0.8.1.
 - The Python core and the Android app are independent control paths.
 - The remote connector is opt-in; input and shell permissions are separate, shell is off by default. Shell and app launches require a local confirmation.
 

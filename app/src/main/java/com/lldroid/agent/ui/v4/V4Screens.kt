@@ -146,6 +146,8 @@ fun V4SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     var memoryCount by remember(tick) { mutableIntStateOf(0) }
+    val mcpCount = remember(tick) { v4McpServerCount() }
+    val skillCount = remember(tick) { v4SkillCount(ctx) }
     LaunchedEffect(tick) {
         MemoryStore.init(ctx)
         memoryCount = MemoryStore.all().size
@@ -226,6 +228,28 @@ fun V4SettingsScreen(
                         title = AppText.t("Коннектор"),
                         subtitle = connectorSub,
                         onClick = { onOpen(V4Screen.CONNECTOR) },
+                        chevron = true,
+                    )
+                    V4Row(
+                        icon = V4Icons.Link,
+                        title = "MCP",
+                        subtitle = if (mcpCount == 0) {
+                            AppText.t("Не настроены")
+                        } else {
+                            AppText.f("Серверов: {0}", mcpCount)
+                        },
+                        onClick = { onOpen(V4Screen.MCP) },
+                        chevron = true,
+                    )
+                    V4Row(
+                        icon = V4Icons.Layers,
+                        title = AppText.t("Скиллы"),
+                        subtitle = if (skillCount == 0) {
+                            AppText.t("Нет скиллов")
+                        } else {
+                            AppText.f("Скиллов: {0}", skillCount)
+                        },
+                        onClick = { onOpen(V4Screen.SKILLS) },
                         chevron = true,
                     )
                 }

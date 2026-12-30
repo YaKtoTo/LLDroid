@@ -132,6 +132,8 @@ fun V4ChatScreen(
     onChats: () -> Unit,
     onSettings: () -> Unit,
     onMemory: () -> Unit,
+    onMcp: () -> Unit,
+    onSkills: () -> Unit,
     onEnableAccessibility: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -1002,6 +1004,14 @@ fun V4ChatScreen(
                         onSettings = {
                             activeSheet = null
                             onSettings()
+                        },
+                        onMcp = {
+                            activeSheet = null
+                            onMcp()
+                        },
+                        onSkills = {
+                            activeSheet = null
+                            onSkills()
                         },
                         onContext = { activeSheet = V4Sheet.CONTEXT },
                         onShareMarkdown = {

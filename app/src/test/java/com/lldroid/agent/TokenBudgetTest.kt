@@ -109,6 +109,27 @@ class TokenBudgetTest {
             ),
         )
         assertEquals(8_192, ContextWindow.parseHint(JSONObject("""{"n_ctx":8192}""")))
+        assertEquals(
+            16_384,
+            ContextWindow.parseHint(JSONObject("""{"meta":{"n_ctx":"16384.0"}}""")),
+        )
+        assertEquals(
+            8_192,
+            ContextWindow.parseHint(
+                JSONObject("""{"meta":{"n_ctx":null},"n_ctx":8192}"""),
+            ),
+        )
+        assertEquals(
+            4_096,
+            ContextWindow.parseHint(JSONObject("""{"meta":{"n_ctx":4096}}""")),
+        )
+    }
+
+    @Test
+    fun recognizesLlamaCppOverflowMessagesAndLimits() {
+        val message = "the request exceeds the available context size (4096 tokens)"
+        assertTrue(ContextWindow.isOverflowError(message))
+        assertEquals(4_096, ContextWindow.parseErrorLimit(message))
     }
 
     @Test

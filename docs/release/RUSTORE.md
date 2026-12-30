@@ -60,9 +60,9 @@
 
 ## Медиа-материалы
 
-- иконка 512×512 PNG: `docs/assets/branding/final-2d/png/lldroid-icon-2d-512.png`;
-- скриншоты: `docs/assets/screenshots/chat-markdown.png`,
-  `chat-markdown-code.png`, `chat-webfetch.png`, `settings-search.png`
+- иконка 512×512 PNG: `fastlane/metadata/android/en-US/images/icon.png`;
+- скриншоты: `docs/assets/screenshots/chat-v4.png`,
+  `model-picker.png`, `settings-v4.png`
   (требуется не менее 3 скриншотов; можно добавить экран Debian/настроек);
 - при необходимости — feature-графика 1024×500 в брендинге проекта.
 

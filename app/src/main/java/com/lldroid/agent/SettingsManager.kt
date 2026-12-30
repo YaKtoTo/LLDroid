@@ -454,10 +454,20 @@ object SettingsManager {
 
     fun saveCustomProvider(provider: ProviderConfig) {
         if (!isInitialized || provider.builtIn) return
+        val old = customProviders().firstOrNull { it.id == provider.id }
         val list = customProviders().filter { it.id != provider.id } + provider
         val array = org.json.JSONArray()
         list.forEach { array.put(it.toJson()) }
-        prefs.edit().putString(KEY_CUSTOM_PROVIDERS, array.toString()).apply()
+        val editor = prefs.edit().putString(KEY_CUSTOM_PROVIDERS, array.toString())
+        if (old != null && old.baseUrl != provider.baseUrl) {
+            prefs.all.keys
+                .filter {
+                    it.startsWith(KEY_CONTEXT_PREFIX + provider.id + "|") ||
+                        it.startsWith(KEY_REASONING_OPTIONS_PREFIX + provider.id + "|")
+                }
+                .forEach { editor.remove(it) }
+        }
+        editor.apply()
     }
 
     fun removeCustomProvider(id: String) {

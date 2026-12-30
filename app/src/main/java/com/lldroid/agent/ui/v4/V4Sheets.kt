@@ -383,6 +383,8 @@ fun V4MenuSheetContent(
     onChats: () -> Unit,
     onNewChat: () -> Unit,
     onSettings: () -> Unit,
+    onMcp: () -> Unit,
+    onSkills: () -> Unit,
     onContext: () -> Unit,
     onShareMarkdown: () -> Unit,
     onShareJson: () -> Unit,
@@ -421,6 +423,25 @@ fun V4MenuSheetContent(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            V4SectionLabel(AppText.t("Расширения"))
+            V4Group {
+                V4Row(
+                    title = "MCP",
+                    subtitle = AppText.t("Серверы и инструменты MCP"),
+                    icon = V4Icons.Link,
+                    onClick = onMcp,
+                    chevron = true,
+                )
+                V4Row(
+                    title = AppText.t("Скиллы"),
+                    subtitle = AppText.t("Локальные инструкции для агента"),
+                    icon = V4Icons.Layers,
+                    onClick = onSkills,
+                    chevron = true,
+                )
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

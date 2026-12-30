@@ -226,17 +226,23 @@ object LlmApi {
     ) {
         if (model.isBlank()) return
         if (provider.builtIn && apiKey.isBlank()) return
-        if (SettingsManager.contextWindow(provider.id, model) > 0) return
+        // У custom-провайдера сохранённый контекст может устареть после
+        // перезапуска сервера/смены baseUrl — периодически перепроверяем /models.
+        if (SettingsManager.contextWindow(provider.id, model) > 0 &&
+            provider.kind != ProviderKind.CUSTOM_OPENAI
+        ) {
+            return
+        }
         val key = provider.id + "|" + model
         val now = System.currentTimeMillis()
         val last = contextProbeAt[key]
-        if (last != null && now - last < 10 * 60_000L) return
-        contextProbeAt[key] = now
+        if (last != null && now - last < 5 * 60_000L) return
         try {
             val entries = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
                 fetchModelEntries(provider, apiKey)
             } ?: return
             saveContextHints(provider, entries)
+            contextProbeAt[key] = now
             val found = SettingsManager.contextWindow(provider.id, model)
             Log.d(
                 "LLDroid",
@@ -244,7 +250,7 @@ object LlmApi {
                     if (found > 0) "$found" else "not advertised",
             )
         } catch (_: Exception) {
-            // Эвристика ContextWindow останется запасным вариантом.
+            // Ошибка ContextWindow остаётся fallback; повтор при следующем запуске.
         }
     }
 
