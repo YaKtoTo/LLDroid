@@ -24,6 +24,9 @@ object ExtensionTools {
         else -> error("UNKNOWN_ACTION", "Unknown extension action: $action")
     }
 
+    private fun JSONObject.text(key: String, def: String = ""): String =
+        if (isNull(key)) def else optString(key, def)
+
     private fun error(code: String, message: String, hint: String = ""): JSONObject =
         JSONObject()
             .put("ok", false)
@@ -36,8 +39,8 @@ object ExtensionTools {
             )
 
     private suspend fun installMcp(params: JSONObject): JSONObject {
-        val name = params.optString("name").trim()
-        val url = params.optString("url").trim()
+        val name = params.text("name").trim()
+        val url = params.text("url").trim()
         if (name.isEmpty() || url.isEmpty()) {
             return error("INVALID_PARAMS", "name and url are required", "Pass name and url.")
         }
@@ -45,14 +48,17 @@ object ExtensionTools {
             return error("INVALID_CONFIG", it.message ?: "Existing MCP config is invalid")
         }
         val existing = list.firstOrNull { it.name == name }
-        val token = params.optString("auth_token", params.optString("token", "")).trim()
+        val tokenProvided =
+            (params.has("auth_token") && !params.isNull("auth_token")) ||
+                (params.has("token") && !params.isNull("token"))
+        val token = params.text("auth_token", params.text("token", "")).trim()
             .ifBlank { null }
-        val displayName = params.optString("display_name").trim()
+        val displayName = params.text("display_name").trim()
             .ifBlank { existing?.displayName ?: name }
         val updated = existing?.copy(
             url = url,
             displayName = displayName,
-            authToken = token ?: existing.authToken,
+            authToken = if (tokenProvided) token else existing.authToken,
             enabled = true,
         ) ?: McpServerConfig(
             name = name,
@@ -74,11 +80,18 @@ object ExtensionTools {
         SettingsManager.mcpServersJson = encoded
         McpRuntime.reload()
         val manager = McpRuntime.manager()
-        val connectError = runCatching { manager?.connect(name) }.exceptionOrNull()
+        val connectError = try {
+            manager?.connect(name)
+            null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e
+        }
         val ui = manager?.snapshot()?.server(name)
         val connected = connectError == null && ui?.status == McpServerStatus.READY
         val tools = JSONArray()
-        ui?.tools?.forEach { tools.put(it.name) }
+        ui?.tools?.filter { it.allowed }?.forEach { tools.put(it.name) }
         return JSONObject()
             .put("ok", true)
             .put("name", name)
@@ -97,7 +110,7 @@ object ExtensionTools {
     }
 
     private suspend fun removeMcp(params: JSONObject): JSONObject {
-        val name = params.optString("name").trim()
+        val name = params.text("name").trim()
         if (name.isEmpty()) return error("INVALID_PARAMS", "name is required", "Pass server name.")
         val list = McpConfigCodec.decodeSafe(SettingsManager.mcpServersJson).getOrElse {
             return error("INVALID_CONFIG", it.message ?: "Existing MCP config is invalid")
@@ -118,10 +131,13 @@ object ExtensionTools {
                 "Skills storage is not initialized",
                 "Restart the app or open Settings once and retry.",
             )
-        val url = params.optString("url").trim()
-        val path = params.optString("path").trim()
-        val text = params.optString("text", "")
-        val filename = params.optString("filename", "SKILL.md").trim().ifBlank { "SKILL.md" }
+        val url = params.text("url").trim()
+        val path = params.text("path").trim()
+        val text = params.text("text", "")
+        val rawFilename = params.text("filename", "").trim()
+        val filename = rawFilename.ifBlank {
+            if (text.trimStart().startsWith("{")) "skill.json" else "SKILL.md"
+        }
         val overwrite = params.optBoolean("overwrite", false)
         if (url.isEmpty() && path.isEmpty() && text.isBlank()) {
             return error(
@@ -172,7 +188,7 @@ object ExtensionTools {
     }
 
     private suspend fun removeSkill(params: JSONObject): JSONObject {
-        val name = params.optString("name").trim()
+        val name = params.text("name").trim()
         if (name.isEmpty()) return error("INVALID_PARAMS", "name is required", "Pass skill name.")
         val repo = SkillsRuntime.repository()
             ?: return error("SKILLS_UNAVAILABLE", "Skills storage is not initialized")

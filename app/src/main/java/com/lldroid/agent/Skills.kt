@@ -912,6 +912,21 @@ object SkillUrlPolicy {
         if (host.isEmpty()) {
             return SkillError("INVALID_PARAMS", "URL has no host")
         }
+        // Android network security config blocks cleartext for non-loopback hosts.
+        if (scheme == "http" && !allowPrivateHosts) {
+            return SkillError(
+                "URL_BLOCKED",
+                "cleartext http is not allowed for skill downloads",
+                "Use an https:// URL for the skill package.",
+            )
+        }
+        if (scheme == "http" && !isLoopbackHost(host)) {
+            return SkillError(
+                "URL_BLOCKED",
+                "cleartext http is allowed only for loopback hosts",
+                "Use an https:// URL or a localhost URL.",
+            )
+        }
         if (!allowPrivateHosts && isPrivateHost(host)) {
             return SkillError(
                 "URL_BLOCKED",
@@ -920,6 +935,12 @@ object SkillUrlPolicy {
             )
         }
         return null
+    }
+
+    private fun isLoopbackHost(host: String): Boolean {
+        val h = host.removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+        if (h == "localhost" || h.endsWith(".localhost")) return true
+        return runCatching { java.net.InetAddress.getByName(h).isLoopbackAddress }.getOrDefault(false)
     }
 
     private fun isPrivateHost(host: String): Boolean {

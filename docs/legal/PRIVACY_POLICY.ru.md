@@ -6,7 +6,7 @@
 https://github.com/YaKtoTo/LLDroid
 **Контакт по вопросам персональных данных:** GitHub Issues репозитория
 (https://github.com/YaKtoTo/LLDroid/issues); при публикации в RuStore/Google Play
-указать e-mail оператора: `[указать e-mail]`.
+указать e-mail оператора: `GitHub Issues: https://github.com/YaKtoTo/LLDroid/issues`.
 
 > **Статус документа.** Это черновик для подготовки релиза. Перед публикацией
 > заполните контакт оператора, укажите дату вступления в силу и проверьте текст

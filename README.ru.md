@@ -21,7 +21,7 @@
 
 ---
 
-**Скачать:** [APK последнего релиза](https://github.com/YaKtoTo/LLDroid/releases/latest) — debug-сборка для Android 10 и выше.
+**Скачать:** [APK последнего релиза](https://github.com/YaKtoTo/LLDroid/releases/latest) — release APK для Android 10 и выше.
 
 **LLDroid** — экспериментальный агент, который управляет Android-устройством через Accessibility API. Модель получает дерево интерфейса (и может запросить OCR, полное XML-дерево или скриншот), решает, что делать дальше, и выполняет действия: тапы, свайпы, drag, long press, ввод текста, запуск приложений, shell-команды. Каждый шаг виден в чате.
 

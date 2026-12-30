@@ -44,16 +44,17 @@ jobs:
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           REF_TYPE: ${{ github.ref_type }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            if [ "${REF_TYPE:-}" = "tag" ]; then
-              echo "::error::Release tag requires RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD"
+            if [ "${REF_TYPE:-}" = "tag" ] || [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+              echo "::error::Release builds require RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD"
               exit 1
             fi
-            echo "::warning::Release signing secrets are not configured; signed APK build is skipped for non-tag run"
+            echo "::warning::Release signing secrets are not configured; signed APK build is skipped for non-release run"
           fi
 
   release-apk:
@@ -117,11 +118,25 @@ jobs:
               MAJOR="${BASH_REMATCH[1]}"
               MINOR="${BASH_REMATCH[2]}"
               PATCH="${BASH_REMATCH[3]}"
+              SUFFIX="${BASH_REMATCH[4]}"
             else
               echo "::error::Cannot derive versionCode from $VERSION_NAME"
               exit 1
             fi
             VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+            if [ -n "${SUFFIX:-}" ]; then
+              # Pre-release builds get a lower, unique versionCode so the final
+              # release can upgrade over them (e.g. 1.0.0-rc1 -> 9901, 1.0.0 -> 10000).
+              PRENUM=1
+              if [[ "$SUFFIX" =~ ^[.-](rc|beta|alpha)[.-]?([0-9]+)$ ]]; then
+                PRENUM="${BASH_REMATCH[2]}"
+              fi
+              if [ "$PRENUM" -lt 1 ] || [ "$PRENUM" -gt 99 ]; then
+                echo "::error::Pre-release number must be 1..99, got: $VERSION_NAME"
+                exit 1
+              fi
+              VERSION_CODE=$((VERSION_CODE - 100 + 10#$PRENUM))
+            fi
           fi
 
           if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || [ "$VERSION_CODE" -le 16 ]; then
@@ -178,6 +193,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests
+        env:
+          LLDROID_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          LLDROID_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          LLDROID_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           sed -i 's/\r$//' gradlew

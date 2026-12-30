@@ -135,6 +135,7 @@ enum class V4Accent(
 object V4Appearance {
     private const val PREFS_NAME = "lldroid_v4_ui"
     private const val KEY_ACCENT = "accent"
+    private const val KEY_ACCENT_MIGRATED = "accent_migrated"
     private var prefs: SharedPreferences? = null
 
     var accent by mutableStateOf(V4Accent.AUTO)
@@ -145,13 +146,16 @@ object V4Appearance {
         val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
         val stored = p.getString(KEY_ACCENT, null)
-        // Старый дефолт "blue" мигрируем на Auto, чтобы акцент следовал системе.
-        accent = if (stored == null || stored == V4Accent.BLUE.id) {
-            V4Accent.AUTO
-        } else {
-            V4Accent.fromId(stored)
+        val migrated = p.getBoolean(KEY_ACCENT_MIGRATED, false)
+        // Одноразовая миграция старого дефолта "blue" на Auto.
+        accent = when {
+            stored == null -> V4Accent.AUTO
+            !migrated && stored == V4Accent.BLUE.id -> V4Accent.AUTO
+            else -> V4Accent.fromId(stored)
         }
-        if (stored != accent.id) p.edit().putString(KEY_ACCENT, accent.id).apply()
+        if (!migrated || stored != accent.id) {
+            p.edit().putString(KEY_ACCENT, accent.id).putBoolean(KEY_ACCENT_MIGRATED, true).apply()
+        }
     }
 
     fun select(value: V4Accent) {
@@ -351,7 +355,8 @@ fun V4Theme(content: @Composable () -> Unit) {
     val selectedAccent = V4Appearance.accent
     val context = LocalContext.current
     val reduced = rememberReducedMotion()
-    val dynamicScheme = remember(selectedAccent, context) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val dynamicScheme = remember(selectedAccent, context, configuration) {
         if (selectedAccent == V4Accent.AUTO && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { dynamicDarkColorScheme(context) }.getOrNull()
         } else {

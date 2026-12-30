@@ -204,8 +204,9 @@ fun V4McpScreen(onBack: () -> Unit) {
                                 title = server.displayName.ifBlank { server.name },
                                 subtitle = "${McpRedaction.redactUrl(server.url)} · ${mcpStatusLabel(status)}",
                                 checked = server.enabled,
+                                enabled = busyName == null,
                                 onCheckedChange = { enabled ->
-                                    if (save(
+                                    if (busyName == null && save(
                                             servers.map {
                                                 if (it.name == server.name) it.copy(enabled = enabled) else it
                                             },
@@ -264,6 +265,7 @@ fun V4McpScreen(onBack: () -> Unit) {
                             V4Row(
                                 title = AppText.t("Изменить"),
                                 icon = V4Icons.Settings,
+                                enabled = busyName == null,
                                 onClick = {
                                     editing = server
                                     dialogOpen = true
@@ -423,9 +425,11 @@ fun V4SkillsScreen(onBack: () -> Unit) {
     var deleteTarget by remember { mutableStateOf<Skill?>(null) }
 
     fun refresh() {
-        val scan = repo.scan()
-        skills = scan.skills
-        errors = scan.errors
+        scope.launch {
+            val scan = withContext(Dispatchers.IO) { repo.scan() }
+            skills = scan.skills
+            errors = scan.errors
+        }
     }
 
     LaunchedEffect(Unit) { refresh() }
@@ -641,7 +645,7 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                     }
                     Text(
                         text = "v${skill.version}" + if (skill.resources.isNotEmpty()) {
-                            " · ${skill.resources.size} files"
+                            " · " + AppText.f("файлов: {0}", skill.resources.size)
                         } else {
                             ""
                         },
@@ -692,10 +696,13 @@ fun V4SkillsScreen(onBack: () -> Unit) {
             confirmText = AppText.t("Удалить"),
             dangerous = true,
             onConfirm = {
-                repo.delete(skill.name)
                 deleteTarget = null
-                refresh()
                 Haptics.tick(view)
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) { repo.delete(skill.name) }
+                    if (!deleted) message = AppText.t("Не удалось удалить скилл")
+                    refresh()
+                }
             },
             onDismiss = { deleteTarget = null },
         )

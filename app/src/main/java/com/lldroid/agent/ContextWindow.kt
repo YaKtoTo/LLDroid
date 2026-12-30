@@ -181,7 +181,7 @@ internal object ContextWindow {
                 is String -> raw.trim().toLongOrNull()
                 else -> null
             }
-            val normalized = normalize(value)
+            val normalized = normalize(value, min = MIN_SERVER_TOKENS)
             if (normalized != null) return normalized
         }
         // Некоторые шлюзы кладут окно во вложенный объект limits/context.

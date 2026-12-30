@@ -211,12 +211,34 @@ object SettingsManager {
     /** JSON-конфиг MCP-серверов клиента (см. McpConfigCodec). */
     var mcpServersJson: String
         get() = try {
-            if (!isInitialized) "" else prefs.getString(KEY_MCP_SERVERS_JSON, "") ?: ""
+            if (!isInitialized) {
+                ""
+            } else {
+                val stored = prefs.getString(KEY_MCP_SERVERS_JSON, "") ?: ""
+                when {
+                    stored.isBlank() -> ""
+                    SecretCipher.isEncrypted(stored) -> SecretCipher.decrypt(stored).orEmpty()
+                    else -> {
+                        // Миграция старого открытого JSON с токенами на enc1:.
+                        val migrated = runCatching { SecretCipher.encrypt(stored) }.getOrNull()
+                        if (migrated != null) {
+                            prefs.edit().putString(KEY_MCP_SERVERS_JSON, migrated).apply()
+                        }
+                        stored
+                    }
+                }
+            }
         } catch (_: Exception) {
             ""
         }
         set(value) {
-            if (isInitialized) prefs.edit().putString(KEY_MCP_SERVERS_JSON, value).apply()
+            if (!isInitialized) return
+            val stored = if (value.isBlank()) {
+                ""
+            } else {
+                runCatching { SecretCipher.encrypt(value) }.getOrDefault(value)
+            }
+            prefs.edit().putString(KEY_MCP_SERVERS_JSON, stored).apply()
         }
 
     /** Разрешить webfetch к localhost/LAN (по умолчанию выключено). */
@@ -542,7 +564,7 @@ object SettingsManager {
 
     fun setContextWindow(providerId: String, model: String, tokens: Int) {
         if (!isInitialized) return
-        if (tokens !in ContextWindow.MIN_TOKENS..ContextWindow.MAX_TOKENS) return
+        if (tokens !in ContextWindow.MIN_SERVER_TOKENS..ContextWindow.MAX_TOKENS) return
         prefs.edit().putInt(contextKey(providerId, model), tokens).apply()
     }
 

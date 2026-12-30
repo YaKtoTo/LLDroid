@@ -15,6 +15,7 @@ object McpRuntime {
     @Volatile private var managerRef: McpManager? = null
     @Volatile private var loadedRaw: String? = null
     @Volatile private var connectedManager: McpManager? = null
+    @Volatile private var lastAttemptAt: Long = 0L
     private val connectMutex = Mutex()
     private val runtimeScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
@@ -27,6 +28,7 @@ object McpRuntime {
         val old = managerRef
         loadedRaw = raw
         connectedManager = null
+        lastAttemptAt = 0L
         managerRef = runCatching {
             val servers = McpConfigCodec.decode(raw)
             McpManager(servers)
@@ -50,18 +52,27 @@ object McpRuntime {
         val mgr = manager() ?: return
         connectMutex.withLock {
             if (connectedManager === mgr) return
+            val now = System.currentTimeMillis()
+            if (lastAttemptAt != 0L && now - lastAttemptAt < 20_000L) return
             val enabled = mgr.snapshot().servers.filter { it.enabled }
             if (enabled.isEmpty()) {
                 connectedManager = mgr
                 return
             }
+            lastAttemptAt = now
             for (item in enabled) {
                 if (item.status == McpServerStatus.READY) continue
-                runCatching { mgr.connect(item.name) }
+                try {
+                    mgr.connect(item.name)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
             }
             val after = mgr.snapshot()
             if (after.servers.any { it.enabled && it.status == McpServerStatus.READY }) {
                 connectedManager = mgr
+                lastAttemptAt = 0L
             }
         }
     }
@@ -69,6 +80,18 @@ object McpRuntime {
     fun promptSection(): String {
         val mgr = manager() ?: return ""
         return runCatching { mgr.promptSection() }.getOrDefault("")
+    }
+
+    /** Секция для окна контекста, когда серверы ещё не подключены в этой сессии. */
+    fun promptSectionForDisplay(): String {
+        val section = promptSection()
+        if (section.isNotBlank()) return section
+        val mgr = manager() ?: return ""
+        val configured = runCatching {
+            mgr.snapshot().servers.filter { it.enabled }
+        }.getOrDefault(emptyList())
+        if (configured.isEmpty()) return ""
+        return configured.joinToString("\n") { "- ${it.name}: configured, connects on the next run" }
     }
 
     suspend fun call(params: org.json.JSONObject): String {

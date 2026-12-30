@@ -369,6 +369,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 )
                 try {
                     McpRuntime.connectIfNeeded()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // MCP-серверы недоступны — работаем без них.
                 }
@@ -942,7 +944,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     }
                     verifyFailures++
                     if (verifyFailures >= maxStallRecoveries) {
-                        val fail = INCOMPLETE_PREFIX + AppText.t("Модель несколько раз подряд вернула некорректный ответ — задача остановлена.")
+                        val fail = INCOMPLETE_PREFIX + AppText.t("Не удалось подтвердить результат — задача остановлена.")
                         onEvent(AgentEvent.Note(fail))
                         return@withContext fail
                     }
@@ -2846,6 +2848,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     else -> "did not work"
                 }
                 actionsDone++
+                if (ok) verifyFailures = 0
                 Log.d("LLDroid", "ACTION: $label -> $ok changed=$changed")
                 onEvent(AgentEvent.ToolCall(label, noteUi, ok))
                 evidence.appendLine("$label: $noteModel")
@@ -3433,10 +3436,13 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         "mcp_call" -> "mcp_call(${params.optString("server")}/${params.optString("tool")})"
         "mcp_install" -> "mcp_install(${params.optString("name")})"
         "mcp_remove" -> "mcp_remove(${params.optString("name")})"
-        "skill_install" -> AppText.f(
-            "Установка скилла: {0}",
-            params.optString("name", params.optString("url", params.optString("path", "package"))).take(60),
-        )
+        "skill_install" -> {
+            val value = listOf("name", "url", "path", "package")
+                .map { key -> if (params.isNull(key)) "" else params.optString(key).trim() }
+                .firstOrNull { it.isNotBlank() }
+                ?: "package"
+            AppText.f("Установка скилла: {0}", value.take(60))
+        }
         "skill_remove" -> AppText.f("Удалён скилл: {0}", params.optString("name"))
         "press_recents" -> "press_recents"
         "done" -> "done"

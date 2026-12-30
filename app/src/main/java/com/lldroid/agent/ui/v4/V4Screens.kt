@@ -1,5 +1,6 @@
 package com.lldroid.agent.ui.v4
 
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -34,6 +35,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -1336,8 +1338,20 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                 V4SectionLabel(AppText.t("Системный акцент"))
                 V4Group {
                     val activeAccent = LocalV4Accent.current
+                    val autoCtx = LocalContext.current
+                    val autoPreview = remember(autoCtx) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            runCatching { dynamicDarkColorScheme(autoCtx).primary }.getOrNull()
+                        } else {
+                            null
+                        }
+                    }
                     V4Accent.entries.forEach { accent ->
-                        val preview = if (accent == V4Accent.AUTO) activeAccent.primary else accent.primary
+                        val preview = if (accent == V4Accent.AUTO) {
+                            autoPreview ?: V4Accent.AUTO.primary
+                        } else {
+                            accent.primary
+                        }
                         V4RadioRow(
                             title = if (accent == V4Accent.AUTO) AppText.t("Авто") else accent.label,
                             selected = V4Appearance.accent == accent,

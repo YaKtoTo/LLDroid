@@ -705,6 +705,14 @@ object AppText {
         "Файл скилла: {0}" to "Skill file: {0}",
         "Установка скилла: {0}" to "Installing skill: {0}",
         "Удалён скилл: {0}" to "Removed skill: {0}",
+        "Модель несколько раз подряд вернула некорректный ответ — задача остановлена." to "The model returned an invalid response several times in a row — task stopped.",
+        "Модель несколько раз подряд не указала действие — задача остановлена." to "The model did not specify an action several times in a row — task stopped.",
+        "Модель повторяет только предпросмотр — задача остановлена." to "The model keeps repeating only a preview — task stopped.",
+        "Модель несколько раз подряд прислала неверные параметры — задача остановлена." to "The model sent invalid parameters several times in a row — task stopped.",
+        "Не удалось подтвердить результат — задача остановлена." to "Could not verify the result — task stopped.",
+        "Не сработало" to "did not work",
+        "файлов: {0}" to "files: {0}",
+        "Не удалось удалить скилл" to "Failed to delete skill",
     )
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(

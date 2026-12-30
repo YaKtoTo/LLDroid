@@ -87,12 +87,25 @@ internal object ToolProtocol {
         }
     }
 
+    private val BATCH_ACTIONS = setOf(
+        "tap", "swipe", "drag", "long_press", "input_text",
+        "paste_text", "scroll", "press_key", "launch_app", "press_recents", "wait",
+    )
+
     fun validateBatchStep(name: String, params: JSONObject): Failure? {
         if (name == "done" || name == "reply") {
             return Failure(
                 "TERMINAL_IN_BATCH",
                 "$name is not allowed inside a batch.",
                 "Execute the batch, read its result, then call $name as a separate next message.",
+            )
+        }
+        if (name in ACTIONS && name !in BATCH_ACTIONS) {
+            return Failure(
+                "UNSUPPORTED_IN_BATCH",
+                "$name is not allowed inside a batch.",
+                "Batch supports only UI steps (tap/swipe/drag/long_press/input_text/paste_text/" +
+                    "scroll/press_key/launch_app/press_recents/wait); call other tools separately.",
             )
         }
         return validate(name, params)
@@ -106,7 +119,7 @@ internal object ToolProtocol {
                 "Use one of the listed action names; for several steps use {\"actions\":[...]}.",
             )
         }
-        fun str(key: String): String = params.optString(key, "").trim()
+        fun str(key: String): String = if (params.isNull(key)) "" else params.optString(key, "").trim()
         fun has(key: String): Boolean = params.has(key) && !params.isNull(key)
         fun number(key: String): Boolean = when (val value = params.opt(key)) {
             is Number -> value.toDouble().isFinite()

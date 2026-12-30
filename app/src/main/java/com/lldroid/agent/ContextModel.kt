@@ -108,6 +108,7 @@ internal object ContextInspector {
         autoTriggerTokens: Int,
         skillsBlock: String = "",
         mcpBlock: String = "",
+        memoryBlock: String = "",
     ): ContextOverview {
         val entries = ArrayList<ContextEntry>()
         var idx = 0
@@ -121,6 +122,18 @@ internal object ContextInspector {
                 tokens = TokenBudget.estimateText(systemPrompt) + 2,
             ),
         )
+        if (memoryBlock.isNotBlank()) {
+            entries.add(
+                ContextEntry(
+                    index = idx++,
+                    role = "system",
+                    kind = "memory",
+                    preview = preview(memoryBlock),
+                    chars = memoryBlock.length,
+                    tokens = TokenBudget.estimateText(memoryBlock) + 2,
+                ),
+            )
+        }
         val skillsText = "Available skills (load with skill {\"name\":...}):\n" + skillsBlock.ifBlank {
             "No local skills installed. Use skill_install to add one from URL, file path or inline text."
         }
@@ -176,7 +189,8 @@ internal object ContextInspector {
     }
 
     private fun isToolResultText(content: String): Boolean =
-        content.startsWith("Tool ") ||
+        TOOL_RESULT_PREFIX.containsMatchIn(content) ||
+            content.startsWith("Tool ") ||
             content.startsWith("Tool result") ||
             content.startsWith("UI diff") ||
             content.startsWith("Got event") ||
@@ -189,6 +203,8 @@ internal object ContextInspector {
             content.startsWith("Verification FAILED") ||
             content.startsWith("Your reply") ||
             content.startsWith("Your JSON")
+
+    private val TOOL_RESULT_PREFIX = Regex("^[a-z][a-z0-9_]* result:\\n")
 
     private fun preview(text: String): String {
         val t = text.trim()

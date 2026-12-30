@@ -210,26 +210,35 @@ object AgentSession {
         val provider = SettingsManager.activeProvider()
         val model = SettingsManager.model(provider)
         val limit = ContextWindow.resolve(provider, model)
-        val reserve = when (SettingsManager.reasoningLevel.rank) {
+        val reserve = when (SettingsManager.normalizeReasoningLevel(provider, model).rank) {
             0, 1, 2 -> 4096
             3 -> 8192
             else -> 12288
         }
         val trigger = TokenBudget.compactTrigger(limit, reserve)
         val history = historyForLlm()
+        val lastTask = history.lastOrNull { it.role == "user" }?.text.orEmpty()
+        val skillsBlock = SkillsRuntime.repository()?.indexForTask(lastTask).orEmpty()
+        val mcpBlock = McpRuntime.promptSectionForDisplay()
+        val memoryBlock = MemoryStore.promptBlock(lastTask)
         val estimated = AgentCore.estimateContextTokens(history)
         val exact = !isRunning && contextExact && contextUsedTokens > 0
-        val used = if (exact) contextUsedTokens else estimated
-        return ContextInspector.fromHistory(
+        val base = ContextInspector.fromHistory(
             systemPrompt = AgentCore.systemPromptText(),
             history = history,
-            usedTokens = used,
+            usedTokens = estimated,
             limitTokens = limit,
             exact = exact,
             autoTriggerTokens = trigger,
-            skillsBlock = SkillsRuntime.repository()?.index().orEmpty(),
-            mcpBlock = McpRuntime.promptSection(),
+            skillsBlock = skillsBlock,
+            mcpBlock = mcpBlock,
+            memoryBlock = memoryBlock,
         )
+        return if (exact) {
+            base.copy(usedTokens = contextUsedTokens)
+        } else {
+            base.copy(usedTokens = base.entries.sumOf { it.tokens })
+        }
     }
 
     /** Пользовательский сброс сохранённого чекпойнта (снова отправлять полную историю). */
