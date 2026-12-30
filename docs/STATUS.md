@@ -4,6 +4,13 @@
 
 ---
 
+## Релиз 1.0.0 (31.12.2026)
+
+- **Версия:** `versionName=1.0.0`, `versionCode=10000`; финальный релиз по дедлайну 31.12.2026.
+- **Состав:** всё из 0.9.0 (аудит, UI v4, Debian 13, connector HMAC, JSON-фикс) + исправление issue #20 (`meta.n_ctx` llama.cpp) + актуальные README/скриншоты и двуязычные release notes (English first).
+- **Ограничения 1.0.x:** экраны MCP/Скиллы, голосовой ввод whisper.cpp в композиторе, WorkManager-фоновые задачи, подключение части `[~]`-модулей, SMS/звонки, MCP-сервер/облако, дополнительные языки, полноценные ветки сообщений; live-проверки Samsung OneUI/Redmi armv7/arm64 16 KB — по наличию устройств.
+- **Дальше:** после релиза — roadmap/GitHub Issues/CONTRIBUTING (см. `docs/ROADMAP_AFTER_1.0.md`) и задача по лицензии/авторству.
+
 ## Релиз 0.9.0 (29.12.2026)
 
 - **Версия:** `versionName=0.9.0`, `versionCode=900`; debug APK, тег `v0.9.0`, ветка `master`.

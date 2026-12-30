@@ -89,7 +89,7 @@ Workflow `.github/workflows/release.yml`:
 
 ## 3. Версии в workflow
 
-`app/build.gradle.kts` по умолчанию оставляет текущие значения (`16` / `0.8.5`).
+`app/build.gradle.kts` по умолчанию оставляет текущие значения (`10000` / `1.0.0`).
 Переопределение — только через переменные окружения или Gradle properties:
 
 | Переменная | Property | Пример |
