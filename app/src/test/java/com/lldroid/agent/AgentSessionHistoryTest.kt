@@ -291,7 +291,7 @@ class AgentSessionHistoryTest {
         )
         val overview = AgentSession.buildContextOverview()
         assertFalse(overview.live)
-        assertEquals(listOf("system", "checkpoint", "history_assistant"), overview.entries.map { it.kind })
+        assertEquals(listOf("system", "skills", "mcp", "checkpoint", "history_assistant"), overview.entries.map { it.kind })
         assertTrue(overview.usedTokens > 0)
         assertTrue(overview.limitTokens >= 8_192)
         assertTrue(overview.autoTriggerTokens in 4_096 until overview.limitTokens)
@@ -299,6 +299,6 @@ class AgentSessionHistoryTest {
         AgentSession.clearCheckpoint()
         assertNull(AgentSession.checkpoint)
         val raw = AgentSession.buildContextOverview()
-        assertEquals(listOf("system", "history_user", "history_assistant"), raw.entries.map { it.kind })
+        assertEquals(listOf("system", "skills", "mcp", "history_user", "history_assistant"), raw.entries.map { it.kind })
     }
 }
