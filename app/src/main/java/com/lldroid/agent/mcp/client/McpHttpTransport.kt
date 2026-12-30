@@ -65,7 +65,7 @@ class McpHttpTransport(
         expectedId: Long? = null,
         onNotification: ((JSONObject) -> Unit)? = null,
     ): McpPostOutcome {
-        val retryAllowed = isRetryableMethod(body.optString("method", ""))
+        val retryAllowed = isRetryableMethod(body.strSafe("method", ""))
         var attempt = 0
         while (true) {
             try {
@@ -143,7 +143,7 @@ class McpHttpTransport(
         } catch (e: IllegalArgumentException) {
             throw McpException("INVALID_CONFIG", "Invalid MCP server URL or headers")
         }
-        val allowConnectionRetry = isRetryableMethod(body.optString("method", ""))
+        val allowConnectionRetry = isRetryableMethod(body.strSafe("method", ""))
         val client = clientFor(config, allowConnectionRetry)
         return execute(client, request) { response ->
             val responseSession = response.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() } ?: sessionId

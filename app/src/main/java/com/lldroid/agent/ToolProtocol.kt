@@ -200,7 +200,19 @@ internal object ToolProtocol {
                     invalid("missing commands", "Pass commands: an array of 1-5 command strings or {cmd:...} objects.")
                 } else if (commands.length() > 5) {
                     invalid("too many commands (${commands.length()})", "Pass 1-5 independent commands per shell_parallel call.")
-                } else null
+                } else {
+                    var bad = false
+                    for (i in 0 until commands.length()) {
+                        when (val item = commands.opt(i)) {
+                            is String -> if (item.isBlank()) bad = true
+                            is JSONObject -> if (item.isNull("cmd") || item.optString("cmd", "").isBlank()) bad = true
+                            else -> bad = true
+                        }
+                    }
+                    if (bad) {
+                        invalid("empty or invalid command", "Each command must be a non-empty string or {cmd:...} object.")
+                    } else null
+                }
             }
             "shell_session_send" -> {
                 if (str("id").isBlank() || str("cmd").isBlank()) {
@@ -422,6 +434,18 @@ internal object ToolProtocol {
         ) {
             out += "privileged=true (root/Shizuku execution)"
         }
+        if (name == "shell_parallel") {
+            val arr = commandsArray(params)
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.opt(i) as? JSONObject ?: continue
+                    if (item.optBoolean("privileged", false)) {
+                        out += "privileged=true (root/Shizuku execution)"
+                        break
+                    }
+                }
+            }
+        }
         if (name == "file_write" && !params.optBoolean("append", false)) {
             out += "replaces existing content at ${params.optString("path").take(160)}"
         }
@@ -446,12 +470,19 @@ internal object ToolProtocol {
                 .put("pty", p.optBoolean("pty", false))
             "shell_parallel" -> JSONObject()
                 .put("commands", JSONArray().also { out ->
-                    val arr = p.optJSONArray("commands") ?: JSONArray()
+                    val arr = commandsArray(p) ?: JSONArray()
                     for (i in 0 until minOf(arr.length(), 5)) {
                         val item = arr.opt(i)
                         when (item) {
                             is String -> out.put(item.take(300))
-                            is JSONObject -> out.put(item.optString("cmd").take(300))
+                            is JSONObject -> out.put(
+                                JSONObject()
+                                    .put("cmd", item.optString("cmd").take(300))
+                                    .put("backend", item.optString("backend", "auto"))
+                                    .put("cwd", item.optString("cwd", ""))
+                                    .put("timeout_ms", item.optLong("timeout_ms", 0L))
+                                    .put("privileged", item.optBoolean("privileged", false)),
+                            )
                         }
                     }
                 })

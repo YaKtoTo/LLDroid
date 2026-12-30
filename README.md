@@ -21,7 +21,7 @@
 
 ---
 
-**Download:** [latest APK release](https://github.com/YaKtoTo/LLDroid/releases/latest) — debug build for Android 10 and newer.
+**Download:** [latest APK release](https://github.com/YaKtoTo/LLDroid/releases/latest) — release APK for Android 10 and newer.
 
 **LLDroid** is an experimental agent that controls an Android device through the Accessibility API. The model receives the UI tree (and can request OCR, the full XML tree or a screenshot), decides what to do next, and performs actions: taps, swipes, text input, app launches, and shell commands. Every step is visible in the chat.
 

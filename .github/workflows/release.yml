@@ -125,22 +125,32 @@ jobs:
             fi
             VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
             if [ -n "${SUFFIX:-}" ]; then
-              # Pre-release builds get a lower, unique versionCode so the final
-              # release can upgrade over them (e.g. 1.0.0-rc1 -> 9901, 1.0.0 -> 10000).
-              PRENUM=1
-              if [[ "$SUFFIX" =~ ^[.-](rc|beta|alpha)[.-]?([0-9]+)$ ]]; then
-                PRENUM="${BASH_REMATCH[2]}"
-              fi
-              if [ "$PRENUM" -lt 1 ] || [ "$PRENUM" -gt 99 ]; then
-                echo "::error::Pre-release number must be 1..99, got: $VERSION_NAME"
+              # Pre-release codes occupy the 100 slots below the final version:
+              # alpha 0..29, beta 30..59, rc 60..89 (N=1..29).
+              SUFFIX_LOWER=$(printf '%s' "$SUFFIX" | tr '[:upper:]' '[:lower:]')
+              if [[ "$SUFFIX_LOWER" =~ ^[.-]alpha[.-]?([0-9]+)$ ]]; then
+                CHANNEL_BASE=0
+                PRENUM="${BASH_REMATCH[1]}"
+              elif [[ "$SUFFIX_LOWER" =~ ^[.-]beta[.-]?([0-9]+)$ ]]; then
+                CHANNEL_BASE=30
+                PRENUM="${BASH_REMATCH[1]}"
+              elif [[ "$SUFFIX_LOWER" =~ ^[.-]rc[.-]?([0-9]+)$ ]]; then
+                CHANNEL_BASE=60
+                PRENUM="${BASH_REMATCH[1]}"
+              else
+                echo "::error::Unsupported pre-release suffix: $VERSION_NAME (use alphaN|betaN|rcN)"
                 exit 1
               fi
-              VERSION_CODE=$((VERSION_CODE - 100 + 10#$PRENUM))
+              if [ "$PRENUM" -lt 1 ] || [ "$PRENUM" -gt 29 ]; then
+                echo "::error::Pre-release number must be 1..29, got: $VERSION_NAME"
+                exit 1
+              fi
+              VERSION_CODE=$((VERSION_CODE - 100 + CHANNEL_BASE + 10#$PRENUM))
             fi
           fi
 
-          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || [ "$VERSION_CODE" -le 16 ]; then
-            echo "::error::versionCode must be an integer greater than 16 (current 0.8.5), got: $VERSION_CODE"
+          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || [ "$VERSION_CODE" -le 900 ]; then
+            echo "::error::versionCode must be an integer greater than 900 (0.9.0), got: $VERSION_CODE"
             exit 1
           fi
 

@@ -196,6 +196,18 @@ internal object ContextInspector {
             content.startsWith("Got event") ||
             content.startsWith("Waited ") ||
             content.startsWith("screen_diff") ||
+            content.startsWith("OCR ") ||
+            content.startsWith("OCR result:") ||
+            content.startsWith("Full UI tree XML:") ||
+            content.startsWith("Permission status:") ||
+            content.startsWith("Vision ") ||
+            content.startsWith("Web search results:") ||
+            content.startsWith("Web page content:") ||
+            content.startsWith("annotate result:") ||
+            content.startsWith("wait_for_change:") ||
+            content.startsWith("wait_stable:") ||
+            content.startsWith("system(") ||
+            content.startsWith("{\"results\"") ||
             content.contains("\nUI:\n") && content.startsWith("Current app:") == false
 
     private fun isFeedbackText(content: String): Boolean =

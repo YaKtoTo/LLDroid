@@ -20,7 +20,7 @@ class McpManager(
     private val clientFactory: (McpServerConfig) -> McpClient = { McpClient(it) },
 ) {
     private class Runtime(
-        val config: McpServerConfig,
+        var config: McpServerConfig,
         @Volatile var status: McpServerStatus,
         @Volatile var init: McpInitializeResult? = null,
         @Volatile var tools: List<McpTool> = emptyList(),
@@ -42,6 +42,67 @@ class McpManager(
     }
 
     fun configs(): List<McpServerConfig> = runtime.values.map { it.config }
+
+    /**
+     * Применяет изменения конфигурации без пересоединения неизменённых серверов.
+     * Возвращает клиентов, которых нужно закрыть, или null, если нужно полное пересоздание
+     * (изменились параметры соединения существующего сервера).
+     */
+    fun reconfigure(servers: List<McpServerConfig>): List<McpClient>? {
+        val next = servers.associateBy { it.name }
+        synchronized(runtime) {
+            for ((name, item) in runtime) {
+                val cfg = next[name] ?: continue
+                val cur = item.config
+                if (cfg.url != cur.url ||
+                    cfg.authToken != cur.authToken ||
+                    cfg.headers != cur.headers ||
+                    cfg.protocolVersion != cur.protocolVersion ||
+                    cfg.timeoutMs != cur.timeoutMs ||
+                    cfg.maxRetries != cur.maxRetries
+                ) {
+                    return null
+                }
+            }
+            val toClose = ArrayList<McpClient>()
+            val removed = runtime.keys.filter { it !in next }
+            for (name in removed) {
+                runtime.remove(name)
+                clients.remove(name)?.let { toClose += it }
+            }
+            for (cfg in servers) {
+                val existing = runtime[cfg.name]
+                if (existing == null) {
+                    runtime[cfg.name] = Runtime(
+                        config = cfg,
+                        status = if (cfg.enabled) McpServerStatus.IDLE else McpServerStatus.DISABLED,
+                    )
+                } else {
+                    val wasEnabled = existing.config.enabled
+                    existing.config = cfg
+                    if (!cfg.enabled) {
+                        clients.remove(cfg.name)?.let { toClose += it }
+                        existing.status = McpServerStatus.DISABLED
+                        existing.init = null
+                        existing.tools = emptyList()
+                        existing.error = null
+                    } else if (!wasEnabled) {
+                        existing.status = McpServerStatus.IDLE
+                        existing.init = null
+                        existing.tools = emptyList()
+                        existing.error = null
+                    }
+                }
+            }
+            // preserve deterministic order matching config list
+            val ordered = LinkedHashMap<String, Runtime>()
+            for (cfg in servers) runtime[cfg.name]?.let { ordered[cfg.name] = it }
+            runtime.clear()
+            runtime.putAll(ordered)
+            stateGeneration.incrementAndGet()
+            return toClose
+        }
+    }
 
     /** Подключает все включённые серверы; ошибки отдельных серверов не прерывают остальные. */
     suspend fun connectAll(): McpUiState {

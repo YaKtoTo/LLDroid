@@ -27,10 +27,24 @@ object McpRuntime {
         if (managerRef != null && raw == loadedRaw) return
         val old = managerRef
         loadedRaw = raw
+        val decoded = runCatching { McpConfigCodec.decode(raw) }.getOrNull()
+        if (old != null && decoded != null) {
+            val toClose = old.reconfigure(decoded)
+            if (toClose != null) {
+                connectedManager = null
+                lastAttemptAt = 0L
+                if (toClose.isNotEmpty()) {
+                    runtimeScope.launch {
+                        for (client in toClose) runCatching { client.close() }
+                    }
+                }
+                return
+            }
+        }
         connectedManager = null
         lastAttemptAt = 0L
         managerRef = runCatching {
-            val servers = McpConfigCodec.decode(raw)
+            val servers = decoded ?: McpConfigCodec.decode(raw)
             McpManager(servers)
         }.getOrNull()
         if (old != null && old !== managerRef) {
@@ -52,25 +66,37 @@ object McpRuntime {
         val mgr = manager() ?: return
         connectMutex.withLock {
             if (connectedManager === mgr) return
-            val now = System.currentTimeMillis()
-            if (lastAttemptAt != 0L && now - lastAttemptAt < 20_000L) return
-            val enabled = mgr.snapshot().servers.filter { it.enabled }
+            val snapshot = mgr.snapshot()
+            val enabled = snapshot.servers.filter { it.enabled }
             if (enabled.isEmpty()) {
                 connectedManager = mgr
                 return
             }
+            val pending = enabled.filter { it.status != McpServerStatus.READY }
+            if (pending.isEmpty()) {
+                connectedManager = mgr
+                return
+            }
+            val now = System.currentTimeMillis()
+            if (lastAttemptAt != 0L && now - lastAttemptAt < 20_000L) return
             lastAttemptAt = now
-            for (item in enabled) {
-                if (item.status == McpServerStatus.READY) continue
-                try {
-                    mgr.connect(item.name)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
+            try {
+                for (item in pending) {
+                    try {
+                        mgr.connect(item.name)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        lastAttemptAt = 0L
+                        throw e
+                    } catch (_: Exception) {
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                lastAttemptAt = 0L
+                throw e
             }
             val after = mgr.snapshot()
-            if (after.servers.any { it.enabled && it.status == McpServerStatus.READY }) {
+            val allReady = after.servers.filter { it.enabled }.all { it.status == McpServerStatus.READY }
+            if (allReady) {
                 connectedManager = mgr
                 lastAttemptAt = 0L
             }

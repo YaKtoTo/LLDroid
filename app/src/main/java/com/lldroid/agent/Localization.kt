@@ -713,6 +713,10 @@ object AppText {
         "Не сработало" to "did not work",
         "файлов: {0}" to "files: {0}",
         "Не удалось удалить скилл" to "Failed to delete skill",
+        "Отключение…" to "Disconnecting…",
+        "Удалено: {0}" to "Deleted: {0}",
+        "Сбросить конфиг MCP" to "Reset MCP config",
+        "Сначала сбросьте повреждённый конфиг MCP" to "Reset the corrupted MCP config first",
     )
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(

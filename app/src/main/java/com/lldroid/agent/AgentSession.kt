@@ -217,11 +217,11 @@ object AgentSession {
         }
         val trigger = TokenBudget.compactTrigger(limit, reserve)
         val history = historyForLlm()
-        val lastTask = history.lastOrNull { it.role == "user" }?.text.orEmpty()
+        val lastTask = history.lastOrNull { it.role == "user" && !it.isCheckpoint }?.text.orEmpty()
         val skillsBlock = SkillsRuntime.repository()?.indexForTask(lastTask).orEmpty()
         val mcpBlock = McpRuntime.promptSectionForDisplay()
         val memoryBlock = MemoryStore.promptBlock(lastTask)
-        val estimated = AgentCore.estimateContextTokens(history)
+        val estimated = AgentCore.estimateContextTokens(history, lastTask)
         val exact = !isRunning && contextExact && contextUsedTokens > 0
         val base = ContextInspector.fromHistory(
             systemPrompt = AgentCore.systemPromptText(),
@@ -234,11 +234,7 @@ object AgentSession {
             mcpBlock = mcpBlock,
             memoryBlock = memoryBlock,
         )
-        return if (exact) {
-            base.copy(usedTokens = contextUsedTokens)
-        } else {
-            base.copy(usedTokens = base.entries.sumOf { it.tokens })
-        }
+        return if (exact) base.copy(usedTokens = contextUsedTokens) else base
     }
 
     /** Пользовательский сброс сохранённого чекпойнта (снова отправлять полную историю). */
@@ -255,7 +251,9 @@ object AgentSession {
         val provider = SettingsManager.activeProvider()
         val model = SettingsManager.model(provider)
         contextLimitTokens = ContextWindow.resolve(provider, model)
-        contextUsedTokens = AgentCore.estimateContextTokens(historyForLlm())
+        val history = historyForLlm()
+        val lastTask = history.lastOrNull { it.role == "user" && !it.isCheckpoint }?.text.orEmpty()
+        contextUsedTokens = AgentCore.estimateContextTokens(history, lastTask)
         contextExact = false
     }
 
@@ -300,7 +298,10 @@ object AgentSession {
                 is ContextCompactor.IdleResult.Success -> {
                     checkpoint = result.checkpoint
                     contextLimitTokens = ContextWindow.resolve(provider, model)
-                    contextUsedTokens = AgentCore.estimateContextTokens(historyForLlm())
+                    val refreshed = historyForLlm()
+                    val lastTask = refreshed.lastOrNull { it.role == "user" && !it.isCheckpoint }
+                        ?.text.orEmpty()
+                    contextUsedTokens = AgentCore.estimateContextTokens(refreshed, lastTask)
                     contextExact = false
                     saveNow()
                     null
@@ -606,6 +607,7 @@ object AgentSession {
     }
 
     fun finishRun(agentId: Long, result: String) {
+        manualCompactRequested = false
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx < 0) {
             clearStreamingFlags()
@@ -641,6 +643,7 @@ object AgentSession {
     /** Завершение с ошибкой: текст ошибки остаётся в чате, очередь не запускается. */
     /** Run завершился, но цель не подтверждена: не выдаём это за успех. */
     fun finishIncomplete(agentId: Long, reason: String) {
+        manualCompactRequested = false
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx >= 0) {
             val cur = messages[idx]
@@ -661,6 +664,7 @@ object AgentSession {
     }
 
     fun finishError(agentId: Long, reason: String) {
+        manualCompactRequested = false
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx >= 0) {
             val cur = messages[idx]
@@ -676,6 +680,7 @@ object AgentSession {
     }
 
     fun markStopped(reason: String) {
+        manualCompactRequested = false
         val idx = messages.indexOfLast { it.streaming }
         if (idx >= 0) {
             val cur = messages[idx]
@@ -708,6 +713,7 @@ object AgentSession {
 
     /** Удаляет сообщения начиная с index (для retry/regenerate). */
     fun truncateFrom(index: Int) {
+        compactGeneration++
         if (index !in messages.indices) return
         dropCheckpointIfCovered(messages.subList(index, messages.size).map { it.id })
         while (messages.size > index) {
@@ -719,6 +725,7 @@ object AgentSession {
 
     /** Удалить одно сообщение (кроме приветствия и во время run). */
     fun deleteMessage(id: Long): Boolean {
+        compactGeneration++
         if (isRunning || id == 0L) return false
         val index = messages.indexOfFirst { it.id == id }
         if (index < 0) return false
@@ -732,6 +739,7 @@ object AgentSession {
     /** Удалить несколько сообщений (мультивыбор). */
     /** Очищает историю текущего чата (slash-команда /clear). */
     fun clearMessages(): Boolean {
+        compactGeneration++
         if (isRunning) return false
         messages.clear()
         queue.clear()
@@ -749,6 +757,7 @@ object AgentSession {
     }
 
     fun deleteMessages(ids: Set<Long>): Int {
+        compactGeneration++
         if (isRunning) return 0
         val targets = ids - 0L
         if (targets.isEmpty()) return 0

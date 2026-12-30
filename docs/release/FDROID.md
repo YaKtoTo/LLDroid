@@ -168,8 +168,9 @@ apksigcopier compare --unsigned lldroid-unsigned.apk app-release.apk
 ## 5. Отправка
 
 1. Обновите `changelogs/10000.txt` и `full_description.txt` под фактический релиз.
-2. Убедитесь, что `python scripts/check_legal_assets.py` и
-   `python scripts/check_secrets.py` проходят на теге.
+2. Убедитесь, что `python scripts/check_legal_assets.py . <path-to-apk>`,
+   `python scripts/check_debian_runtime.py` и `python scripts/check_secrets.py`
+   проходят на теге.
 3. Сделайте merge релизной ветки в `master`, тег `v1.0.0`, push.
 4. Дождитесь GitHub Release (signed APK) и отправьте MR в `fdroiddata` с шаблоном
    из раздела 3. После сборки F-Droid проверьте подпись и установите APK из

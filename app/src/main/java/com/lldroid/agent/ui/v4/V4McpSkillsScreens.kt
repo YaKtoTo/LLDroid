@@ -79,6 +79,7 @@ fun V4McpScreen(onBack: () -> Unit) {
     var configError by remember { mutableStateOf("") }
     var snapshot by remember { mutableStateOf(McpUiState.empty()) }
     var busyName by remember { mutableStateOf<String?>(null) }
+    var busyDisconnect by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var dialogOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<McpServerConfig?>(null) }
@@ -101,6 +102,10 @@ fun V4McpScreen(onBack: () -> Unit) {
     }
 
     fun save(next: List<McpServerConfig>): Boolean {
+        if (configError.isNotBlank()) {
+            message = AppText.t("Сначала сбросьте повреждённый конфиг MCP")
+            return false
+        }
         val encoded = McpConfigCodec.encode(next)
         val decoded = McpConfigCodec.decodeSafe(encoded)
         if (decoded.isFailure) {
@@ -124,6 +129,7 @@ fun V4McpScreen(onBack: () -> Unit) {
                 contentDescription = AppText.t("Добавить сервер"),
                 onClick = {
                     editing = null
+                    message = ""
                     dialogOpen = true
                 },
             )
@@ -149,6 +155,14 @@ fun V4McpScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                V4SecondaryButton(
+                    text = AppText.t("Сбросить конфиг MCP"),
+                    onClick = {
+                        SettingsManager.mcpServersJson = ""
+                        message = ""
+                        refresh()
+                    },
                 )
             }
             if (message.isNotBlank()) {
@@ -213,12 +227,6 @@ fun V4McpScreen(onBack: () -> Unit) {
                                         )
                                     ) {
                                         Haptics.tick(view)
-                                        if (!enabled) {
-                                            scope.launch {
-                                                runCatching { McpRuntime.manager()?.disconnect(server.name) }
-                                                refresh()
-                                            }
-                                        }
                                     }
                                 },
                             )
@@ -229,7 +237,11 @@ fun V4McpScreen(onBack: () -> Unit) {
                                     AppText.t("Подключить")
                                 },
                                 subtitle = when {
-                                    busy -> AppText.t("Подключение…")
+                                    busy -> if (busyDisconnect) {
+                                        AppText.t("Отключение…")
+                                    } else {
+                                        AppText.t("Подключение…")
+                                    }
                                     ui?.errorMessage?.isNotBlank() == true ->
                                         "${ui.errorCode ?: "ERROR"}: ${ui.errorMessage}"
                                     tools.isNotEmpty() -> AppText.f(
@@ -242,6 +254,7 @@ fun V4McpScreen(onBack: () -> Unit) {
                                 enabled = server.enabled && busyName == null,
                                 onClick = {
                                     busyName = server.name
+                                    busyDisconnect = status == McpServerStatus.READY
                                     message = ""
                                     scope.launch {
                                         try {
@@ -257,6 +270,7 @@ fun V4McpScreen(onBack: () -> Unit) {
                                             message = e.message ?: AppText.t("Не удалось подключиться")
                                         } finally {
                                             busyName = null
+                                            busyDisconnect = false
                                             refresh()
                                         }
                                     }
@@ -268,6 +282,7 @@ fun V4McpScreen(onBack: () -> Unit) {
                                 enabled = busyName == null,
                                 onClick = {
                                     editing = server
+                                    message = ""
                                     dialogOpen = true
                                 },
                                 chevron = true,
@@ -312,7 +327,10 @@ fun V4McpScreen(onBack: () -> Unit) {
         }
         var error by remember(dialogOpen) { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { dialogOpen = false },
+            onDismissRequest = {
+                dialogOpen = false
+                message = ""
+            },
             title = {
                 Text(
                     if (initial == null) AppText.t("Новый MCP-сервер") else AppText.t("MCP-сервер"),
@@ -403,7 +421,12 @@ fun V4McpScreen(onBack: () -> Unit) {
                 ) { Text(AppText.t("Сохранить")) }
             },
             dismissButton = {
-                TextButton(onClick = { dialogOpen = false }) { Text(AppText.t("Отмена")) }
+                TextButton(
+                    onClick = {
+                        dialogOpen = false
+                        message = ""
+                    },
+                ) { Text(AppText.t("Отмена")) }
             },
         )
     }
@@ -423,12 +446,16 @@ fun V4SkillsScreen(onBack: () -> Unit) {
     var urlInput by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Skill?>(null) }
     var deleteTarget by remember { mutableStateOf<Skill?>(null) }
+    val refreshGen = remember { java.util.concurrent.atomic.AtomicInteger(0) }
 
     fun refresh() {
+        val gen = refreshGen.incrementAndGet()
         scope.launch {
             val scan = withContext(Dispatchers.IO) { repo.scan() }
-            skills = scan.skills
-            errors = scan.errors
+            if (refreshGen.get() == gen) {
+                skills = scan.skills
+                errors = scan.errors
+            }
         }
     }
 
@@ -452,33 +479,52 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                 message = ""
                 val result = withContext(Dispatchers.IO) {
                     try {
-                        val bytes = ctx.contentResolver.openInputStream(uri)?.use { input ->
-                            val out = java.io.ByteArrayOutputStream()
-                            val chunk = ByteArray(8192)
-                            var total = 0
-                            while (true) {
-                                val n = input.read(chunk)
-                                if (n < 0) break
-                                total += n
-                                if (total > SkillLimits.MAX_PACKAGE_BYTES) {
-                                    return@use null
-                                }
-                                out.write(chunk, 0, n)
-                            }
-                            out.toByteArray()
-                        } ?: ByteArray(0)
-                        if (bytes.isEmpty()) {
+                        val stream = ctx.contentResolver.openInputStream(uri)
+                        if (stream == null) {
                             SkillImportResult(
                                 error = com.lldroid.agent.SkillError(
-                                    "LIMIT_EXCEEDED",
-                                    "file is empty or too large",
+                                    "IO_ERROR",
+                                    "failed to open file",
                                 ),
                             )
                         } else {
-                            val filename = uri.lastPathSegment
-                                ?.substringAfterLast('/')
-                                ?.take(120)
-                            repo.importPackage(bytes, filename, overwrite = false)
+                            var tooLarge = false
+                            val bytes = stream.use { input ->
+                                val out = java.io.ByteArrayOutputStream()
+                                val chunk = ByteArray(8192)
+                                var total = 0
+                                while (true) {
+                                    val n = input.read(chunk)
+                                    if (n < 0) break
+                                    total += n
+                                    if (total > SkillLimits.MAX_PACKAGE_BYTES) {
+                                        tooLarge = true
+                                        break
+                                    }
+                                    out.write(chunk, 0, n)
+                                }
+                                out.toByteArray()
+                            }
+                            when {
+                                tooLarge -> SkillImportResult(
+                                    error = com.lldroid.agent.SkillError(
+                                        "LIMIT_EXCEEDED",
+                                        "file is too large",
+                                    ),
+                                )
+                                bytes.isEmpty() -> SkillImportResult(
+                                    error = com.lldroid.agent.SkillError(
+                                        "INVALID_MANIFEST",
+                                        "file is empty",
+                                    ),
+                                )
+                                else -> {
+                                    val filename = uri.lastPathSegment
+                                        ?.substringAfterLast('/')
+                                        ?.take(120)
+                                    repo.importPackage(bytes, filename, overwrite = false)
+                                }
+                            }
                         }
                     } catch (e: Exception) {
                         SkillImportResult(
@@ -698,10 +744,20 @@ fun V4SkillsScreen(onBack: () -> Unit) {
             onConfirm = {
                 deleteTarget = null
                 Haptics.tick(view)
+                message = ""
+                busy = true
                 scope.launch {
-                    val deleted = withContext(Dispatchers.IO) { repo.delete(skill.name) }
-                    if (!deleted) message = AppText.t("Не удалось удалить скилл")
-                    refresh()
+                    try {
+                        val deleted = withContext(Dispatchers.IO) { repo.delete(skill.name) }
+                        message = if (deleted) {
+                            AppText.f("Удалено: {0}", skill.name)
+                        } else {
+                            AppText.t("Не удалось удалить скилл")
+                        }
+                        refresh()
+                    } finally {
+                        busy = false
+                    }
                 }
             },
             onDismiss = { deleteTarget = null },

@@ -148,11 +148,13 @@ fun V4SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     var memoryCount by remember(tick) { mutableIntStateOf(0) }
-    val mcpCount = remember(tick) { v4McpServerCount() }
-    val skillCount = remember(tick) { v4SkillCount(ctx) }
+    var mcpCount by remember(tick) { mutableIntStateOf(0) }
+    var skillCount by remember(tick) { mutableIntStateOf(0) }
     LaunchedEffect(tick) {
         MemoryStore.init(ctx)
-        memoryCount = MemoryStore.all().size
+        memoryCount = withContext(Dispatchers.IO) { MemoryStore.all().size }
+        mcpCount = withContext(Dispatchers.IO) { v4McpServerCount() }
+        skillCount = withContext(Dispatchers.IO) { v4SkillCount(ctx) }
     }
     val serviceReady = remember(tick) { LldroidAccessibilityService.instance != null }
     val provider = SettingsManager.activeProvider()

@@ -1000,10 +1000,17 @@ object SkillUrlPolicy {
 
 /** Простой HTTP-загрузчик для Android/JVM (без внешних зависимостей). */
 object HttpSkillDownloader : SkillDownloader {
-    override fun download(url: String, maxBytes: Int): ByteArray {
+    override fun download(url: String, maxBytes: Int): ByteArray =
+        downloadInternal(url, maxBytes, allowPrivateHosts = false)
+
+    internal fun downloadInternal(
+        url: String,
+        maxBytes: Int,
+        allowPrivateHosts: Boolean,
+    ): ByteArray {
         var current = url
         repeat(4) {
-            SkillUrlPolicy.validate(current)?.let { throw IOException(it.reason) }
+            SkillUrlPolicy.validate(current, allowPrivateHosts)?.let { throw IOException(it.reason) }
             val conn = URL(current).openConnection() as HttpURLConnection
             conn.connectTimeout = 10_000
             conn.readTimeout = 15_000
@@ -1015,7 +1022,9 @@ object HttpSkillDownloader : SkillDownloader {
                     val location = conn.getHeaderField("Location")
                         ?: throw IOException("redirect without Location header")
                     val next = URL(URL(current), location).toString()
-                    SkillUrlPolicy.validate(next)?.let { throw IOException("redirect blocked: ${it.reason}") }
+                    SkillUrlPolicy.validate(next, allowPrivateHosts)?.let {
+                        throw IOException("redirect blocked: ${it.reason}")
+                    }
                     current = next
                     return@repeat
                 }
@@ -1337,7 +1346,15 @@ class SkillsRepository(
         val check = SkillUrlPolicy.validate(url, allowPrivateHosts)
         if (check != null) return SkillImportResult(error = check)
         val bytes = try {
-            downloader.download(url.trim(), SkillLimits.MAX_PACKAGE_BYTES)
+            if (downloader === HttpSkillDownloader) {
+                HttpSkillDownloader.downloadInternal(
+                    url.trim(),
+                    SkillLimits.MAX_PACKAGE_BYTES,
+                    allowPrivateHosts,
+                )
+            } else {
+                downloader.download(url.trim(), SkillLimits.MAX_PACKAGE_BYTES)
+            }
         } catch (e: SkillLimitException) {
             return err(
                 "LIMIT_EXCEEDED",

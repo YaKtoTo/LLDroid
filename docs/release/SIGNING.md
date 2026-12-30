@@ -104,9 +104,14 @@ Workflow `.github/workflows/release.yml`:
 Правила workflow:
 
 - для тега `v1.0.0` `versionName = 1.0.0`, `versionCode = 1*10000 + 0*100 + 0 = 10000`;
-- для `v1.0.0-rc1` версия `1.0.0-rc1`, `versionCode` считается по базе `1.0.0` (10000);
+- для pre-release тегов `vX.Y.Z-alphaN|betaN|rcN` (регистр суффикса не важен)
+  `versionCode = base - 100 + channelBase + N`, где `channelBase`: alpha `0`,
+  beta `30`, rc `60`, `N = 1..29`; например `v1.0.0-rc1` → `9961`,
+  `v1.0.0-beta5` → `9935`, `v1.0.0-alpha1` → `9901`; финальный `v1.0.0` → `10000`
+  (всегда выше pre-release);
 - для `workflow_dispatch` можно задать `version_name` и `version_code` вручную;
-- `versionCode` должен быть целым и больше `16` (текущий для 1.0.0 — `10000`).
+- `versionCode` должен быть целым и больше `900` (текущий релиз 0.9.0 — `900`,
+  1.0.0 — `10000`).
 
 > **Для финального релиза и F-Droid.** Значения по умолчанию в `app/build.gradle.kts`
 > уже установлены в `10000` / `1.0.0`; перед тегом `v1.0.0` убедитесь, что они не

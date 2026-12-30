@@ -4,6 +4,9 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun JSONObject.strSafe(key: String, fallback: String = ""): String =
+    if (isNull(key)) fallback else optString(key, fallback)
+
 /** Версии протокола MCP (Streamable HTTP, JSON-RPC 2.0). */
 object McpProtocol {
     const val VERSION_2025_06_18 = "2025-06-18"
@@ -40,8 +43,8 @@ data class McpInitializeResult(
     val instructions: String?,
     val sessionId: String?,
 ) {
-    val serverName: String get() = serverInfo.optString("name", "")
-    val serverVersion: String get() = serverInfo.optString("version", "")
+    val serverName: String get() = serverInfo.strSafe("name", "")
+    val serverVersion: String get() = serverInfo.strSafe("version", "")
 }
 
 data class McpTool(
@@ -56,9 +59,9 @@ data class McpTool(
 
     companion object {
         fun fromJson(obj: JSONObject): McpTool = McpTool(
-            name = obj.optString("name", ""),
-            title = obj.optString("title", "").takeIf { it.isNotBlank() },
-            description = obj.optString("description", ""),
+            name = obj.strSafe("name", ""),
+            title = obj.strSafe("title", "").takeIf { it.isNotBlank() },
+            description = obj.strSafe("description", ""),
             inputSchema = obj.optJSONObject("inputSchema") ?: JSONObject().put("type", "object"),
             outputSchema = obj.optJSONObject("outputSchema"),
             annotations = obj.optJSONObject("annotations"),
@@ -91,7 +94,7 @@ data class McpContent(
         "image" -> "[image${if (!mimeType.isNullOrBlank()) " $mimeType" else ""}]"
         "audio" -> "[audio${if (!mimeType.isNullOrBlank()) " $mimeType" else ""}]"
         "resource", "resource_link" -> {
-            val body = text ?: raw.optJSONObject("resource")?.optString("text", "").orEmpty()
+            val body = text ?: raw.optJSONObject("resource")?.strSafe("text", "").orEmpty()
             when {
                 body.isNotEmpty() -> body
                 !uri.isNullOrBlank() -> "[resource $uri]"
@@ -103,18 +106,18 @@ data class McpContent(
 
     companion object {
         fun fromJson(obj: JSONObject): McpContent {
-            val type = obj.optString("type", "unknown")
+            val type = obj.strSafe("type", "unknown")
             val resource = obj.optJSONObject("resource")
             return McpContent(
                 type = type,
-                text = obj.optString("text", "").takeIf { it.isNotEmpty() }
-                    ?: if (type == "resource") resource?.optString("text", "")?.takeIf { it.isNotEmpty() } else null,
-                mimeType = obj.optString("mimeType", "").takeIf { it.isNotBlank() }
-                    ?: resource?.optString("mimeType", "")?.takeIf { it.isNotBlank() },
-                data = obj.optString("data", "").takeIf { it.isNotEmpty() },
-                uri = obj.optString("uri", "").takeIf { it.isNotBlank() }
-                    ?: resource?.optString("uri", "")?.takeIf { it.isNotBlank() },
-                name = obj.optString("name", "").takeIf { it.isNotBlank() },
+                text = obj.strSafe("text", "").takeIf { it.isNotEmpty() }
+                    ?: if (type == "resource") resource?.strSafe("text", "")?.takeIf { it.isNotEmpty() } else null,
+                mimeType = obj.strSafe("mimeType", "").takeIf { it.isNotBlank() }
+                    ?: resource?.strSafe("mimeType", "")?.takeIf { it.isNotBlank() },
+                data = obj.strSafe("data", "").takeIf { it.isNotEmpty() },
+                uri = obj.strSafe("uri", "").takeIf { it.isNotBlank() }
+                    ?: resource?.strSafe("uri", "")?.takeIf { it.isNotBlank() },
+                name = obj.strSafe("name", "").takeIf { it.isNotBlank() },
                 raw = obj,
             )
         }
@@ -225,11 +228,11 @@ internal object McpJsonRpc {
             val error = response.optJSONObject("error")
             val rpcCode = error?.optInt("code", 0) ?: 0
             val data = error?.optJSONObject("data")
-            val dataCode = data?.optString("code", "")?.trim()?.takeIf { it.isNotEmpty() }
-            val dataReason = data?.optString("reason", "")?.trim()?.takeIf { it.isNotEmpty() }
-            val hint = data?.optString("hint", "")?.trim()?.takeIf { it.isNotEmpty() }
+            val dataCode = data?.strSafe("code", "")?.trim()?.takeIf { it.isNotEmpty() }
+            val dataReason = data?.strSafe("reason", "")?.trim()?.takeIf { it.isNotEmpty() }
+            val hint = data?.strSafe("hint", "")?.trim()?.takeIf { it.isNotEmpty() }
             val retryable = data?.optBoolean("retryable", false) ?: false
-            val message = error?.optString("message", "").orEmpty().trim().ifEmpty {
+            val message = error?.strSafe("message", "").orEmpty().trim().ifEmpty {
                 dataReason ?: "JSON-RPC error"
             }
             throw McpException(

@@ -71,7 +71,7 @@ class McpClient(
             val parsed: McpInitializeResult
             try {
                 val result = McpJsonRpc.parseResult(id, outcome.json)
-                version = result.optString("protocolVersion", "").trim()
+                version = result.strSafe("protocolVersion", "").trim()
                 if (version.isEmpty() || version !in McpProtocol.SUPPORTED_VERSIONS) {
                     throw McpException(
                         "PROTOCOL_ERROR",
@@ -83,7 +83,7 @@ class McpClient(
                     protocolVersion = version,
                     capabilities = result.optJSONObject("capabilities") ?: JSONObject(),
                     serverInfo = result.optJSONObject("serverInfo") ?: JSONObject(),
-                    instructions = result.optString("instructions", "").takeIf { it.isNotBlank() },
+                    instructions = result.strSafe("instructions", "").takeIf { it.isNotBlank() },
                     sessionId = outcome.sessionId,
                 )
             } catch (e: CancellationException) {
@@ -150,7 +150,7 @@ class McpClient(
                     if (includeDisallowed || config.isToolAllowed(tool.name)) tools.add(tool)
                 }
             }
-            val next = result.optString("nextCursor", "").trim()
+            val next = result.strSafe("nextCursor", "").trim()
             if (next.isEmpty()) break
             if (!seenCursors.add(next)) {
                 throw McpException("PROTOCOL_ERROR", "tools/list returned a duplicate cursor")

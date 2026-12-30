@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">localhost</domain>
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
+    <!-- App-level policy only permits HTTP for user-configured private/LAN/loopback
+         endpoints (custom OpenAI-compatible providers, local web search, local MCP/skills);
+         public MCP/skill URLs are validated to HTTPS in code. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

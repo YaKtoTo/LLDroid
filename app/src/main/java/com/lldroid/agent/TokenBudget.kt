@@ -103,11 +103,11 @@ internal object TokenBudget {
      * огромный max_output, не нужно забивать контекст целиком.
      */
     fun compactTrigger(contextWindow: Int, outputReserve: Int): Int {
-        val window = contextWindow.coerceAtLeast(8_192)
-        val reserved = maxOf(8_192, outputReserve + 2_048)
+        val window = contextWindow.coerceAtLeast(1_024)
+        val reserved = minOf(maxOf(8_192, outputReserve + 2_048), window / 2)
         val byWindow = window - reserved
         val byShare = (window * 85L / 100L).toInt()
-        return minOf(byWindow, byShare).coerceAtLeast(4_096)
+        return minOf(byWindow, byShare).coerceAtLeast(maxOf(512, window / 4))
     }
 
     /** Обновляет коэффициент оценка→факт по usage.prompt_tokens (EMA). */

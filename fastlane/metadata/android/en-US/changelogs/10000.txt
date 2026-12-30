@@ -1,10 +1,8 @@
 LLDroid 1.0.0 — first stable release.
 
-- Full audit stabilization and hardened connector (HMAC authentication).
-- LLDroid UI v4: Liquid Glass, New chat button, configured-provider model picker, markdown/code in chat.
-- Built-in Debian 13 environment (PRoot on 4 KB devices, qemu-user on 16 KB), apt/gcc/git/Python, /workspace and /sdcard.
-- Reliable model JSON parsing, dynamic reasoning levels, OpenCode Zen, MCP client with MCP/Skills screens, local skills, todo/slash commands, diagnostics.
-- llama.cpp custom providers use meta.n_ctx (issue #20).
-- Known limitations and 1.0.x plans: voice input UI, WorkManager, SMS/calls, extra languages.
-
-Full changelog: https://github.com/YaKtoTo/LLDroid/releases/tag/v1.0.0
+- Audit stabilization; HMAC connector authentication.
+- UI v4: Liquid Glass, New chat, configured-provider model picker, Markdown/code.
+- Debian 13 (PRoot on 4 KB, qemu-user on 16 KB), apt/gcc/git/Python, /workspace.
+- Reliable model JSON, reasoning levels, OpenCode Zen, MCP client + MCP/Skills screens, local skills, diagnostics.
+- llama.cpp meta.n_ctx fix (#20).
+- 1.0.x: voice UI, WorkManager, SMS/calls, extra languages.

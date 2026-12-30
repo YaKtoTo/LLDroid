@@ -94,30 +94,30 @@ data class McpServerConfig(
             val headersObj = obj.optJSONObject("headers")
             if (headersObj != null) {
                 for (key in headersObj.keys()) {
-                    headers[key] = headersObj.optString(key, "")
+                    headers[key] = headersObj.strSafe(key, "")
                 }
             }
-            val authRaw = if (obj.has("authToken") && !obj.isNull("authToken")) obj.optString("authToken", "") else null
+            val authRaw = if (obj.has("authToken") && !obj.isNull("authToken")) obj.strSafe("authToken", "") else null
             val allowed = mutableListOf<String>()
             val allowedArray = obj.optJSONArray("allowedTools")
             if (allowedArray != null) {
                 for (i in 0 until allowedArray.length()) {
-                    val value = allowedArray.optString(i, "").trim()
+                    val value = if (allowedArray.isNull(i)) "" else allowedArray.optString(i, "").trim()
                     if (value.isNotEmpty()) allowed.add(value)
                 }
             }
-            val name = obj.optString("name", "").trim()
+            val name = obj.strSafe("name", "").trim()
             return McpServerConfig(
                 name = name,
-                url = obj.optString("url", "").trim(),
-                displayName = obj.optString("displayName", "").trim().ifEmpty { name },
+                url = obj.strSafe("url", "").trim(),
+                displayName = obj.strSafe("displayName", "").trim().ifEmpty { name },
                 headers = headers,
                 authToken = authRaw?.trim()?.ifEmpty { null },
                 enabled = obj.optBoolean("enabled", true),
                 allowedTools = allowed,
                 timeoutMs = obj.optLong("timeoutMs", DEFAULT_TIMEOUT_MS),
                 maxRetries = obj.optInt("maxRetries", DEFAULT_MAX_RETRIES),
-                protocolVersion = obj.optString("protocolVersion", McpProtocol.VERSION_2025_06_18)
+                protocolVersion = obj.strSafe("protocolVersion", McpProtocol.VERSION_2025_06_18)
                     .trim()
                     .ifEmpty { McpProtocol.VERSION_2025_06_18 },
             )
@@ -219,8 +219,8 @@ object McpConfigValidator {
 
     fun validateJsonObject(obj: JSONObject, path: String = "server"): List<McpConfigIssue> {
         val issues = mutableListOf<McpConfigIssue>()
-        val name = obj.optString("name", "").trim()
-        val url = obj.optString("url", "").trim()
+        val name = obj.strSafe("name", "").trim()
+        val url = obj.strSafe("url", "").trim()
         if (name.isEmpty()) issues += McpConfigIssue("INVALID_NAME", "$path.name", "name is required")
         if (url.isEmpty()) issues += McpConfigIssue("INVALID_URL", "$path.url", "url is required")
 
@@ -229,11 +229,11 @@ object McpConfigValidator {
         if (headersValue != null && headersValue !is JSONObject) {
             issues += McpConfigIssue("INVALID_HEADERS", "$path.headers", "headers must be an object")
         } else if (headersValue is JSONObject) {
-            for (key in headersValue.keys()) headers[key] = headersValue.optString(key, "")
+            for (key in headersValue.keys()) headers[key] = headersValue.strSafe(key, "")
         }
         val authRaw = when {
             !obj.has("authToken") || obj.isNull("authToken") -> null
-            obj.opt("authToken") is String -> obj.optString("authToken", "")
+            obj.opt("authToken") is String -> obj.strSafe("authToken", "")
             else -> {
                 issues += McpConfigIssue("INVALID_AUTH", "$path.authToken", "authToken must be a string or null")
                 null

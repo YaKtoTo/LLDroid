@@ -1,5 +1,9 @@
 package com.lldroid.agent.ui.v4
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.LaunchedEffect
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -314,7 +318,9 @@ fun V4ModelSheetContent(
                                                 color = accent.primary,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable(enabled = !loading) { loadOther(other) }
+                                                    .clickable(enabled = loadingOtherId == null) {
+                                                        loadOther(other)
+                                                    }
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                             )
                                             if (loading) {
@@ -514,7 +520,12 @@ private fun V4QuickTile(
 @Composable
 fun V4ContextSheetContent() {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    // Compaction must finish even if the user closes the context sheet mid-request.
+    val scope = remember {
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate,
+        )
+    }
     val accent = LocalV4Accent.current
     val reduced = LocalV4ReducedMotion.current
     val isRunning = AgentSession.isRunning
@@ -526,10 +537,22 @@ fun V4ContextSheetContent() {
     val exactState = AgentSession.contextExact
     var autoCompact by remember { mutableStateOf(SettingsManager.autoCompact) }
     var expandedIndex by remember { mutableIntStateOf(-1) }
-    val fallback = remember(isRunning, checkpoint, compacting, usedState, limitState, exactState) {
-        AgentSession.buildContextOverview()
+    var fallback by remember { mutableStateOf(AgentSession.liveContextOverview) }
+    LaunchedEffect(isRunning, checkpoint, compacting, usedState, limitState, exactState) {
+        if (!isRunning) {
+            fallback = withContext(Dispatchers.Default) { AgentSession.buildContextOverview() }
+        }
     }
     val ov = if (isRunning) (live ?: fallback) else fallback
+    if (ov == null) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(AppText.t("Загрузка…"), color = V4Colors.OnVar)
+        }
+        return
+    }
     val limit = ov.limitTokens.coerceAtLeast(1)
     val fraction = (ov.usedTokens.toFloat() / limit).coerceIn(0f, 1f)
     val triggerPercent = ((ov.autoTriggerTokens.toLong() * 100L) / limit)

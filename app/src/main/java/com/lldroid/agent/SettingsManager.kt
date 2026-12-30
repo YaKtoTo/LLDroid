@@ -217,7 +217,7 @@ object SettingsManager {
                 val stored = prefs.getString(KEY_MCP_SERVERS_JSON, "") ?: ""
                 when {
                     stored.isBlank() -> ""
-                    SecretCipher.isEncrypted(stored) -> SecretCipher.decrypt(stored).orEmpty()
+                    SecretCipher.isEncrypted(stored) -> SecretCipher.decrypt(stored) ?: stored
                     else -> {
                         // Миграция старого открытого JSON с токенами на enc1:.
                         val migrated = runCatching { SecretCipher.encrypt(stored) }.getOrNull()
