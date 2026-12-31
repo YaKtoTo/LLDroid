@@ -78,6 +78,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -517,10 +519,12 @@ fun V4ChatScreen(
     val navBottom = WindowInsets.navigationBars.getBottom(density)
     val bottomInset = with(density) { maxOf(imeBottom, navBottom).toDp() }
     val topInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
-    val listTopPad = topInset + 86.dp +
-        (if (!serviceReady) 82.dp else 0.dp) +
-        (if (searchOpen) 60.dp else 0.dp) +
-        (if (selectionMode) 60.dp else 0.dp)
+    val toolbarHeight by animateDpAsState(
+        targetValue = (if (searchOpen) 60.dp else 0.dp) + (if (selectionMode) 60.dp else 0.dp),
+        animationSpec = v4Tween(210, reduced),
+        label = "chatToolsHeight",
+    )
+    val listTopPad = topInset + 86.dp + toolbarHeight + (if (!serviceReady) 82.dp else 0.dp)
     val listBottomPad = bottomInset + 104.dp
     val pendingCheckpoint = RunCheckpointStore.pending
     val activeAgent = if (isRunning) {
@@ -561,6 +565,7 @@ fun V4ChatScreen(
                         if (empty) {
                             V4EmptyChat(
                                 serviceReady = serviceReady,
+                                topPadding = topInset + 112.dp + toolbarHeight,
                                 onSuggestion = { text -> sendText(text) },
                                 onEnableAccessibility = onEnableAccessibility,
                                 modifier = Modifier.fillMaxSize(),
@@ -589,7 +594,12 @@ fun V4ChatScreen(
                                             prevId <= cp.coveredThroughId
                                         val isHit = highlightedId != null && msg.id == highlightedId
                                         val isActive = isRunning && msg.id == activeAgent?.id
-                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                        val movement = if (reduced) Modifier else Modifier.animateItem(
+                                            fadeInSpec = v4Tween(180),
+                                            placementSpec = v4Tween(220),
+                                            fadeOutSpec = v4Tween(120),
+                                        )
+                                        Column(modifier = Modifier.fillMaxWidth().then(movement)) {
                                             if (index == 0) {
                                                 Text(
                                                     text = dayLabel(
@@ -795,7 +805,13 @@ fun V4ChatScreen(
                     .statusBarsPadding()
                     .padding(top = 72.dp),
             ) {
-                if (searchOpen) {
+                AnimatedVisibility(
+                    visible = searchOpen,
+                    enter = expandVertically(v4Tween(210, reduced), expandFrom = Alignment.Top) +
+                        fadeIn(v4Tween(165, reduced)),
+                    exit = shrinkVertically(v4Tween(210, reduced), shrinkTowards = Alignment.Top) +
+                        fadeOut(v4Tween(110, reduced)),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -847,7 +863,13 @@ fun V4ChatScreen(
                         )
                     }
                 }
-                if (selectionMode) {
+                AnimatedVisibility(
+                    visible = selectionMode,
+                    enter = expandVertically(v4Tween(210, reduced), expandFrom = Alignment.Top) +
+                        fadeIn(v4Tween(165, reduced)),
+                    exit = shrinkVertically(v4Tween(210, reduced), shrinkTowards = Alignment.Top) +
+                        fadeOut(v4Tween(110, reduced)),
+                ) {
                     val barShape = RoundedCornerShape(20.dp)
                     Row(
                         modifier = Modifier
@@ -905,7 +927,13 @@ fun V4ChatScreen(
                         )
                     }
                 }
-                if (!serviceReady) {
+                AnimatedVisibility(
+                    visible = !serviceReady && !isEmpty,
+                    enter = expandVertically(v4Tween(210, reduced), expandFrom = Alignment.Top) +
+                        fadeIn(v4Tween(165, reduced)),
+                    exit = shrinkVertically(v4Tween(210, reduced), shrinkTowards = Alignment.Top) +
+                        fadeOut(v4Tween(110, reduced)),
+                ) {
                     V4InlineBanner(
                         icon = V4Icons.Access,
                         title = AppText.t("Включить сервис доступности"),
@@ -1149,7 +1177,7 @@ private fun V4Capsule(
                     .weight(1f)
                     .height(48.dp)
                     .clip(RoundedCornerShape(V4Radius.CapsuleInner))
-                    .clickable(role = Role.Button, onClick = onModel)
+                    .v4Button(onClick = onModel)
                     .padding(start = 10.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1193,7 +1221,7 @@ private fun V4Capsule(
                     modifier = Modifier
                         .width(44.dp)
                         .height(48.dp)
-                        .clickable(role = Role.Button, onClick = onNewChat),
+                        .v4Button(onClick = onNewChat),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1212,7 +1240,7 @@ private fun V4Capsule(
                 Row(
                     modifier = Modifier
                         .height(48.dp)
-                        .clickable(role = Role.Button, onClick = onContext)
+                        .v4Button(onClick = onContext)
                         .padding(start = 11.dp, end = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1242,7 +1270,7 @@ private fun V4Capsule(
                     modifier = Modifier
                         .width(44.dp)
                         .height(48.dp)
-                        .clickable(role = Role.Button, onClick = onMenu),
+                        .v4Button(onClick = onMenu),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1261,6 +1289,7 @@ private fun V4Capsule(
 @Composable
 private fun V4EmptyChat(
     serviceReady: Boolean,
+    topPadding: androidx.compose.ui.unit.Dp,
     onSuggestion: (String) -> Unit,
     onEnableAccessibility: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1269,7 +1298,7 @@ private fun V4EmptyChat(
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 104.dp, bottom = 120.dp),
+            .padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = 120.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -1346,7 +1375,7 @@ private fun V4SuggestionChip(
             .clip(shape)
             .background(V4Colors.Surface)
             .border(1.dp, V4Colors.Line, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .v4Button(onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1372,6 +1401,11 @@ private fun V4IdleComposer(
 ) {
     val accent = LocalV4Accent.current
     val reduced = LocalV4ReducedMotion.current
+    val readiness by animateFloatAsState(
+        targetValue = if (canSend) 1f else 0f,
+        animationSpec = v4Tween(180, reduced),
+        label = "sendReadiness",
+    )
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
@@ -1390,7 +1424,7 @@ private fun V4IdleComposer(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(V4Radius.ComposerInner))
-                    .clickable(role = Role.Button, onClick = onAttach),
+                    .v4Button(onClick = onAttach),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1440,10 +1474,14 @@ private fun V4IdleComposer(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .alpha(if (canSend) 1f else 0.45f)
+                    .graphicsLayer {
+                        alpha = 0.45f + 0.55f * readiness
+                        scaleX = 0.92f + 0.08f * readiness
+                        scaleY = scaleX
+                    }
                     .clip(RoundedCornerShape(V4Radius.ComposerInner))
                     .background(accent.primary)
-                    .clickable(enabled = canSend, role = Role.Button, onClick = onSend),
+                    .v4Button(canSend, pressedScale = 0.9f, onClick = onSend),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1505,7 +1543,7 @@ private fun V4RunComposer(
                     .clip(stopShape)
                     .background(V4Colors.DangerBg)
                     .border(1.dp, V4Colors.DangerBorder, stopShape)
-                    .clickable(role = Role.Button, onClick = onStop)
+                    .v4Button(onClick = onStop)
                     .padding(start = 12.dp, end = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

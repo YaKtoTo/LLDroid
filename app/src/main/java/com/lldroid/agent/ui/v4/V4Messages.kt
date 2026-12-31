@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -543,7 +542,7 @@ private fun V4MessageActions(msg: ChatMessage) {
             size = 32.dp,
             iconSize = 18.dp,
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        V4BottomMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
                 text = { Text(AppText.t("Копировать")) },
                 onClick = {

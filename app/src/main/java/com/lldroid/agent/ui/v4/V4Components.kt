@@ -5,6 +5,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -17,6 +20,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,10 +60,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -108,6 +121,30 @@ object V4Radius {
 enum class V4Sheet { MODEL, MENU, CONTEXT }
 
 @Composable
+internal fun Modifier.v4Button(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.96f,
+    onClick: () -> Unit,
+): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val reduced = LocalV4ReducedMotion.current
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled && !reduced) pressedScale else 1f,
+        animationSpec = v4Tween(if (pressed) 85 else 190, reduced),
+        label = "buttonPress",
+    )
+    return graphicsLayer { scaleX = scale; scaleY = scale }
+        .clickable(
+            interactionSource = source,
+            indication = LocalIndication.current,
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+        )
+}
+
+@Composable
 fun V4IconButton(
     icon: ImageVector,
     contentDescription: String,
@@ -123,11 +160,7 @@ fun V4IconButton(
             .size(size)
             .alpha(if (enabled) 1f else 0.4f)
             .clip(CircleShape)
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            ),
+            .v4Button(enabled, pressedScale = 0.9f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -326,10 +359,13 @@ fun RadioMark(selected: Boolean, modifier: Modifier = Modifier) {
         v4Tween(180, reduced),
         label = "radioBorder",
     )
+    val fill by animateFloatAsState(
+        if (selected) 1f else 0f, v4Tween(180, reduced), label = "radioFill",
+    )
     Canvas(modifier = modifier.size(22.dp)) {
         val stroke = 2.dp.toPx()
         drawCircle(
-            color = if (selected) accent.primary.copy(alpha = 0.14f) else Color.Transparent,
+            color = accent.primary.copy(alpha = 0.14f * fill),
             radius = size.minDimension / 2f,
         )
         drawCircle(
@@ -337,8 +373,8 @@ fun RadioMark(selected: Boolean, modifier: Modifier = Modifier) {
             radius = size.minDimension / 2f - stroke / 2f,
             style = Stroke(width = stroke),
         )
-        if (selected) {
-            drawCircle(color = accent.primary, radius = size.minDimension * 0.24f)
+        if (fill > 0f) {
+            drawCircle(color = accent.primary, radius = size.minDimension * 0.24f * fill)
         }
     }
 }
@@ -484,7 +520,7 @@ fun V4PrimaryButton(
             .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
             .background(accent.primary)
-            .clickable(enabled = enabled && !loading, role = Role.Button, onClick = onClick)
+            .v4Button(enabled && !loading, pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -527,7 +563,7 @@ fun V4SecondaryButton(
             .clip(shape)
             .background(Color.White.copy(alpha = 0.055f))
             .border(1.dp, Color.White.copy(alpha = 0.09f), shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .v4Button(enabled, pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -568,7 +604,7 @@ fun V4DangerButton(
             .clip(shape)
             .background(V4Colors.DangerBg)
             .border(1.dp, V4Colors.DangerBorder, shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .v4Button(enabled, pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -936,16 +972,18 @@ fun SpinnerRing(
     val accent = LocalV4Accent.current
     val tint = color ?: accent.primary
     val reduced = LocalV4ReducedMotion.current
-    val transition = rememberInfiniteTransition(label = "spin")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "spinAngle",
-    )
+    val angle = if (reduced) null else {
+        val transition = rememberInfiniteTransition(label = "spin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "spinAngle",
+        )
+    }
     Canvas(modifier = modifier.size(size)) {
         val stroke = strokeWidth.toPx()
         val radius = this.size.minDimension / 2f - stroke / 2f
@@ -956,7 +994,7 @@ fun SpinnerRing(
         )
         drawArc(
             color = tint,
-            startAngle = if (reduced) -90f else angle,
+            startAngle = angle?.value ?: -90f,
             sweepAngle = 200f,
             useCenter = false,
             topLeft = Offset(center.x - radius, center.y - radius),
@@ -977,30 +1015,22 @@ fun V4PulseDot(
     val accent = LocalV4Accent.current
     val tint = color ?: accent.primary
     val reduced = LocalV4ReducedMotion.current
-    val transition = rememberInfiniteTransition(label = "pulse")
-    val pulse by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.45f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseAlpha",
-    )
-    val alpha = if (reduced || !active) 1f else pulse
-    Box(modifier = modifier.size(haloSize), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(haloSize)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = 0.15f)),
+    val pulse = if (reduced || !active) null else {
+        val transition = rememberInfiniteTransition(label = "pulse")
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.45f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pulseAlpha",
         )
-        Box(
-            modifier = Modifier
-                .size(dotSize)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = alpha)),
-        )
+    }
+    Canvas(modifier = modifier.size(haloSize)) {
+        val strength = pulse?.value ?: 1f
+        drawCircle(tint.copy(alpha = 0.15f * strength), radius = size.minDimension / 2f)
+        drawCircle(tint, radius = dotSize.toPx() / 2f)
     }
 }
 
@@ -1204,25 +1234,28 @@ fun V4SheetHost(
                     ),
             )
         }
-        AnimatedContent(
-            targetState = sheet,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = {
-                if (reduced) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    val enter = slideInVertically(
-                        animationSpec = tween(320, easing = V4Ease),
-                    ) { height -> height / 3 } + fadeIn(tween(220, easing = V4Ease))
-                    val exit = slideOutVertically(
-                        animationSpec = tween(240, easing = V4Ease),
-                    ) { height -> height / 3 } + fadeOut(tween(180, easing = V4Ease))
-                    enter togetherWith exit
-                }
-            },
+        // Keep the last panel measured until it has fully left the screen.
+        var lastSheet by remember { mutableStateOf(sheet) }
+        if (sheet != null) SideEffect { lastSheet = sheet }
+        AnimatedVisibility(
+            visible = sheet != null,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            enter = if (reduced) EnterTransition.None else
+                slideInVertically(tween(315, easing = V4Ease)) { it },
+            exit = if (reduced) ExitTransition.None else
+                slideOutVertically(tween(215, easing = FastOutLinearInEasing)) { it },
             label = "v4Sheet",
-        ) { target ->
-            if (target != null) {
+        ) {
+            AnimatedContent(
+                targetState = sheet ?: lastSheet ?: return@AnimatedVisibility,
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.BottomCenter,
+                transitionSpec = {
+                    (fadeIn(v4Tween(165, reduced)) togetherWith fadeOut(v4Tween(110, reduced)))
+                        .using(null)
+                },
+                label = "sheetContent",
+            ) { target ->
                 val title = when (target) {
                     V4Sheet.MODEL -> AppText.t("Модель")
                     V4Sheet.MENU -> AppText.t("Меню")
@@ -1230,7 +1263,7 @@ fun V4SheetHost(
                 }
                 BoxWithConstraints(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(20.dp),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
@@ -1295,6 +1328,42 @@ fun V4SheetHost(
                 }
             }
         }
+    }
+}
+
+/** Меню из строки или кнопки открывается от нижней границы, независимо от позиции кнопки. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun V4BottomMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var mounted by remember { mutableStateOf(false) }
+    if (!expanded && !mounted) return
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted = true
+        } else {
+            state.hide()
+            mounted = false
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = state,
+        containerColor = V4Colors.SurfaceStrong,
+        contentColor = V4Colors.On,
+        shape = RoundedCornerShape(topStart = V4Radius.Sheet, topEnd = V4Radius.Sheet),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            content = content,
+        )
     }
 }
 

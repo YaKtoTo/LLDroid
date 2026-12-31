@@ -495,7 +495,7 @@ private fun V4QuickTile(
             .clip(shape)
             .background(Color.White.copy(alpha = 0.045f))
             .border(1.dp, Color.White.copy(alpha = 0.075f), shape)
-            .clickable(onClick = onClick)
+            .v4Button(onClick = onClick)
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),

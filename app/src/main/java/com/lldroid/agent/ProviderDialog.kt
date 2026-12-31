@@ -11,7 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import com.lldroid.agent.ui.v4.V4BottomMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -216,7 +216,7 @@ internal fun ProviderDialog(
                         TextButton(onClick = { modelMenu = true }) {
                             Text(AppText.t("Выбрать из загруженных"))
                         }
-                        DropdownMenu(
+                        V4BottomMenu(
                             expanded = modelMenu,
                             onDismissRequest = { modelMenu = false },
                         ) {

@@ -30,7 +30,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -555,7 +554,7 @@ fun V4ApiScreen(onBack: () -> Unit) {
                                 ),
                                 onClick = { modelMenu = true },
                             )
-                            DropdownMenu(
+                            V4BottomMenu(
                                 expanded = modelMenu,
                                 onDismissRequest = { modelMenu = false },
                             ) {
@@ -1404,6 +1403,22 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                 V4Caption(
                     AppText.t("Акцент применяется ко всем экранам приложения и сохраняется."),
                 )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                V4SectionLabel(AppText.t("Эффекты"))
+                V4Group {
+                    V4SwitchRow(
+                        title = AppText.t("Жидкое стекло"),
+                        subtitle = AppText.t(
+                            "Размытие и преломление фона (Liquid Glass). Выключите, если интерфейс лагает.",
+                        ),
+                        checked = V4Appearance.liquidGlassEnabled,
+                        onCheckedChange = { enabled ->
+                            Haptics.tick(view)
+                            V4Appearance.setLiquidGlass(enabled)
+                        },
+                    )
+                }
             }
         }
     }
