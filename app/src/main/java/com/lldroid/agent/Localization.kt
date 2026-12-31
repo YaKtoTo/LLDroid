@@ -720,6 +720,7 @@ object AppText {
         "Сжатие уже выполняется" to "Compaction is already running",
         "Сжатие отменено: чат изменился" to "Compaction cancelled: the chat changed",
         "Не удалось расшифровать конфиг MCP (ошибка Keystore)" to "Failed to decrypt MCP config (Keystore error)",
+        "Модель повторяет пропущенный batch — задача остановлена." to "The model keeps repeating a skipped batch — task stopped.",
     )
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(

@@ -411,7 +411,11 @@ fun V4McpScreen(onBack: () -> Unit) {
                             name = cleanName,
                             url = cleanUrl,
                             displayName = displayName.trim().ifBlank { cleanName },
-                            authToken = token.trim().ifBlank { null },
+                            authToken = if (initial != null && initial.url != cleanUrl) {
+                                null
+                            } else {
+                                token.trim().ifBlank { null }
+                            },
                             enabled = initial?.enabled ?: true,
                             headers = if (initial != null && initial.url == cleanUrl) {
                                 initial.headers

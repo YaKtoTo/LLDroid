@@ -205,7 +205,9 @@ class McpClient(
         val currentSession = current.first
         if (!currentSession.isNullOrBlank()) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                transport.deleteSession(config, currentSession, current.second)
+                kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                    transport.deleteSession(config, currentSession, current.second)
+                }
             }
         }
     }
@@ -217,7 +219,9 @@ class McpClient(
         if (session.isNullOrBlank()) return
         try {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                transport.deleteSession(config, session, protocolVersion)
+                kotlinx.coroutines.withTimeoutOrNull(1_000L) {
+                    transport.deleteSession(config, session, protocolVersion)
+                }
             }
         } catch (e: CancellationException) {
             throw e

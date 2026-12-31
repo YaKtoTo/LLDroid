@@ -901,7 +901,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             }
                             if (skippedBatchStreak >= maxStallRecoveries - 1) {
                                 val fail = INCOMPLETE_PREFIX + AppText.t(
-                                    "Модель повторяет только предпросмотр — задача остановлена.",
+                                    "Модель повторяет пропущенный batch — задача остановлена.",
                                 )
                                 onEvent(AgentEvent.Note(fail))
                                 return@withContext fail
@@ -966,6 +966,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     stallRecoveries = 0
                     dryRunStreak = 0
                     lastDryRunSig = ""
+                    skippedBatchStreak = 0
+                    lastSkippedBatchSig = ""
                 }
 
                 if (actionName == "reply") {
@@ -2524,7 +2526,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         appendLine("output:")
                         append(res.output.ifBlank { "(empty)" }.take(8000))
                     }.trim()
-                    Log.d("LLDroid", "SESSION send id=$sessionId exit=${res.exitCode} ok=${res.ok} err=${res.error}")
+                    Log.d(
+                        "LLDroid",
+                        "SESSION send id=$sessionId exit=${res.exitCode} ok=${res.ok} " +
+                            "err=${SecretRedactor.redact(res.error)}",
+                    )
                     onEvent(
                         AgentEvent.ToolCall(
                             "shell_session_send($sessionId)",

@@ -144,6 +144,8 @@ object McpRuntime {
     fun markDisconnected() {
         connectedManager = null
         lastAttemptAt = 0L
+        // Останавливаем фоновый retry-loop: ручное отключение не должно переподключаться.
+        reloadGeneration++
     }
 
     fun promptSection(): String {
