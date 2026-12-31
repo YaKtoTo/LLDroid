@@ -278,7 +278,7 @@ object AgentSession {
             requestCompactDuringRun()
             return null
         }
-        if (compacting) return null
+        if (compacting) return AppText.t("Сжатие уже выполняется")
         val chatAtStart = currentId
         val generation = ++compactGeneration
         compacting = true
@@ -292,12 +292,14 @@ object AgentSession {
                 ContextCompactor.buildIdleCheckpoint(history, snapshotMessages, previous, model)
             }
             if (generation != compactGeneration || currentId != chatAtStart || isRunning) {
-                return null
+                return AppText.t("Сжатие отменено: чат изменился")
             }
             when (result) {
                 is ContextCompactor.IdleResult.Success -> {
                     checkpoint = result.checkpoint
-                    contextLimitTokens = ContextWindow.resolve(provider, model)
+                    val curProvider = SettingsManager.activeProvider()
+                    val curModel = SettingsManager.model(curProvider)
+                    contextLimitTokens = ContextWindow.resolve(curProvider, curModel)
                     val refreshed = historyForLlm()
                     val lastTask = refreshed.lastOrNull { it.role == "user" && !it.isCheckpoint }
                         ?.text.orEmpty()
@@ -714,6 +716,7 @@ object AgentSession {
     /** Удаляет сообщения начиная с index (для retry/regenerate). */
     fun truncateFrom(index: Int) {
         compactGeneration++
+        compacting = false
         if (index !in messages.indices) return
         dropCheckpointIfCovered(messages.subList(index, messages.size).map { it.id })
         while (messages.size > index) {
@@ -726,6 +729,7 @@ object AgentSession {
     /** Удалить одно сообщение (кроме приветствия и во время run). */
     fun deleteMessage(id: Long): Boolean {
         compactGeneration++
+        compacting = false
         if (isRunning || id == 0L) return false
         val index = messages.indexOfFirst { it.id == id }
         if (index < 0) return false
@@ -740,6 +744,7 @@ object AgentSession {
     /** Очищает историю текущего чата (slash-команда /clear). */
     fun clearMessages(): Boolean {
         compactGeneration++
+        compacting = false
         if (isRunning) return false
         messages.clear()
         queue.clear()
@@ -758,6 +763,7 @@ object AgentSession {
 
     fun deleteMessages(ids: Set<Long>): Int {
         compactGeneration++
+        compacting = false
         if (isRunning) return 0
         val targets = ids - 0L
         if (targets.isEmpty()) return 0

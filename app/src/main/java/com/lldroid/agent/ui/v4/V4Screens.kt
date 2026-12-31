@@ -42,6 +42,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -147,14 +148,17 @@ fun V4SettingsScreen(
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    var memoryCount by remember(tick) { mutableIntStateOf(0) }
-    var mcpCount by remember(tick) { mutableIntStateOf(0) }
-    var skillCount by remember(tick) { mutableIntStateOf(0) }
+    var memoryCount by remember { mutableIntStateOf(0) }
+    var mcpCount by remember { mutableIntStateOf(0) }
+    var skillCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(tick) {
         MemoryStore.init(ctx)
-        memoryCount = withContext(Dispatchers.IO) { MemoryStore.all().size }
-        mcpCount = withContext(Dispatchers.IO) { v4McpServerCount() }
-        skillCount = withContext(Dispatchers.IO) { v4SkillCount(ctx) }
+        val counts = withContext(Dispatchers.IO) {
+            Triple(MemoryStore.all().size, v4McpServerCount(), v4SkillCount(ctx))
+        }
+        memoryCount = counts.first
+        mcpCount = counts.second
+        skillCount = counts.third
     }
     val serviceReady = remember(tick) { LldroidAccessibilityService.instance != null }
     val provider = SettingsManager.activeProvider()
@@ -376,14 +380,16 @@ fun V4ApiScreen(onBack: () -> Unit) {
         modelMenu = false
     }
 
+    var modelLoadSeq by remember { mutableLongStateOf(0L) }
     LaunchedEffect(provider.id, provider.baseUrl, savedKey) {
-        if (modelsLoading) return@LaunchedEffect
         if (provider.builtIn && savedKey.isBlank()) return@LaunchedEffect
         if (!SettingsManager.shouldRefreshModels(provider.id)) return@LaunchedEffect
+        val seq = ++modelLoadSeq
         modelsLoading = true
         modelsError = null
         try {
             val ids = LlmApi.listModels(provider, savedKey)
+            if (seq != modelLoadSeq) return@LaunchedEffect
             if (ids.isEmpty()) {
                 modelsError = AppText.t("Провайдер не вернул моделей")
             } else {
@@ -396,9 +402,11 @@ fun V4ApiScreen(onBack: () -> Unit) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            modelsError = e.message ?: AppText.t("Не удалось загрузить модели")
+            if (seq == modelLoadSeq) {
+                modelsError = e.message ?: AppText.t("Не удалось загрузить модели")
+            }
         } finally {
-            modelsLoading = false
+            if (seq == modelLoadSeq) modelsLoading = false
         }
     }
 
@@ -1341,7 +1349,8 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                 V4Group {
                     val activeAccent = LocalV4Accent.current
                     val autoCtx = LocalContext.current
-                    val autoPreview = remember(autoCtx) {
+                    val autoConfig = androidx.compose.ui.platform.LocalConfiguration.current
+                    val autoPreview = remember(autoCtx, autoConfig) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             runCatching { dynamicDarkColorScheme(autoCtx).primary }.getOrNull()
                         } else {

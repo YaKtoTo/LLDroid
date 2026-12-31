@@ -83,18 +83,18 @@ Workflow `.github/workflows/release.yml`:
 - проверяет подпись `apksigner verify`, `versionCode/versionName` через `aapt2`,
   наличие legal-ассетов, tessdata и `libqemu-user.so`;
 - загружает APK и `.sha256` как артефакт;
-- на теге `vX.Y.Z` создаёт GitHub Release (prerelease для тегов с `-rc`/`-beta`).
+- на теге `vX.Y.Z` создаёт GitHub Release (prerelease для тегов с `-alpha`/`-beta`/`-rc`).
   Если есть `docs/release/notes/vX.Y.Z.md`, он используется как текст релиза,
   иначе GitHub генерирует заметки.
 
 ## 3. Версии в workflow
 
-`app/build.gradle.kts` по умолчанию оставляет текущие значения (`10000` / `1.0.0`).
+`app/build.gradle.kts` по умолчанию оставляет текущие значения (`1000000` / `1.0.0`).
 Переопределение — только через переменные окружения или Gradle properties:
 
 | Переменная | Property | Пример |
 |------------|----------|--------|
-| `LLDROID_VERSION_CODE` | `lldroid.versionCode` | `10000` |
+| `LLDROID_VERSION_CODE` | `lldroid.versionCode` | `1000000` |
 | `LLDROID_VERSION_NAME` | `lldroid.versionName` | `1.0.0` |
 | `LLDROID_KEYSTORE_PATH` | `lldroid.keystore.path` | `/abs/path/release.keystore` |
 | `LLDROID_KEYSTORE_PASSWORD` | `lldroid.keystore.password` | пароль |
@@ -103,18 +103,18 @@ Workflow `.github/workflows/release.yml`:
 
 Правила workflow:
 
-- для тега `v1.0.0` `versionName = 1.0.0`, `versionCode = 1*10000 + 0*100 + 0 = 10000`;
+- для тега `v1.0.0` `versionName = 1.0.0`, `versionCode = 1*1000000 + 0*100000 + 0*1000 = 1000000`;
 - для pre-release тегов `vX.Y.Z-alphaN|betaN|rcN` (регистр суффикса не важен)
-  `versionCode = base - 100 + channelBase + N`, где `channelBase`: alpha `0`,
-  beta `30`, rc `60`, `N = 1..29`; например `v1.0.0-rc1` → `9961`,
-  `v1.0.0-beta5` → `9935`, `v1.0.0-alpha1` → `9901`; финальный `v1.0.0` → `10000`
-  (всегда выше pre-release);
+  `versionCode = base - 1000 + channelBase + N`, где `channelBase`: alpha `0`,
+  beta `30`, rc `60`, `N = 1..29`; например `v1.0.0-rc1` → `999061`,
+  `v1.0.0-beta5` → `999035`, `v1.0.0-alpha1` → `999001`; `v1.0.1-rc1` → `1000061`
+  (всегда выше `v1.0.0` → `1000000` и ниже `v1.0.1` → `1001000`);
 - для `workflow_dispatch` можно задать `version_name` и `version_code` вручную;
 - `versionCode` должен быть целым и больше `900` (текущий релиз 0.9.0 — `900`,
-  1.0.0 — `10000`).
+  1.0.0 — `1000000`).
 
 > **Для финального релиза и F-Droid.** Значения по умолчанию в `app/build.gradle.kts`
-> уже установлены в `10000` / `1.0.0`; перед тегом `v1.0.0` убедитесь, что они не
+> уже установлены в `1000000` / `1.0.0`; перед тегом `v1.0.0` убедитесь, что они не
 > изменились. F-Droid собирает из исходников без env workflow и берёт эти значения.
 
 ## 4. Локальная подписанная сборка (без CI)
@@ -122,7 +122,7 @@ Workflow `.github/workflows/release.yml`:
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-17.0.17.10-hotspot"
 $env:ANDROID_HOME = "C:\Dev\android"
-$env:LLDROID_VERSION_CODE = "10000"
+$env:LLDROID_VERSION_CODE = "1000000"
 $env:LLDROID_VERSION_NAME = "1.0.0"
 $env:LLDROID_KEYSTORE_PATH = "$env:USERPROFILE\keys\lldroid-release.jks"
 $env:LLDROID_KEYSTORE_PASSWORD = "..."
@@ -134,7 +134,7 @@ $env:LLDROID_KEY_PASSWORD = "..."
 ```bash
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/Android/Sdk
-export LLDROID_VERSION_CODE=10000
+export LLDROID_VERSION_CODE=1000000
 export LLDROID_VERSION_NAME=1.0.0
 export LLDROID_KEYSTORE_PATH="$HOME/keys/lldroid-release.jks"
 export LLDROID_KEYSTORE_PASSWORD=...

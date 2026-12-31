@@ -10,7 +10,7 @@
 | Возрастной рейтинг | 16+ (использование ИИ-сервисов, доступ к файлам и shell по команде пользователя) |
 | Язык карточки | русский (при необходимости — английский) |
 | Цена | бесплатно |
-| Контакты разработчика | GitHub Issues: https://github.com/YaKtoTo/LLDroid/issues (при публикации указать e-mail оператора) |
+| Контакты разработчика | GitHub Issues: https://github.com/YaKtoTo/LLDroid/issues |
 | Политика конфиденциальности | URL опубликованной `docs/legal/PRIVACY_POLICY.ru.md` |
 | Сайт | https://github.com/YaKtoTo/LLDroid |
 | Лицензия | Apache-2.0 |
@@ -63,7 +63,8 @@
 ## Медиа-материалы
 
 - иконка 512×512 PNG: `fastlane/metadata/android/en-US/images/icon.png`;
-- скриншоты: `docs/assets/screenshots/chat-v4.png`,
+- скриншоты (ru): `docs/assets/screenshots/ru/chat-v4.png`,
+  `ru/model-picker.png`, `ru/settings-v4.png`; en: `docs/assets/screenshots/chat-v4.png`,
   `model-picker.png`, `settings-v4.png`
   (требуется не менее 3 скриншотов; можно добавить экран Debian/настроек);
 - при необходимости — feature-графика 1024×500 в брендинге проекта.

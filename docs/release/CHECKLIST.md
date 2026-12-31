@@ -11,7 +11,7 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
 - [ ] Version freeze: все P0-задачи закрыты или осознанно перенесены в 1.0.x с
       записью в `docs/TODO.md`/`docs/STATUS.md`.
 - [ ] Проверить, что значения по умолчанию в `app/build.gradle.kts` —
-      `versionCode = 10000`, `versionName = "1.0.0"`. Workflow дополнительно
+      `versionCode = 1000000`, `versionName = "1.0.0"`. Workflow дополнительно
       переопределяет версию из тега `vX.Y.Z`.
 - [ ] Проверить, что `docs/STATUS.md`, `docs/TODO.md`, README/README.ru отражают
       фактическое состояние релиза и известные ограничения.
@@ -64,9 +64,9 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
 
 ## 4. F-Droid (*)
 
-- [ ] Обновлены `fastlane/metadata/android/{ru-RU,en-US}/changelogs/10000.txt`,
+- [ ] Обновлены `fastlane/metadata/android/{ru-RU,en-US}/changelogs/1000000.txt`,
       описания, иконка и скриншоты.
-- [ ] Версия по умолчанию в `app/build.gradle.kts` = `1.0.0` / `10000`; тег
+- [ ] Версия по умолчанию в `app/build.gradle.kts` = `1.0.0` / `1000000`; тег
       `v1.0.0` указывает на релизный коммит.
 - [ ] Сделан MR в `fdroiddata` по шаблону `docs/release/FDROID.md`
       (`AntiFeatures: NonFreeNet`, `Builds` с `gradle: assembleRelease`,
@@ -78,7 +78,7 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
 
 ## 5. RuStore (*)
 
-- [ ] Опубликована privacy policy по HTTPS-URL; заполнены e-mail оператора и
+- [ ] Опубликована privacy policy по HTTPS-URL; указаны контакт (GitHub Issues) и
       дата вступления в силу (`docs/legal/PRIVACY_POLICY.ru.md`).
 - [ ] Заполнена карточка по `docs/release/RUSTORE.md` (описание, категория,
       рейтинг, иконка, скриншоты, политика, сведения о данных).

@@ -717,6 +717,8 @@ object AppText {
         "Удалено: {0}" to "Deleted: {0}",
         "Сбросить конфиг MCP" to "Reset MCP config",
         "Сначала сбросьте повреждённый конфиг MCP" to "Reset the corrupted MCP config first",
+        "Сжатие уже выполняется" to "Compaction is already running",
+        "Сжатие отменено: чат изменился" to "Compaction cancelled: the chat changed",
     )
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(

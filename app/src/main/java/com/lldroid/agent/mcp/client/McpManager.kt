@@ -41,7 +41,7 @@ class McpManager(
         }
     }
 
-    fun configs(): List<McpServerConfig> = runtime.values.map { it.config }
+    fun configs(): List<McpServerConfig> = synchronized(runtime) { runtime.values.map { it.config } }
 
     /**
      * Применяет изменения конфигурации без пересоединения неизменённых серверов.
@@ -59,7 +59,8 @@ class McpManager(
                     cfg.headers != cur.headers ||
                     cfg.protocolVersion != cur.protocolVersion ||
                     cfg.timeoutMs != cur.timeoutMs ||
-                    cfg.maxRetries != cur.maxRetries
+                    cfg.maxRetries != cur.maxRetries ||
+                    cfg.allowedTools != cur.allowedTools
                 ) {
                     return null
                 }
@@ -106,7 +107,8 @@ class McpManager(
 
     /** Подключает все включённые серверы; ошибки отдельных серверов не прерывают остальные. */
     suspend fun connectAll(): McpUiState {
-        for (item in runtime.values.toList()) {
+        val items = synchronized(runtime) { runtime.values.toList() }
+        for (item in items) {
             if (!item.config.enabled) continue
             try {
                 connect(item.config.name)
@@ -196,7 +198,7 @@ class McpManager(
     suspend fun closeAll() {
         connectMutex.withLock {
             stateGeneration.incrementAndGet()
-            val items = runtime.values.toList()
+            val items = synchronized(runtime) { runtime.values.toList() }
             for (item in items) {
                 val client = clients.remove(item.config.name)
                 try {
@@ -216,16 +218,17 @@ class McpManager(
     }
 
     suspend fun callTool(server: String, tool: String, arguments: JSONObject = JSONObject()): McpCallResult {
-        val item = runtime[server]?.takeIf { it.config.enabled }
+        val item = synchronized(runtime) { runtime[server] }
+        val activeItem = item?.takeIf { it.config.enabled }
             ?: throw McpException(
-                code = if (runtime.containsKey(server)) "SERVER_DISABLED" else "UNKNOWN_SERVER",
-                message = if (runtime.containsKey(server)) {
+                code = if (item != null) "SERVER_DISABLED" else "UNKNOWN_SERVER",
+                message = if (item != null) {
                     "MCP server '$server' is disabled"
                 } else {
                     "Unknown MCP server '$server'"
                 },
             )
-        if (!item.config.isToolAllowed(tool)) {
+        if (!activeItem.config.isToolAllowed(tool)) {
             throw McpException(
                 "TOOL_NOT_ALLOWED",
                 "Tool '$tool' is not in the allow-list of MCP server '$server'",
@@ -240,13 +243,13 @@ class McpManager(
                     retryable = true,
                 )
             }
-            clients.getOrPut(server) { clientFactory(item.config) }
+            clients.getOrPut(server) { clientFactory(activeItem.config) }
         }
         val resolved = active ?: throw McpException(
             "TRANSPORT_ERROR",
             "MCP client for server '$server' is unavailable",
         )
-        if (!resolved.isInitialized || item.status != McpServerStatus.READY) {
+        if (!resolved.isInitialized || activeItem.status != McpServerStatus.READY) {
             connectMutex.withLock {
                 if (stateGeneration.get() != startGeneration) {
                     throw McpException(
@@ -255,8 +258,8 @@ class McpManager(
                         retryable = true,
                     )
                 }
-                if (!resolved.isInitialized || item.status != McpServerStatus.READY) {
-                    update(item) {
+                if (!resolved.isInitialized || activeItem.status != McpServerStatus.READY) {
+                    update(activeItem) {
                         it.status = McpServerStatus.CONNECTING
                         it.init = null
                         it.tools = emptyList()
@@ -265,14 +268,14 @@ class McpManager(
                     try {
                         val init = resolved.initialize()
                         val tools = resolved.listTools(includeDisallowed = true)
-                        update(item) {
+                        update(activeItem) {
                             it.status = McpServerStatus.READY
                             it.init = init
                             it.tools = tools
                             it.error = null
                         }
                     } catch (e: CancellationException) {
-                        update(item) {
+                        update(activeItem) {
                             it.status = McpServerStatus.IDLE
                             it.init = null
                             it.tools = emptyList()
@@ -281,7 +284,7 @@ class McpManager(
                         throw e
                     } catch (e: Exception) {
                         val failure = McpStructuredErrors.fromThrowable(e)
-                        update(item) {
+                        update(activeItem) {
                             it.status = McpServerStatus.ERROR
                             it.init = null
                             it.tools = emptyList()
@@ -309,7 +312,8 @@ class McpManager(
     /** Инструменты для системного промпта: только разрешённые и только с READY-серверов. */
     fun agentTools(): List<McpAgentTool> {
         val list = mutableListOf<McpAgentTool>()
-        for (item in runtime.values) {
+        val items = synchronized(runtime) { runtime.values.toList() }
+        for (item in items) {
             if (item.status != McpServerStatus.READY || !item.config.enabled) continue
             for (tool in item.tools) {
                 if (item.config.isToolAllowed(tool.name)) list.add(McpToolMapper.mapTool(item.config.name, tool))
@@ -321,7 +325,7 @@ class McpManager(
     fun promptSection(): String = McpToolMapper.promptSection(agentTools())
 
     fun snapshot(): McpUiState = McpUiState(
-        servers = runtime.values.map { item ->
+        servers = synchronized(runtime) { runtime.values.toList() }.map { item ->
             val ready = item.status == McpServerStatus.READY
             item.config.toUiItem(
                 status = item.status,
@@ -333,7 +337,8 @@ class McpManager(
     )
 
     private fun requireRuntime(name: String): Runtime =
-        runtime[name] ?: throw McpException("UNKNOWN_SERVER", "Unknown MCP server '$name'")
+        synchronized(runtime) { runtime[name] }
+            ?: throw McpException("UNKNOWN_SERVER", "Unknown MCP server '$name'")
 
     private fun update(item: Runtime, block: (Runtime) -> Unit) {
         synchronized(runtime) { block(item) }

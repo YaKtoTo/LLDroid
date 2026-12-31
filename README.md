@@ -55,7 +55,7 @@ The project consists of three independent parts.
 - Reasoning levels (Off / Low / Medium / High) for supported models, with a switch in the top model menu. The harness sends the provider-specific field (`reasoning_effort`, Claude thinking, Gemini thinkingConfig, DeepSeek thinking) and falls back without it if the gateway rejects it. Native reasoning (`reasoning_content`, Claude thinking blocks, Gemini thought parts) is streamed into the chat and shown live.
 - Model picker in the chat header: switch the active model without opening Settings.
 - Does not control its own chat UI - the chat stays under user control.
-- Provider picker: Gemini, Claude, OpenAI, DeepSeek or NVIDIA NIM, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded, and refreshed when the API section is opened after the 6-hour cache TTL expires.
+- Provider picker: Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM or OpenCode Zen, plus any OpenAI-compatible provider (name, base URL, key). Model IDs are loaded from the provider API, not hardcoded, and refreshed when the API section is opened after the 6-hour cache TTL expires.
 - Remote connector for external agents: WSS, JSON-RPC 2.0 and a typed command set, independent of the LLM chat.
 - Stop from the chat, the notification, or the stop square on the floating badge. The badge is draggable, snaps to the screen edge and can be closed with ×.
 
@@ -97,7 +97,7 @@ The project consists of three independent parts.
 
 ### Privacy
 
-- API keys for the supported providers (Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM) are entered in the app and stored only on the device. No keys in the APK or repository.
+- API keys for the supported providers (Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM, OpenCode Zen) are entered in the app and stored only on the device. No keys in the APK or repository.
 - Chat history is kept in local JSON files in the app's private storage.
 
 ### Providers
@@ -111,6 +111,7 @@ The app and the Python core support the same providers. Configure a key wherever
 | OpenAI | Settings → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Settings → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
 | NVIDIA NIM | Settings → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
+| OpenCode Zen | Settings → API → OpenCode Zen | `OPENCODE_API_KEY`, `LLM_MODEL=opencode` |
 
 Each provider has its own model field in the app, so changing one does not affect the others. Model lists are cached per provider for 6 hours; changing the saved API key invalidates the cache, and a failed or empty refresh keeps the last successful list.
 
@@ -254,7 +255,7 @@ Checks before committing:
 .venv\Scripts\pytest.exe tests/ -q
 ```
 
-`ruff` with `line-length=100`, `mypy` in strict mode, 147 tests.
+`ruff` with `line-length=100`, `mypy` in strict mode, 174 tests.
 
 ## Repository layout
 
@@ -312,7 +313,7 @@ LLDroid/
 | [docs/release/SIGNING.md](docs/release/SIGNING.md) | Release signing, keystore and GitHub Secrets |
 | [docs/release/FDROID.md](docs/release/FDROID.md) | F-Droid metadata, anti-features and reproducible build |
 | [docs/release/RUSTORE.md](docs/release/RUSTORE.md) | RuStore metadata and checklist |
-| [docs/legal/PRIVACY_POLICY.ru.md](docs/legal/PRIVACY_POLICY.ru.md) | Privacy policy (draft, Russian) |
+| [docs/legal/PRIVACY_POLICY.ru.md](docs/legal/PRIVACY_POLICY.ru.md) | Privacy policy (Russian) |
 | [AGENTS.md](AGENTS.md) | Development rules for people and AI agents |
 
 ## Limitations

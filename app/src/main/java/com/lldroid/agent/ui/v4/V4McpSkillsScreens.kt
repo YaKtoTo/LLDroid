@@ -446,6 +446,7 @@ fun V4SkillsScreen(onBack: () -> Unit) {
     var urlInput by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Skill?>(null) }
     var deleteTarget by remember { mutableStateOf<Skill?>(null) }
+    var loaded by remember { mutableStateOf(false) }
     val refreshGen = remember { java.util.concurrent.atomic.AtomicInteger(0) }
 
     fun refresh() {
@@ -455,6 +456,7 @@ fun V4SkillsScreen(onBack: () -> Unit) {
             if (refreshGen.get() == gen) {
                 skills = scan.skills
                 errors = scan.errors
+                loaded = true
             }
         }
     }
@@ -580,7 +582,12 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (message.startsWith("Импортировано") || message.startsWith("Imported")) {
+                    color = if (
+                        message.startsWith("Импортировано") ||
+                        message.startsWith("Imported") ||
+                        message.startsWith("Удалено") ||
+                        message.startsWith("Deleted")
+                    ) {
                         V4Colors.OnVar
                     } else {
                         MaterialTheme.colorScheme.error
@@ -607,7 +614,19 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (skills.isEmpty() && errors.isEmpty()) {
+            if (!loaded) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SpinnerRing(size = 16.dp, strokeWidth = 2.dp)
+                    Text(
+                        text = AppText.t("Загрузка…"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = V4Colors.OnVar,
+                    )
+                }
+            } else if (skills.isEmpty() && errors.isEmpty()) {
                 V4Group {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -647,7 +666,7 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                                 V4IconButton(
                                     icon = V4Icons.Close,
                                     contentDescription = AppText.t("Удалить скилл"),
-                                    onClick = { deleteTarget = skill },
+                                    onClick = { if (!busy) deleteTarget = skill },
                                     tint = V4Colors.OnFaint,
                                     size = 44.dp,
                                     iconSize = 17.dp,
@@ -742,6 +761,10 @@ fun V4SkillsScreen(onBack: () -> Unit) {
             confirmText = AppText.t("Удалить"),
             dangerous = true,
             onConfirm = {
+                if (busy) {
+                    deleteTarget = null
+                    return@V4ConfirmDialog
+                }
                 deleteTarget = null
                 Haptics.tick(view)
                 message = ""
@@ -794,12 +817,19 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                         scope.launch {
                             busy = true
                             message = ""
-                            val result = withContext(Dispatchers.IO) {
-                                repo.importFromUrl(url)
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    repo.importFromUrl(url)
+                                }
+                                handleImport(result)
+                                Haptics.tick(view)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                message = "${e.javaClass.simpleName}: ${e.message ?: ""}".take(300)
+                            } finally {
+                                busy = false
                             }
-                            handleImport(result)
-                            busy = false
-                            Haptics.tick(view)
                         }
                     },
                 ) { Text(AppText.t("Импортировать")) }

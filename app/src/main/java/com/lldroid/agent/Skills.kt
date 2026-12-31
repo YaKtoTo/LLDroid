@@ -688,14 +688,14 @@ class FileSkillStorage(private val root: File) : SkillStorage {
 
     override fun readManifest(name: String): String? {
         val dir = skillDir(name) ?: return null
-        val file = File(dir, SkillParser.MANIFEST_FILE)
+        val file = SkillPaths.resolveSafe(dir, SkillParser.MANIFEST_FILE) ?: return null
         if (!file.isFile || file.length() > SkillLimits.MAX_MANIFEST_BYTES.toLong()) return null
         return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
     }
 
     override fun readInstructions(name: String): String? {
         val dir = skillDir(name) ?: return null
-        val file = File(dir, SkillParser.INSTRUCTIONS_FILE)
+        val file = SkillPaths.resolveSafe(dir, SkillParser.INSTRUCTIONS_FILE) ?: return null
         if (!file.isFile || file.length() > SkillLimits.MAX_BODY_BYTES.toLong()) return null
         return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
     }
@@ -764,6 +764,11 @@ class FileSkillStorage(private val root: File) : SkillStorage {
             val target = File(rootCanonical, name)
             if (target.parentFile?.canonicalFile != rootCanonical) {
                 return SkillError("UNSAFE_PATH", "skill directory escapes storage root")
+            }
+            val targetCanonical = runCatching { target.canonicalFile }.getOrNull()
+                ?: return SkillError("UNSAFE_PATH", "cannot resolve skill directory")
+            if (targetCanonical.parentFile?.canonicalFile != rootCanonical) {
+                return SkillError("UNSAFE_PATH", "skill directory is a symlink outside storage root")
             }
             val stamp = System.nanoTime()
             val tmp = File(rootCanonical, ".tmp-$name-$stamp")
@@ -957,7 +962,7 @@ object SkillUrlPolicy {
         return addresses.any { isPrivateAddress(it) }
     }
 
-    private fun isPrivateAddress(address: java.net.InetAddress): Boolean {
+    internal fun isPrivateAddress(address: java.net.InetAddress): Boolean {
         if (address.isAnyLocalAddress || address.isLoopbackAddress ||
             address.isLinkLocalAddress || address.isSiteLocalAddress ||
             address.isMulticastAddress
@@ -974,6 +979,7 @@ object SkillUrlPolicy {
             if (a == 192 && b == 168) return true
             if (a == 100 && b in 64..127) return true
             if (a == 198 && (b == 18 || b == 19)) return true
+            if (a >= 240) return true
             return false
         }
         if (bytes.size == 16) {
@@ -982,7 +988,8 @@ object SkillUrlPolicy {
             if (b0 == 0xfe && (bytes[1].toInt() and 0xc0) == 0x80) return true
             // IPv4-mapped (::ffff:a.b.c.d)
             val mapped = bytes.copyOfRange(0, 10).all { it.toInt() == 0 } &&
-                bytes[10].toInt() == 0xff && bytes[11].toInt() == 0xff
+                (bytes[10].toInt() and 0xff) == 0xff &&
+                (bytes[11].toInt() and 0xff) == 0xff
             if (mapped) {
                 val a = bytes[12].toInt() and 0xff
                 val b = bytes[13].toInt() and 0xff
@@ -991,6 +998,8 @@ object SkillUrlPolicy {
                 if (a == 172 && b in 16..31) return true
                 if (a == 192 && b == 168) return true
                 if (a == 100 && b in 64..127) return true
+                if (a == 198 && (b == 18 || b == 19)) return true
+                if (a >= 240) return true
             }
             return false
         }
@@ -1008,20 +1017,37 @@ object HttpSkillDownloader : SkillDownloader {
         maxBytes: Int,
         allowPrivateHosts: Boolean,
     ): ByteArray {
+        val client = okhttp3.OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> {
+                    val resolved = okhttp3.Dns.SYSTEM.lookup(hostname)
+                    if (resolved.isEmpty() ||
+                        (!allowPrivateHosts && resolved.any { SkillUrlPolicy.isPrivateAddress(it) })
+                    ) {
+                        throw java.net.UnknownHostException("blocked host: $hostname")
+                    }
+                    return resolved
+                }
+            })
+            .build()
         var current = url
         repeat(4) {
             SkillUrlPolicy.validate(current, allowPrivateHosts)?.let { throw IOException(it.reason) }
-            val conn = URL(current).openConnection() as HttpURLConnection
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 15_000
-            conn.instanceFollowRedirects = false
-            conn.setRequestProperty("User-Agent", "LLDroid-Skills/1.0")
-            try {
-                val code = conn.responseCode
+            val request = okhttp3.Request.Builder()
+                .url(current)
+                .header("User-Agent", "LLDroid-Skills/1.0")
+                .build()
+            client.newCall(request).execute().use { response ->
+                val code = response.code
                 if (code in 300..399) {
-                    val location = conn.getHeaderField("Location")
+                    val location = response.header("Location")
                         ?: throw IOException("redirect without Location header")
-                    val next = URL(URL(current), location).toString()
+                    val next = response.request.url.resolve(location)?.toString()
+                        ?: throw IOException("invalid redirect URL")
                     SkillUrlPolicy.validate(next, allowPrivateHosts)?.let {
                         throw IOException("redirect blocked: ${it.reason}")
                     }
@@ -1029,12 +1055,12 @@ object HttpSkillDownloader : SkillDownloader {
                     return@repeat
                 }
                 if (code !in 200..299) throw IOException("HTTP $code")
-                val declared = conn.contentLengthLong
-                if (declared > maxBytes) {
+                val body = response.body ?: throw IOException("empty response")
+                if (body.contentLength() > maxBytes) {
                     throw SkillLimitException("response is larger than $maxBytes bytes")
                 }
                 val out = ByteArrayOutputStream()
-                conn.inputStream.use { input ->
+                body.byteStream().use { input ->
                     val buf = ByteArray(8192)
                     var total = 0
                     while (true) {
@@ -1048,8 +1074,6 @@ object HttpSkillDownloader : SkillDownloader {
                     }
                 }
                 return out.toByteArray()
-            } finally {
-                conn.disconnect()
             }
         }
         throw IOException("too many redirects")

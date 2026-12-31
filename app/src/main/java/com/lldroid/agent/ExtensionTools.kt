@@ -45,7 +45,15 @@ object ExtensionTools {
             return error("INVALID_PARAMS", "name and url are required", "Pass name and url.")
         }
         val list = McpConfigCodec.decodeSafe(SettingsManager.mcpServersJson).getOrElse {
-            return error("INVALID_CONFIG", it.message ?: "Existing MCP config is invalid")
+            if (params.optBoolean("reset", false)) {
+                emptyList()
+            } else {
+                return error(
+                    "INVALID_CONFIG",
+                    it.message ?: "Existing MCP config is invalid",
+                    "Config is corrupted: pass reset=true to replace it, or reset it in Settings → MCP.",
+                )
+            }
         }
         val existing = list.firstOrNull { it.name == name }
         val tokenProvided =

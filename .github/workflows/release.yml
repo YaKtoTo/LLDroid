@@ -19,7 +19,7 @@ on:
         required: false
         type: string
       version_code:
-        description: "Целое versionCode (например 10000); пусто — вычислить из версии"
+        description: "Целое versionCode (например 1000000); пусто — вычислить из версии"
         required: false
         type: string
 
@@ -123,10 +123,10 @@ jobs:
               echo "::error::Cannot derive versionCode from $VERSION_NAME"
               exit 1
             fi
-            VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+            VERSION_CODE=$((10#$MAJOR * 1000000 + 10#$MINOR * 100000 + 10#$PATCH * 1000))
             if [ -n "${SUFFIX:-}" ]; then
-              # Pre-release codes occupy the 100 slots below the final version:
-              # alpha 0..29, beta 30..59, rc 60..89 (N=1..29).
+              # Pre-release codes occupy slots below the final version, so every
+              # patch version keeps room for alpha/beta/rc (alpha 0..29, beta 30..59, rc 60..89).
               SUFFIX_LOWER=$(printf '%s' "$SUFFIX" | tr '[:upper:]' '[:lower:]')
               if [[ "$SUFFIX_LOWER" =~ ^[.-]alpha[.-]?([0-9]+)$ ]]; then
                 CHANNEL_BASE=0
@@ -145,7 +145,7 @@ jobs:
                 echo "::error::Pre-release number must be 1..29, got: $VERSION_NAME"
                 exit 1
               fi
-              VERSION_CODE=$((VERSION_CODE - 100 + CHANNEL_BASE + 10#$PRENUM))
+              VERSION_CODE=$((VERSION_CODE - 1000 + CHANNEL_BASE + 10#$PRENUM))
             fi
           fi
 

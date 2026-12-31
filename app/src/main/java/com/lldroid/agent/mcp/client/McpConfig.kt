@@ -54,7 +54,7 @@ data class McpServerConfig(
         val obj = JSONObject()
         obj.put("name", name)
         obj.put("displayName", displayName)
-        obj.put("url", url)
+        obj.put("url", if (includeSecrets) url else McpRedaction.redactUrl(url))
         val headersObj = JSONObject()
         for ((key, value) in headers) {
             if (!includeSecrets && McpRedaction.isSensitiveHeader(key)) {
@@ -151,7 +151,15 @@ object McpRedaction {
 
     /** Убирает userinfo и значения query-параметров, чтобы в логах не было токенов. */
     fun redactUrl(url: String): String {
-        val parsed = url.toHttpUrlOrNull() ?: return url.substringBefore('?').substringBefore('#')
+        val parsed = url.toHttpUrlOrNull()
+        if (parsed == null) {
+            val base = url.substringBefore('?').substringBefore('#')
+            val schemeEnd = base.indexOf("://")
+            if (schemeEnd < 0) return base
+            val rest = base.substring(schemeEnd + 3)
+            val at = rest.lastIndexOf('@')
+            return if (at >= 0) base.substring(0, schemeEnd + 3) + rest.substring(at + 1) else base
+        }
         val builder = parsed.newBuilder().username("").password("")
         if (parsed.querySize > 0) {
             val names = parsed.queryParameterNames.toList()

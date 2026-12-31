@@ -408,6 +408,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var emptyRecoveries = 0
             var stallRecoveries = 0
             var verifyFailures = 0
+            var lastAutoCompactAtTokens = Int.MIN_VALUE
             val maxStallRecoveries = 5
             var persistedCheckpoint: ContextCheckpoint? = existingCheckpoint
             fun persistCompactionCheckpoint(summary: String) {
@@ -416,6 +417,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     history = history,
                     existing = persistedCheckpoint,
                     coveredThroughId = userMessageId,
+                    keepTokens = minOf(
+                        ContextHistory.KEEP_TOKENS,
+                        maxOf(1_000, contextLimitTokens / 4),
+                    ),
                 )
                 val cp = ContextCheckpoint(
                     summary = summary.trim().take(ContextHistory.MAX_SUMMARY_CHARS),
@@ -510,7 +515,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "trigger=$compactTriggerTokens actual=$lastActualPrompt raw=$rawNow",
                 )
                 val beforeCompact = messages
+                val beforeCompactText = beforeCompact.toString()
                 val manualRequested = AgentSession.consumeManualCompactRequest()
+                val autoAllowed = lastAutoCompactAtTokens == Int.MIN_VALUE ||
+                    tokensNow >= lastAutoCompactAtTokens + 512
                 val compactResult = when {
                     manualRequested -> {
                         eventSink?.invoke(
@@ -518,7 +526,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         )
                         compactContext(messages, tokensNow, force = true)
                     }
-                    SettingsManager.autoCompact && tokensNow >= compactTriggerTokens -> {
+                    SettingsManager.autoCompact && tokensNow >= compactTriggerTokens && autoAllowed -> {
                         compactContext(messages, tokensNow)
                     }
                     else -> null
@@ -530,11 +538,13 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     }
                 }
                 var usedNow = tokensNow
-                if (messages !== beforeCompact) {
+                val compactChanged = messages.toString() != beforeCompactText
+                if (compactChanged) {
                     lastActualPrompt = 0
                     lastRawAtCall = 0
                     lastHadImage = false
                     usedNow = TokenBudget.estimate(messages, ratio)
+                    lastAutoCompactAtTokens = if (manualRequested) Int.MIN_VALUE else usedNow
                     eventSink?.invoke(
                         AgentEvent.Note(
                             AppText.t(
@@ -546,6 +556,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ),
                         ),
                     )
+                } else if (!manualRequested && compactResult != null) {
+                    lastAutoCompactAtTokens = usedNow
                 }
                 val exactNow = lastActualPrompt > 0
                 eventSink?.invoke(
@@ -805,7 +817,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     )
                     continue
                 }
-                val params = action.optJSONObject("params") ?: JSONObject()
+                val params = sanitizeParams(action.optJSONObject("params") ?: JSONObject())
                 val thinking = action.optString("thinking", "")
                 if (thinking.isNotEmpty()) {
                     if (nativeReasoning.get()) {
@@ -846,15 +858,15 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         }
                         continue
                     }
-                    val beforeBatch = actionsDone
-                    actionsDone = executeBatch(
+                    val batchOutcome = executeBatch(
                         batchActions,
                         messages,
                         onEvent,
                         evidence,
                         actionsDone,
                     )
-                    if (actionsDone > beforeBatch) {
+                    actionsDone = batchOutcome.first
+                    if (batchOutcome.second) {
                         stallRecoveries = 0
                     } else {
                         stallRecoveries++
@@ -2770,11 +2782,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         }
                         Log.d(
                             "LLDroid",
-                            "SHELL BG: $cmd -> job=$jobId ok=${started.ok}",
+                            "SHELL BG: ${SecretRedactor.redact(cmd)} -> job=$jobId ok=${started.ok}",
                         )
                         onEvent(
                             AgentEvent.ToolCall(
-                                "shell_bg(\"${short(cmd)}\")",
+                                "shell_bg(\"${short(SecretRedactor.redact(cmd))}\")",
                                 if (started.ok) {
                                     "job $jobId · log ${started.logPath}"
                                 } else {
@@ -3050,8 +3062,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         val prompt = JSONArray()
             .put(msg("system", ContextCompactor.SUMMARY_PROMPT))
             .put(msg("user", source.toString()))
+        val summaryBudget = minOf(1200, maxOf(128, contextLimitTokens / 3))
         val summary = try {
-            callLLM(prompt, 1200, ReasoningLevel.OFF).content.trim()
+            callLLM(prompt, summaryBudget, ReasoningLevel.OFF).content.trim()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3377,6 +3390,22 @@ Is the goal fully achieved, considering both the current screen and the tool evi
 
     private fun parseAction(jsonText: String): JSONObject? = ToolCallParser.parse(jsonText)
 
+    /** Убирает JSON null из параметров: Android org.json иначе возвращает строку "null". */
+    private fun sanitizeParams(obj: JSONObject): JSONObject {
+        val out = JSONObject()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = obj.opt(key)
+            when (value) {
+                null, JSONObject.NULL -> Unit
+                is JSONObject -> out.put(key, sanitizeParams(value))
+                else -> out.put(key, value)
+            }
+        }
+        return out
+    }
+
     private fun short(s: String, n: Int = 60): String =
         if (s.length <= n) s else s.take(n - 1) + "…"
 
@@ -3504,7 +3533,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         onEvent: (AgentEvent) -> Unit,
         evidence: StringBuilder,
         startCount: Int,
-    ): Int {
+    ): Pair<Int, Boolean> {
         val limit = minOf(actions.length(), 10)
         if (limit <= 0) {
             messages.put(
@@ -3517,11 +3546,12 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     ),
                 ),
             )
-            return startCount
+            return startCount to false
         }
         val steps = JSONArray()
         var done = startCount
         var failed = false
+        var okAny = false
         for (i in 0 until limit) {
             currentCoroutineContext().ensureActive()
             val stepNumber = i + 1
@@ -3537,7 +3567,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 break
             }
             val name = step.optString("action").trim()
-            val p = step.optJSONObject("params") ?: JSONObject()
+            val p = sanitizeParams(step.optJSONObject("params") ?: JSONObject())
             val validation = if (name.isBlank()) {
                 ToolProtocol.Failure(
                     "INVALID_ACTION",
@@ -3581,8 +3611,9 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     is String -> condition.isBlank() ||
                         summaryNow.contains(condition, ignoreCase = true)
                     is JSONObject -> {
-                        val text = condition.optString("text")
-                        val rid = condition.optString("rid")
+                        val cond = sanitizeParams(condition)
+                        val text = cond.optString("text")
+                        val rid = cond.optString("rid")
                         (text.isBlank() || summaryNow.contains(text, ignoreCase = true)) &&
                             (rid.isBlank() || summaryNow.contains("#$rid", ignoreCase = true))
                     }
@@ -3594,6 +3625,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                             .put("ok", true).put("skipped", true)
                             .put("reason", "if_exists condition not found"),
                     )
+                    okAny = true
                     continue
                 }
             }
@@ -3606,6 +3638,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                 )
                 onEvent(AgentEvent.ToolCall("wait(${ms}ms)", AppText.t("в пакете"), true))
                 done++
+                okAny = true
                 continue
             }
             var exception: String? = null
@@ -3657,6 +3690,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             }
             evidence.appendLine("$label: $noteModel")
             done++
+            if (ok) okAny = true else failed = true
             if (!ok) break
         }
         val result = JSONObject()
@@ -3677,7 +3711,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             )
         }
         messages.put(msg("user", result.toString()))
-        return done
+        return done to okAny
     }
 
     private fun executeAction(name: String, params: JSONObject): Boolean {

@@ -537,7 +537,7 @@ fun V4ContextSheetContent() {
     val exactState = AgentSession.contextExact
     var autoCompact by remember { mutableStateOf(SettingsManager.autoCompact) }
     var expandedIndex by remember { mutableIntStateOf(-1) }
-    var fallback by remember { mutableStateOf(AgentSession.liveContextOverview) }
+    var fallback by remember { mutableStateOf<com.lldroid.agent.ContextOverview?>(null) }
     LaunchedEffect(isRunning, checkpoint, compacting, usedState, limitState, exactState) {
         if (!isRunning) {
             fallback = withContext(Dispatchers.Default) { AgentSession.buildContextOverview() }

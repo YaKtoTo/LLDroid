@@ -282,6 +282,7 @@ object WebTools {
                 return@withContext null
             }
             if (isPrivateHost(parsed.host)) return@withContext null
+            if (parsed.scheme == "http" && !isPrivateHost(parsed.host)) return@withContext null
             val request = Request.Builder()
                 .url(parsed)
                 .header("User-Agent", USER_AGENT)
@@ -320,6 +321,9 @@ object WebTools {
     private fun validateHost(url: HttpUrl, allowLocal: Boolean, redirect: Boolean) {
         if (url.scheme != "http" && url.scheme != "https") {
             throw BlockedHostException("Only http/https URLs are allowed")
+        }
+        if (url.scheme == "http" && !isPrivateHost(url.host)) {
+            throw BlockedHostException("HTTPS is required for public hosts")
         }
         if (!allowLocal && isPrivateHost(url.host)) {
             throw BlockedHostException(
@@ -370,6 +374,9 @@ object WebTools {
             if (!allowLocal && isPrivateHost(parsed.host)) {
                 return@withContext "ERROR: Local/private network URLs are blocked. " +
                     "Enable Settings → Web → Allow local hosts."
+            }
+            if (parsed.scheme == "http" && !isPrivateHost(parsed.host)) {
+                return@withContext "ERROR: HTTPS is required for public hosts"
             }
             val request = Request.Builder()
                 .url(parsed)

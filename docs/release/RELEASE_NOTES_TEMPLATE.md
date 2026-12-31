@@ -1,3 +1,22 @@
+# LLDroid vX.Y.Z — <short title>
+
+## Highlights
+
+- <English highlight 1>
+- <English highlight 2>
+
+## Installation
+
+**Upgrade note:** <if signing key or versionCode changes>
+
+## Checks
+
+- JVM tests: <N> passed; lint: 0 errors
+- Python core: <N> passed; connector: <N> passed
+- Live checks: <devices>
+
+## Русский
+
 # LLDroid {VERSION} — {ДАТА}
 
 > Шаблон релизных заметок. Для авто-подхвата workflow сохраните файл как

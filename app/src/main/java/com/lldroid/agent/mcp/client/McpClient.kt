@@ -218,6 +218,27 @@ class McpClient(
 
     private suspend fun request(method: String, params: JSONObject?): JSONObject {
         if (closed) throw McpException("TRANSPORT_ERROR", "MCP client is closed", retryable = false)
+        return try {
+            requestOnce(method, params)
+        } catch (e: McpException) {
+            val msg = e.message ?: ""
+            val expired = sessionId != null && e.code == "HTTP_ERROR" && (
+                msg.contains("HTTP 404") ||
+                    (msg.contains("HTTP 400") && msg.contains("session", ignoreCase = true))
+                )
+            if (!expired) throw e
+            // Сервер перезапустился или истёк TTL сессии: сбрасываем и переинициализируемся один раз.
+            initMutex.withLock {
+                sessionId = null
+                negotiatedVersion = null
+                initResult = null
+            }
+            initialize()
+            requestOnce(method, params)
+        }
+    }
+
+    private suspend fun requestOnce(method: String, params: JSONObject?): JSONObject {
         val id = nextId.getAndIncrement()
         val outcome = transport.post(
             config = config,
