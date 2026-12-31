@@ -141,6 +141,9 @@ object McpRedaction {
         "apikey",
         "x-api-key",
         "credential",
+        "auth",
+        "authentication",
+        "signature",
     )
 
     fun isSensitiveHeader(name: String): Boolean {
@@ -234,7 +237,7 @@ object McpConfigValidator {
 
         val headers = linkedMapOf<String, String>()
         val headersValue = obj.opt("headers")
-        if (headersValue != null && headersValue !is JSONObject) {
+        if (headersValue != null && headersValue != JSONObject.NULL && headersValue !is JSONObject) {
             issues += McpConfigIssue("INVALID_HEADERS", "$path.headers", "headers must be an object")
         } else if (headersValue is JSONObject) {
             for (key in headersValue.keys()) headers[key] = headersValue.strSafe(key, "")
@@ -249,7 +252,7 @@ object McpConfigValidator {
         }
         val allowed = mutableListOf<String>()
         val allowedRaw = obj.opt("allowedTools")
-        if (allowedRaw != null && allowedRaw !is JSONArray) {
+        if (allowedRaw != null && allowedRaw != JSONObject.NULL && allowedRaw !is JSONArray) {
             issues += McpConfigIssue("INVALID_ALLOW_LIST", "$path.allowedTools", "allowedTools must be an array")
         } else if (allowedRaw is JSONArray) {
             for (i in 0 until allowedRaw.length()) {
@@ -261,7 +264,7 @@ object McpConfigValidator {
                 }
             }
         }
-        if (obj.has("enabled") && obj.opt("enabled") !is Boolean) {
+        if (obj.has("enabled") && obj.opt("enabled") != JSONObject.NULL && obj.opt("enabled") !is Boolean) {
             issues += McpConfigIssue("INVALID_ENABLED", "$path.enabled", "enabled must be a boolean")
         }
         val timeoutRaw = obj.opt("timeoutMs")

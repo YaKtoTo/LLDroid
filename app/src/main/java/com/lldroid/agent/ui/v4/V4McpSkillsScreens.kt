@@ -742,7 +742,7 @@ fun V4SkillsScreen(onBack: () -> Unit) {
                 TextButton(
                     onClick = {
                         selected = null
-                        deleteTarget = skill
+                        if (!busy) deleteTarget = skill
                     },
                 ) {
                     Text(

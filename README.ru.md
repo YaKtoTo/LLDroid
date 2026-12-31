@@ -102,7 +102,7 @@
 
 ### Провайдеры
 
-Приложение и Python-ядро поддерживают одни и те же провайдеры. Ключ настраивается там, где вы запускаете агента.
+Приложение поддерживает Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM и OpenCode Zen (плюс кастомные OpenAI-совместимые провайдеры); Python-ядро поддерживает Gemini, Claude, OpenAI, DeepSeek и NVIDIA NIM. Ключ настраивается там, где вы запускаете агента.
 
 | Провайдер | В приложении | В `.env` |
 |-----------|--------------|----------|
@@ -111,7 +111,7 @@
 | OpenAI | Настройки → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Настройки → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
 | NVIDIA NIM | Настройки → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
-| OpenCode Zen | Настройки → API → OpenCode Zen | `OPENCODE_API_KEY`, `LLM_MODEL=opencode` |
+| OpenCode Zen | Настройки → API → OpenCode Zen | — (только приложение) |
 
 У каждого провайдера своя модель в приложении: её можно менять независимо от остальных. Списки моделей кэшируются на 6 часов; смена сохранённого ключа инвалидирует кэш, а ошибка или пустой ответ не затирают последний удачный список.
 
@@ -211,7 +211,7 @@ copy .env.example .env
 
 | Переменная | По умолчанию | Значения |
 |------------|--------------|----------|
-| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` |
+| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` (OpenCode Zen — только приложение) |
 | `SAFETY_MODE` | `strict` | `strict`, `normal`, `permissive` |
 | `ENVIRONMENT` | `auto` | `auto`, `mock`, `pcadb`, `termux`, `native` |
 | `MAX_STEPS_PER_TASK` | `30` | целое число |

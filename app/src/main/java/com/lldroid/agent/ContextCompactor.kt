@@ -127,8 +127,8 @@ internal object ContextCompactor {
         }
         // Прошлый чекпойнт не должен съедать весь бюджет source: иначе на
         // маленьком окне саммари снова уходит в overflow.
-        val previousCharBudget = ((sourceLimitTokens / 2).coerceAtLeast(256) * 4)
-            .coerceAtMost(16_000)
+        // Консервативно: ~2 символа на токен для кириллицы/CJK.
+        val previousCharBudget = minOf(16_000, maxOf(256, sourceLimitTokens / 2) * 2)
         val previousSnippet = SecretRedactor.redact(previousText.take(previousCharBudget))
         val chunks = ArrayList<String>()
         var tokens = if (previousSnippet.isBlank()) 0 else TokenBudget.estimateText(previousSnippet) + 2
@@ -153,7 +153,8 @@ internal object ContextCompactor {
         }.trim()
         if (source.isBlank()) return IdleResult.Empty
 
-        val summary = summarize(provider, model, source)
+        val summaryBudget = minOf(1200, maxOf(128, contextLimit / 3))
+        val summary = summarize(provider, model, source, summaryBudget)
             ?: return IdleResult.Failed("model returned no summary")
         return IdleResult.Success(
             ContextCheckpoint(
@@ -170,6 +171,7 @@ internal object ContextCompactor {
         provider: ProviderConfig,
         model: String,
         source: String,
+        maxTokens: Int = 1200,
     ): String? {
         if (model.isBlank()) return null
         val apiKey = SettingsManager.apiKey(provider)
@@ -183,7 +185,7 @@ internal object ContextCompactor {
                 apiKey,
                 model,
                 messages,
-                1200,
+                maxTokens,
                 reasoningLevel = ReasoningLevel.OFF,
             ).trim().takeIf { it.isNotEmpty() }
         } catch (e: kotlinx.coroutines.CancellationException) {

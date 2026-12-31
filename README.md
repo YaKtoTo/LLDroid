@@ -102,7 +102,7 @@ The project consists of three independent parts.
 
 ### Providers
 
-The app and the Python core support the same providers. Configure a key wherever you run the agent.
+The app supports Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM and OpenCode Zen (plus custom OpenAI-compatible providers); the Python core supports Gemini, Claude, OpenAI, DeepSeek and NVIDIA NIM. Configure a key wherever you run the agent.
 
 | Provider | In the app | In `.env` |
 |----------|------------|-----------|
@@ -111,7 +111,7 @@ The app and the Python core support the same providers. Configure a key wherever
 | OpenAI | Settings → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Settings → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
 | NVIDIA NIM | Settings → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
-| OpenCode Zen | Settings → API → OpenCode Zen | `OPENCODE_API_KEY`, `LLM_MODEL=opencode` |
+| OpenCode Zen | Settings → API → OpenCode Zen | — (app only) |
 
 Each provider has its own model field in the app, so changing one does not affect the others. Model lists are cached per provider for 6 hours; changing the saved API key invalidates the cache, and a failed or empty refresh keeps the last successful list.
 
@@ -213,7 +213,7 @@ Fill in `.env`:
 
 | Variable | Default | Values |
 |----------|---------|--------|
-| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` |
+| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` (OpenCode Zen is app-only) |
 | `SAFETY_MODE` | `strict` | `strict`, `normal`, `permissive` |
 | `ENVIRONMENT` | `auto` | `auto`, `mock`, `pcadb`, `termux`, `native` |
 | `MAX_STEPS_PER_TASK` | `30` | positive integer |

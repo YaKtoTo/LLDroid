@@ -15,7 +15,7 @@ val versionCodeOverride = releaseOverride("LLDROID_VERSION_CODE", "lldroid.versi
 val versionNameOverride = releaseOverride("LLDROID_VERSION_NAME", "lldroid.versionName")
 val resolvedVersionCode = versionCodeOverride?.let {
     it.toIntOrNull() ?: throw GradleException("LLDROID_VERSION_CODE must be an integer, got: $it")
-} ?: 1000000
+} ?: 10000000
 val resolvedVersionName = versionNameOverride ?: "1.0.0"
 
 // Release signing is opt-in: enabled only when all four values are supplied

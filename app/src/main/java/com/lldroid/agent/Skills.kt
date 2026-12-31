@@ -675,10 +675,15 @@ interface SkillStorage {
 class FileSkillStorage(private val root: File) : SkillStorage {
     override fun listNames(): List<String> {
         val dirs = root.listFiles() ?: return emptyList()
-        return dirs.filter { it.isDirectory && SkillParser.isValidName(it.name) }
+        return dirs.filter {
+            it.isDirectory && SkillParser.isValidName(it.name) && !isSymlink(it)
+        }
             .map { it.name }
             .sorted()
     }
+
+    private fun isSymlink(file: File): Boolean =
+        runCatching { java.nio.file.Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
 
     override fun exists(name: String): Boolean {
         if (!SkillParser.isValidName(name)) return false
@@ -762,6 +767,9 @@ class FileSkillStorage(private val root: File) : SkillStorage {
             }
             val rootCanonical = root.canonicalFile
             val target = File(rootCanonical, name)
+            if (isSymlink(target)) {
+                return SkillError("UNSAFE_PATH", "skill directory is a symlink")
+            }
             if (target.parentFile?.canonicalFile != rootCanonical) {
                 return SkillError("UNSAFE_PATH", "skill directory escapes storage root")
             }
@@ -823,7 +831,11 @@ class FileSkillStorage(private val root: File) : SkillStorage {
 
     private fun skillDir(name: String): File? {
         if (!SkillParser.isValidName(name)) return null
-        return SkillPaths.resolveSafe(root, name)?.takeIf { it.isDirectory }
+        val lexical = File(root, name)
+        if (isSymlink(lexical)) return null
+        val resolved = SkillPaths.resolveSafe(root, name) ?: return null
+        if (resolved.name != name) return null
+        return resolved.takeIf { it.isDirectory }
     }
 
     private fun filesDir(name: String): File? {
@@ -987,7 +999,9 @@ object SkillUrlPolicy {
             if ((b0 and 0xfe) == 0xfc) return true
             if (b0 == 0xfe && (bytes[1].toInt() and 0xc0) == 0x80) return true
             // IPv4-mapped (::ffff:a.b.c.d)
-            val mapped = bytes.copyOfRange(0, 10).all { it.toInt() == 0 } &&
+            val prefixZero = bytes.copyOfRange(0, 10).all { it.toInt() == 0 }
+            if (prefixZero && bytes[10].toInt() == 0 && bytes[11].toInt() == 0) return true
+            val mapped = prefixZero &&
                 (bytes[10].toInt() and 0xff) == 0xff &&
                 (bytes[11].toInt() and 0xff) == 0xff
             if (mapped) {

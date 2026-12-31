@@ -236,6 +236,7 @@ class McpHttpTransport(
     ): JSONObject? {
         val body = response.body
             ?: throw McpException("INVALID_RESPONSE", "SSE response has no body", retryable = true)
+        if (expectedId == null) return null
         val source = body.source()
         var found: JSONObject? = null
         val parser = McpSseParser { event ->
@@ -306,6 +307,12 @@ class McpHttpTransport(
             }
             val byte = source.readByte().toInt() and 0xFF
             sawAny = true
+            if (byte == '\r'.code) {
+                if (source.request(1) && (source.buffer[0].toInt() and 0xFF) == '\n'.code) {
+                    source.readByte()
+                }
+                break
+            }
             if (byte == '\n'.code) break
             if (out.size() >= maxBytes) {
                 throw McpException(

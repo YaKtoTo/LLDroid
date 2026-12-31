@@ -37,12 +37,31 @@ object WebTools {
             "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    private val strictDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val resolved = okhttp3.Dns.SYSTEM.lookup(hostname)
+            if (resolved.isEmpty() || resolved.any { isPrivateAddress(it) }) {
+                throw java.net.UnknownHostException("blocked host: $hostname")
+            }
+            return resolved
+        }
+    }
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
+        .dns(strictDns)
         .build()
+    private val localClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+    private val SENSITIVE_HEADERS = listOf(
+        "Authorization", "Proxy-Authorization", "X-API-KEY", "X-Api-Key", "api-key", "Cookie",
+    )
 
     private class BlockedHostException(message: String) : IOException(message)
 
@@ -307,7 +326,7 @@ object WebTools {
         }
 
     private fun execute(request: Request): Pair<Int, String> {
-        return executeChecked(request, allowLocal = true).use { response ->
+        return executeChecked(request, allowLocal = SettingsManager.allowLocalWeb).use { response ->
             val raw = response.body
             if (raw == null) return response.code to ""
             val bytes = readLimited(raw.byteStream(), MAX_PAGE_BYTES + 1)
@@ -341,9 +360,10 @@ object WebTools {
     private fun executeChecked(request: Request, allowLocal: Boolean): Response {
         var current = request
         var redirects = 0
+        val httpClient = if (allowLocal) localClient else client
         while (true) {
             validateHost(current.url, allowLocal, redirect = redirects > 0)
-            val response = client.newCall(current).execute()
+            val response = httpClient.newCall(current).execute()
             val location = response.header("Location")
             val code = response.code
             if (code in 300..399 && code != 304 && !location.isNullOrBlank()) {
@@ -356,7 +376,11 @@ object WebTools {
                 }
                 val next = current.url.resolve(location)
                     ?: throw IOException("Invalid redirect URL")
-                current = current.newBuilder().url(next).build()
+                val builder = current.newBuilder().url(next)
+                if (next.host != current.url.host || next.scheme != current.url.scheme) {
+                    for (header in SENSITIVE_HEADERS) builder.removeHeader(header)
+                }
+                current = builder.build()
                 continue
             }
             return response
@@ -550,7 +574,7 @@ object WebTools {
         val addresses = try {
             InetAddress.getAllByName(h)
         } catch (_: java.net.UnknownHostException) {
-            return false
+            return true
         } catch (_: Exception) {
             return true
         }
@@ -583,10 +607,11 @@ object WebTools {
             val prefixZero = (0 until 10).all { bytes[it].toInt() == 0 }
             val mapped = prefixZero &&
                 ((bytes[10].toInt() and 0xFF) == 0xFF || (bytes[10].toInt() == 0 && bytes[11].toInt() == 0))
-            if (mapped && (bytes[10].toInt() and 0xFF) == 0xFF) {
+            if (prefixZero && (bytes[10].toInt() and 0xFF) == 0xFF && (bytes[11].toInt() and 0xFF) == 0xFF) {
                 val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
                 return isPrivateAddress(v4)
             }
+            if (prefixZero && bytes[10].toInt() == 0 && bytes[11].toInt() == 0) return true
             val first = bytes[0].toInt() and 0xFF
             // Unique local fc00::/7
             if ((first and 0xFE) == 0xFC) return true

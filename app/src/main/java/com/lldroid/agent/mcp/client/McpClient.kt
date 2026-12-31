@@ -222,16 +222,16 @@ class McpClient(
             requestOnce(method, params)
         } catch (e: McpException) {
             val msg = e.message ?: ""
-            val expired = sessionId != null && e.code == "HTTP_ERROR" && (
-                msg.contains("HTTP 404") ||
-                    (msg.contains("HTTP 400") && msg.contains("session", ignoreCase = true))
-                )
+            val failedSession = sessionId
+            val expired = failedSession != null && e.code == "HTTP_ERROR" &&
+                (msg.contains("HTTP 404") || msg.contains("HTTP 400"))
             if (!expired) throw e
-            // Сервер перезапустился или истёк TTL сессии: сбрасываем и переинициализируемся один раз.
             initMutex.withLock {
-                sessionId = null
-                negotiatedVersion = null
-                initResult = null
+                if (sessionId == failedSession) {
+                    sessionId = null
+                    negotiatedVersion = null
+                    initResult = null
+                }
             }
             initialize()
             requestOnce(method, params)

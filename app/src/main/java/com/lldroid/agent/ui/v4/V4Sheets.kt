@@ -88,6 +88,7 @@ fun V4ModelSheetContent(
     onReasoningChange: (ReasoningLevel) -> Unit,
 ) {
     val accent = LocalV4Accent.current
+    val reducedMotion = LocalV4ReducedMotion.current
     val scope = rememberCoroutineScope()
     val allProviders = remember(provider.id) {
         SettingsManager.providers().filter {
@@ -291,8 +292,10 @@ fun V4ModelSheetContent(
                             }
                             AnimatedVisibility(
                                 visible = expanded,
-                                enter = expandVertically(v4Tween(200)) + fadeIn(v4Tween(180)),
-                                exit = shrinkVertically(v4Tween(160)) + fadeOut(v4Tween(120)),
+                                enter = expandVertically(v4Tween(200, reducedMotion)) +
+                                    fadeIn(v4Tween(180, reducedMotion)),
+                                exit = shrinkVertically(v4Tween(160, reducedMotion)) +
+                                    fadeOut(v4Tween(120, reducedMotion)),
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -520,6 +523,7 @@ private fun V4QuickTile(
 @Composable
 fun V4ContextSheetContent() {
     val ctx = LocalContext.current
+    val appCtx = ctx.applicationContext
     // Compaction must finish even if the user closes the context sheet mid-request.
     val scope = remember {
         kotlinx.coroutines.CoroutineScope(
@@ -538,12 +542,16 @@ fun V4ContextSheetContent() {
     var autoCompact by remember { mutableStateOf(SettingsManager.autoCompact) }
     var expandedIndex by remember { mutableIntStateOf(-1) }
     var fallback by remember { mutableStateOf<com.lldroid.agent.ContextOverview?>(null) }
+    var lastLive by remember { mutableStateOf<com.lldroid.agent.ContextOverview?>(live) }
+    LaunchedEffect(live) {
+        if (live != null) lastLive = live
+    }
     LaunchedEffect(isRunning, checkpoint, compacting, usedState, limitState, exactState) {
         if (!isRunning) {
             fallback = withContext(Dispatchers.Default) { AgentSession.buildContextOverview() }
         }
     }
-    val ov = if (isRunning) (live ?: fallback) else fallback
+    val ov = if (isRunning) (live ?: fallback) else (fallback ?: lastLive)
     if (ov == null) {
         Box(
             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -565,7 +573,7 @@ fun V4ContextSheetContent() {
     )
 
     fun toast(text: String) {
-        Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
+        Toast.makeText(appCtx, text, Toast.LENGTH_SHORT).show()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

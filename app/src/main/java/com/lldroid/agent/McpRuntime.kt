@@ -61,31 +61,25 @@ object McpRuntime {
         return managerRef
     }
 
-    /** Подключает настроенные MCP-серверы один раз (или после смены конфига). */
+    /** Подключает настроенные MCP-серверы; недоступные не блокируют запуск агента. */
     suspend fun connectIfNeeded() {
         val mgr = manager() ?: return
         connectMutex.withLock {
             if (connectedManager === mgr) return
-            val snapshot = mgr.snapshot()
-            val enabled = snapshot.servers.filter { it.enabled }
+            val now = System.currentTimeMillis()
+            if (lastAttemptAt != 0L && now - lastAttemptAt < 20_000L) return
+            val enabled = mgr.snapshot().servers.filter { it.enabled }
             if (enabled.isEmpty()) {
                 connectedManager = mgr
                 return
             }
-            val pending = enabled.filter { it.status != McpServerStatus.READY }
-            if (pending.isEmpty()) {
-                connectedManager = mgr
-                return
-            }
-            val now = System.currentTimeMillis()
-            if (lastAttemptAt != 0L && now - lastAttemptAt < 20_000L) return
             lastAttemptAt = now
             try {
-                for (item in pending) {
+                for (item in enabled) {
+                    if (item.status == McpServerStatus.READY) continue
                     try {
                         mgr.connect(item.name)
                     } catch (e: kotlinx.coroutines.CancellationException) {
-                        lastAttemptAt = 0L
                         throw e
                     } catch (_: Exception) {
                     }
@@ -94,11 +88,31 @@ object McpRuntime {
                 lastAttemptAt = 0L
                 throw e
             }
-            val after = mgr.snapshot()
-            val allReady = after.servers.filter { it.enabled }.all { it.status == McpServerStatus.READY }
-            if (allReady) {
-                connectedManager = mgr
-                lastAttemptAt = 0L
+            connectedManager = mgr
+            lastAttemptAt = 0L
+            val failed = mgr.snapshot().servers.filter {
+                it.enabled && it.status != McpServerStatus.READY && it.status != McpServerStatus.CONNECTING
+            }
+            if (failed.isNotEmpty()) {
+                runtimeScope.launch {
+                    for (attempt in 1..3) {
+                        kotlinx.coroutines.delay(30_000L * attempt)
+                        if (managerRef !== mgr) break
+                        val still = mgr.snapshot().servers.filter {
+                            it.enabled && it.status != McpServerStatus.READY &&
+                                it.status != McpServerStatus.CONNECTING
+                        }
+                        if (still.isEmpty()) break
+                        for (item in still) {
+                            try {
+                                mgr.connect(item.name)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
             }
         }
     }

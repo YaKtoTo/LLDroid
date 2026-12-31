@@ -82,7 +82,7 @@ internal object ContextInspector {
                     index = i,
                     role = role,
                     kind = kind,
-                    preview = preview(content),
+                    preview = if (content.startsWith("Secret value:")) "Secret value: [redacted]" else preview(content),
                     chars = content.length,
                     tokens = TokenBudget.estimateText(content) + 2,
                 ),

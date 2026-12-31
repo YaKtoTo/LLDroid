@@ -12,7 +12,7 @@ fastlane/metadata/android/
 │   ├── full_description.txt
 │   ├── changelogs/
 │   │   ├── 16.txt
-│   │   └── 1000000.txt
+│   │   └── 10000000.txt
 │   └── images/
 │       ├── icon.png
 │       └── phoneScreenshots/
@@ -22,7 +22,7 @@ fastlane/metadata/android/
     ├── full_description.txt
     ├── changelogs/
     │   ├── 16.txt
-    │   └── 1000000.txt
+    │   └── 10000000.txt
     └── images/
         ├── icon.png
         └── phoneScreenshots/
@@ -31,7 +31,7 @@ fastlane/metadata/android/
 - `title.txt` — до 30 символов; `short_description.txt` — до 80; `full_description.txt` — до 4000;
 - `changelogs/<versionCode>.txt` — заметки для конкретного `versionCode`;
 - `images/icon.png` — 512×512 PNG; `phoneScreenshots/` — en из `docs/assets/screenshots/`, ru из `docs/assets/screenshots/ru/`.
-- В `changelogs/1000000.txt` лежит черновик для версии 1.0.0 (versionCode 1000000).
+- В `changelogs/10000000.txt` лежит черновик для версии 1.0.0 (versionCode 10000000).
   Перед релизом обновите его под фактический состав изменений.
 
 ## 2. Anti-features
@@ -82,7 +82,7 @@ Repo: https://github.com/YaKtoTo/LLDroid.git
 
 Builds:
   - versionName: 1.0.0
-    versionCode: 1000000
+    versionCode: 10000000
     commit: v1.0.0
     subdir: .
     gradle:
@@ -104,7 +104,7 @@ AntiFeatures:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 CurrentVersion: 1.0.0
-CurrentVersionCode: 1000000
+CurrentVersionCode: 10000000
 ```
 
 Примечания:
@@ -116,7 +116,7 @@ CurrentVersionCode: 1000000
 - `scanignore` нужен, чтобы сканер не пытался разбирать большие бинарные ассеты
   Debian/qemu/tessdata/legal как исходники; лицензии этих компонентов описаны в
   `THIRD_PARTY_NOTICES.txt`.
-- Для F-Droid версия в `app/build.gradle.kts` должна быть обновлена на `1000000` /
+- Для F-Droid версия в `app/build.gradle.kts` должна быть обновлена на `10000000` /
   `1.0.0` (workflow-переменные F-Droid не передаёт).
 
 ## 4. Reproducible build
@@ -167,7 +167,7 @@ apksigcopier compare --unsigned lldroid-unsigned.apk app-release.apk
 
 ## 5. Отправка
 
-1. Обновите `changelogs/1000000.txt` и `full_description.txt` под фактический релиз.
+1. Обновите `changelogs/10000000.txt` и `full_description.txt` под фактический релиз.
 2. Убедитесь, что `python scripts/check_legal_assets.py . <path-to-apk>`,
    `python scripts/check_debian_runtime.py` и `python scripts/check_secrets.py`
    проходят на теге.

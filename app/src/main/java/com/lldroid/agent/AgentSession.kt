@@ -217,7 +217,7 @@ object AgentSession {
         }
         val trigger = TokenBudget.compactTrigger(limit, reserve)
         val history = historyForLlm()
-        val lastTask = history.lastOrNull { it.role == "user" && !it.isCheckpoint }?.text.orEmpty()
+        val lastTask = lastTaskText(history)
         val skillsBlock = SkillsRuntime.repository()?.indexForTask(lastTask).orEmpty()
         val mcpBlock = McpRuntime.promptSectionForDisplay()
         val memoryBlock = MemoryStore.promptBlock(lastTask)
@@ -246,13 +246,26 @@ object AgentSession {
         saveNow()
     }
 
+    /** Последняя пользовательская задача: из истории, а после компакта — из сообщений чата. */
+    private fun lastTaskText(history: List<AgentCore.ChatTurn>): String {
+        val fromHistory = history.lastOrNull { it.role == "user" && !it.isCheckpoint }
+            ?.text.orEmpty().trim()
+        if (fromHistory.isNotEmpty()) return fromHistory
+        return messages.lastOrNull { it.role == ChatRole.USER && it.id != 0L }
+            ?.parts
+            ?.filterIsInstance<ChatPart.Text>()
+            ?.joinToString(" ") { it.text }
+            ?.trim()
+            .orEmpty()
+    }
+
     /** Пересчитывает заполнение контекста по текущей истории (оценочно). */
     fun refreshContextUsage() {
         val provider = SettingsManager.activeProvider()
         val model = SettingsManager.model(provider)
         contextLimitTokens = ContextWindow.resolve(provider, model)
         val history = historyForLlm()
-        val lastTask = history.lastOrNull { it.role == "user" && !it.isCheckpoint }?.text.orEmpty()
+        val lastTask = lastTaskText(history)
         contextUsedTokens = AgentCore.estimateContextTokens(history, lastTask)
         contextExact = false
     }
@@ -301,8 +314,7 @@ object AgentSession {
                     val curModel = SettingsManager.model(curProvider)
                     contextLimitTokens = ContextWindow.resolve(curProvider, curModel)
                     val refreshed = historyForLlm()
-                    val lastTask = refreshed.lastOrNull { it.role == "user" && !it.isCheckpoint }
-                        ?.text.orEmpty()
+                    val lastTask = lastTaskText(refreshed)
                     contextUsedTokens = AgentCore.estimateContextTokens(refreshed, lastTask)
                     contextExact = false
                     saveNow()

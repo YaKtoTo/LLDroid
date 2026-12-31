@@ -148,9 +148,9 @@ fun V4SettingsScreen(
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    var memoryCount by remember { mutableIntStateOf(0) }
-    var mcpCount by remember { mutableIntStateOf(0) }
-    var skillCount by remember { mutableIntStateOf(0) }
+    var memoryCount by remember { mutableIntStateOf(-1) }
+    var mcpCount by remember { mutableIntStateOf(-1) }
+    var skillCount by remember { mutableIntStateOf(-1) }
     LaunchedEffect(tick) {
         MemoryStore.init(ctx)
         val counts = withContext(Dispatchers.IO) {
@@ -220,14 +220,18 @@ fun V4SettingsScreen(
                     V4Row(
                         icon = V4Icons.Layers,
                         title = AppText.t("Память"),
-                        subtitle = v4CountLabel(
-                            memoryCount,
-                            ruOne = "факт",
-                            ruFew = "факта",
-                            ruMany = "фактов",
-                            enOne = "fact",
-                            enMany = "facts",
-                        ),
+                        subtitle = if (memoryCount < 0) {
+                            "…"
+                        } else {
+                            v4CountLabel(
+                                memoryCount,
+                                ruOne = "факт",
+                                ruFew = "факта",
+                                ruMany = "фактов",
+                                enOne = "fact",
+                                enMany = "facts",
+                            )
+                        },
                         onClick = { onOpen(V4Screen.MEMORY) },
                         chevron = true,
                     )
@@ -241,10 +245,10 @@ fun V4SettingsScreen(
                     V4Row(
                         icon = V4Icons.Mcp,
                         title = "MCP",
-                        subtitle = if (mcpCount == 0) {
-                            AppText.t("Не настроены")
-                        } else {
-                            AppText.f("Серверов: {0}", mcpCount)
+                        subtitle = when {
+                            mcpCount < 0 -> "…"
+                            mcpCount == 0 -> AppText.t("Не настроены")
+                            else -> AppText.f("Серверов: {0}", mcpCount)
                         },
                         onClick = { onOpen(V4Screen.MCP) },
                         chevron = true,
@@ -252,10 +256,10 @@ fun V4SettingsScreen(
                     V4Row(
                         icon = V4Icons.Skill,
                         title = AppText.t("Скиллы"),
-                        subtitle = if (skillCount == 0) {
-                            AppText.t("Нет скиллов")
-                        } else {
-                            AppText.f("Скиллов: {0}", skillCount)
+                        subtitle = when {
+                            skillCount < 0 -> "…"
+                            skillCount == 0 -> AppText.t("Нет скиллов")
+                            else -> AppText.f("Скиллов: {0}", skillCount)
                         },
                         onClick = { onOpen(V4Screen.SKILLS) },
                         chevron = true,
@@ -413,12 +417,13 @@ fun V4ApiScreen(onBack: () -> Unit) {
     fun fetchModels() {
         if (modelsLoading) return
         val target = provider
+        val seq = ++modelLoadSeq
         modelsLoading = true
         modelsError = null
         scope.launch {
             try {
                 val ids = LlmApi.listModels(target, keyInput)
-                if (provider.id != target.id) return@launch
+                if (seq != modelLoadSeq || provider.id != target.id) return@launch
                 if (ids.isEmpty()) {
                     modelsError = AppText.t("Провайдер не вернул моделей")
                 } else {
@@ -431,11 +436,11 @@ fun V4ApiScreen(onBack: () -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (provider.id == target.id) {
+                if (seq == modelLoadSeq && provider.id == target.id) {
                     modelsError = e.message ?: AppText.t("Не удалось загрузить модели")
                 }
             } finally {
-                if (provider.id == target.id) modelsLoading = false
+                if (seq == modelLoadSeq && provider.id == target.id) modelsLoading = false
             }
         }
     }

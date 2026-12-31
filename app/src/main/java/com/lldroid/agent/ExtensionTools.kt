@@ -55,7 +55,7 @@ object ExtensionTools {
                 )
             }
         }
-        val existing = list.firstOrNull { it.name == name }
+        val existing = list.firstOrNull { it.name.equals(name, ignoreCase = true) }
         val tokenProvided =
             (params.has("auth_token") && !params.isNull("auth_token")) ||
                 (params.has("token") && !params.isNull("token"))
@@ -80,7 +80,8 @@ object ExtensionTools {
             maxRetries = McpServerConfig.DEFAULT_MAX_RETRIES,
             protocolVersion = McpProtocol.VERSION_2025_06_18,
         )
-        val next = list.filter { it.name != name } + updated
+        val canonicalName = existing?.name ?: name
+        val next = list.filter { !it.name.equals(canonicalName, ignoreCase = true) } + updated
         val encoded = McpConfigCodec.encode(next)
         McpConfigCodec.decodeSafe(encoded).onFailure {
             return error("INVALID_CONFIG", it.message ?: "MCP config validation failed")
@@ -102,7 +103,7 @@ object ExtensionTools {
         ui?.tools?.filter { it.allowed }?.forEach { tools.put(it.name) }
         return JSONObject()
             .put("ok", true)
-            .put("name", name)
+            .put("name", canonicalName)
             .put("url", McpRedaction.redactUrl(url))
             .put("connected", connected)
             .put("status", (ui?.status ?: McpServerStatus.IDLE).name)
@@ -123,7 +124,7 @@ object ExtensionTools {
         val list = McpConfigCodec.decodeSafe(SettingsManager.mcpServersJson).getOrElse {
             return error("INVALID_CONFIG", it.message ?: "Existing MCP config is invalid")
         }
-        val next = list.filter { it.name != name }
+        val next = list.filter { !it.name.equals(name, ignoreCase = true) }
         if (next.size == list.size) {
             return error("NOT_FOUND", "MCP server '$name' is not configured")
         }

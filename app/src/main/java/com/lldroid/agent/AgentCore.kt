@@ -599,10 +599,14 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     if (image != null) TokenBudget.IMAGE_TOKENS else 0
                 val nativeReasoning = java.util.concurrent.atomic.AtomicBoolean(false)
                 val replyStream = ReplyStreamExtractor()
+                val replyMaxTokens = minOf(
+                    4096,
+                    maxOf(128, contextLimitTokens - tokensNow - 256),
+                )
                 val llm = try {
                     callLLM(
                         messages,
-                        4096,
+                        replyMaxTokens,
                         image = image,
                         imageNote = imageNote,
                         onReasoning = { delta ->
@@ -649,6 +653,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 "CONTEXT overflow: new local limit=$contextLimitTokens",
                             )
                         }
+                        lastAutoCompactAtTokens = Int.MIN_VALUE
                         if (SettingsManager.autoCompact && overflowRecoveries < 3) {
                             overflowRecoveries++
                             eventSink?.invoke(
@@ -2737,7 +2742,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 else -> "finished"
                             }
                             "${job.id} [$state] backend=${job.backend} " +
-                                "log=${job.logPath} cmd=${job.command.replace('\n', ' ').take(80)}"
+                                "log=${job.logPath} cmd=${SecretRedactor.redact(job.command).replace('\n', ' ').take(80)}"
                         }
                     }
                     onEvent(
@@ -2790,7 +2795,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                                 if (started.ok) {
                                     "job $jobId · log ${started.logPath}"
                                 } else {
-                                    started.error.take(160)
+                                    SecretRedactor.redact(started.error).take(160)
                                 },
                                 started.ok,
                             ),
@@ -2991,7 +2996,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
         keepRecent: Int = COMPACT_KEEP_RECENT,
     ): CompactResult {
         val ratio = SettingsManager.tokenRatio(activeProviderId)
-        if (!force && usedTokens <= compactTriggerTokens) return CompactResult(messages)
+        if (!force && usedTokens < compactTriggerTokens) return CompactResult(messages)
         if (messages.length() <= keepRecent + 2) {
             return CompactResult(trimContext(messages, force = true, keepRecent = keepRecent))
         }
@@ -3400,7 +3405,21 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             when (value) {
                 null, JSONObject.NULL -> Unit
                 is JSONObject -> out.put(key, sanitizeParams(value))
+                is org.json.JSONArray -> out.put(key, sanitizeArray(value))
                 else -> out.put(key, value)
+            }
+        }
+        return out
+    }
+
+    private fun sanitizeArray(arr: org.json.JSONArray): org.json.JSONArray {
+        val out = org.json.JSONArray()
+        for (i in 0 until arr.length()) {
+            when (val value = arr.opt(i)) {
+                null, JSONObject.NULL -> Unit
+                is JSONObject -> out.put(sanitizeParams(value))
+                is org.json.JSONArray -> out.put(sanitizeArray(value))
+                else -> out.put(value)
             }
         }
         return out
@@ -3625,7 +3644,6 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                             .put("ok", true).put("skipped", true)
                             .put("reason", "if_exists condition not found"),
                     )
-                    okAny = true
                     continue
                 }
             }
