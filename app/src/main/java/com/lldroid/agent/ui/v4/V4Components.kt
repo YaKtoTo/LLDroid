@@ -405,6 +405,7 @@ fun V4Switch(
         label = "switchKnobColor",
     )
     val change = onCheckedChange
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(width = 56.dp, height = 48.dp)
@@ -413,6 +414,8 @@ fun V4Switch(
                 if (change != null) {
                     Modifier.toggleable(
                         value = checked,
+                        interactionSource = interactionSource,
+                        indication = null,
                         enabled = enabled,
                         role = Role.Switch,
                     ) { value ->
@@ -785,11 +788,14 @@ fun V4Checkbox(
 ) {
     val accent = LocalV4Accent.current
     val shape = RoundedCornerShape(6.dp)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(40.dp)
             .toggleable(
                 value = checked,
+                interactionSource = interactionSource,
+                indication = null,
                 role = Role.Checkbox,
                 onValueChange = onCheckedChange,
             ),
