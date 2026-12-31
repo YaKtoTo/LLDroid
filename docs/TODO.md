@@ -1,5 +1,7 @@
 # Незавершённое
 
+> **31.12.2026 (релиз):** LLDroid **1.0.0** опубликован: тег `v1.0.0`, GitHub Release с подписанным APK, issue #20 закрыт. Остаются задачи 1.0.x (см. ниже).
+
 > **31.12.2026 (актуально):** ветка `feat/1.0.0-final`, `versionName=1.0.0`, `versionCode=10000000`; 725 JVM-тестов, 174 Python, 55 connector (+1 skip), lint 0 ошибок, `assembleDebug` — зелёные; Samsung Galaxy A56 5G (Android 17 / One UI 9.0) live-проверен (Settings-задача, MCP, скиллы, оверлей); 16 КБ x86_64 эмулятор — приложение запускается. Осталось: release keystore + 4 GitHub-секрета → подписанный `v1.0.0`, merge в `master`, тег, GitHub Release; Redmi armv7 и физический arm64 16 КБ live; issue #20 закрыть после 1.0.0. Старые заметки ниже — исторические.
 
 > **28.12.2026:** полный аудит завершён (см. `BUGS.md` и `docs/STATUS.md`): 716 JVM-тестов, 174 Python, 55 connector, lint 0 ошибок, debug/release сборки, legal/secrets/debian — зелёные. HMAC-аутентификация connector реализована полностью. Следующий шаг — проверка debug APK пользователем на Poco, затем релиз 0.9.0 и подключение оставшихся `[~]`-модулей к 1.0.0.
