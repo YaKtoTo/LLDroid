@@ -40,7 +40,7 @@ fastlane/metadata/android/
 
 | Anti-feature | Почему |
 |--------------|--------|
-| `NonFreeNet` | Основной сценарий — работа через проприетарные облачные LLM API (OpenAI, Anthropic Claude, Google Gemini, DeepSeek, NVIDIA NIM, OpenCode Zen). Приложение поддерживает OpenAI-совместимые и локальные эндпоинты, но по умолчанию зависит от несвободных сетевых сервисов. |
+| `NonFreeNet` | Основной сценарий — работа через проприетарные облачные LLM API (OpenAI, Anthropic Claude, Google Gemini, DeepSeek, NVIDIA NIM). Приложение поддерживает OpenAI-совместимые и локальные эндпоинты, но по умолчанию зависит от несвободных сетевых сервисов. |
 
 Не заявляются:
 

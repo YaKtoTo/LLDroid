@@ -29,7 +29,7 @@
 > **Ключевые возможности**
 > - Чат с агентом, история разговоров, очередь сообщений, вложения и редактор
 >   долговременной памяти.
-> - Провайдеры: Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM, OpenCode Zen и
+> - Провайдеры: Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM и
 >   любой OpenAI-совместимый API. Ключи хранятся только на устройстве в
 >   зашифрованном виде (Android Keystore).
 > - Управление телефоном через Accessibility API: дерево UI, тапы, свайпы,

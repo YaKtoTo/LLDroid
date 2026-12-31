@@ -97,12 +97,12 @@
 
 ### Приватность
 
-- API-ключи поддерживаемых провайдеров (Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM, OpenCode Zen) вводятся в приложении и хранятся только на устройстве. В APK и репозитории ключей нет.
+- API-ключи поддерживаемых провайдеров (Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM) вводятся в приложении и хранятся только на устройстве. В APK и репозитории ключей нет.
 - История чатов — локальные JSON-файлы в приватном каталоге приложения.
 
 ### Провайдеры
 
-Приложение поддерживает Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM и OpenCode Zen (плюс кастомные OpenAI-совместимые провайдеры); Python-ядро поддерживает Gemini, Claude, OpenAI, DeepSeek и NVIDIA NIM. Ключ настраивается там, где вы запускаете агента.
+Приложение и Python-ядро поддерживают Gemini, Claude, OpenAI, DeepSeek и NVIDIA NIM, плюс кастомные OpenAI-совместимые провайдеры в приложении. Ключ настраивается там, где вы запускаете агента.
 
 | Провайдер | В приложении | В `.env` |
 |-----------|--------------|----------|
@@ -111,7 +111,6 @@
 | OpenAI | Настройки → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Настройки → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
 | NVIDIA NIM | Настройки → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
-| OpenCode Zen | Настройки → API → OpenCode Zen | — (только приложение) |
 
 У каждого провайдера своя модель в приложении: её можно менять независимо от остальных. Списки моделей кэшируются на 6 часов; смена сохранённого ключа инвалидирует кэш, а ошибка или пустой ответ не затирают последний удачный список.
 
@@ -211,7 +210,7 @@ copy .env.example .env
 
 | Переменная | По умолчанию | Значения |
 |------------|--------------|----------|
-| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` (OpenCode Zen — только приложение) |
+| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` |
 | `SAFETY_MODE` | `strict` | `strict`, `normal`, `permissive` |
 | `ENVIRONMENT` | `auto` | `auto`, `mock`, `pcadb`, `termux`, `native` |
 | `MAX_STEPS_PER_TASK` | `30` | целое число |

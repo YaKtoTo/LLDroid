@@ -4,7 +4,7 @@ The agent sees the screen through the Accessibility API, plans steps, calls tool
 
 Features:
 • Chat with the agent, conversation history, message queue, attachments (images and files), drafts, chat search and export.
-• Providers: Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM, OpenCode Zen and any OpenAI-compatible API. Model IDs are loaded from the provider API; keys are stored only on the device, encrypted with Android Keystore.
+• Providers: Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM, and any OpenAI-compatible API. Model IDs are loaded from the provider API; keys are stored only on the device, encrypted with Android Keystore.
 • Device control: taps, swipes, drag, long press, text input, system keys, app launches, waits and screen change checks.
 • Observation: compact accessibility tree, full XML tree, screenshots, on-device OCR (Tesseract, Russian and English), regional OCR and vision model analysis.
 • Files: read, write, grep, tail, copy and move inside app storage and /sdcard.
