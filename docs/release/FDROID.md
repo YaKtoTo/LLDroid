@@ -61,63 +61,19 @@ fastlane/metadata/android/
 - `WRITE_SETTINGS`, `MODIFY_AUDIO_SETTINGS`, `VIBRATE`, `FOREGROUND_SERVICE`,
   `POST_NOTIFICATIONS` — системные действия агента, фоновый run и индикатор.
 
-## 3. Шаблон metadata для fdroiddata (MR)
+## 3. Metadata для fdroiddata (MR)
 
-Файл `metadata/com.lldroid.agent.yml` в репозитории `fdroiddata` (шаблон; сверяйте
-актуальный формат с `fdroiddata` на момент отправки):
+Готовый файл: [`docs/release/fdroiddata/com.lldroid.agent.yml`](fdroiddata/com.lldroid.agent.yml)
+(в MR в `fdroiddata` он кладётся как `metadata/com.lldroid.agent.yml`).
 
-```yaml
-Categories:
-  - System
-  - Internet
-License: Apache-2.0
-WebSite: https://github.com/YaKtoTo/LLDroid
-SourceCode: https://github.com/YaKtoTo/LLDroid
-IssueTracker: https://github.com/YaKtoTo/LLDroid/issues
-Changelog: https://github.com/YaKtoTo/LLDroid/releases
-
-AutoName: LLDroid
-RepoType: git
-Repo: https://github.com/YaKtoTo/LLDroid.git
-
-Builds:
-  - versionName: 1.0.0
-    versionCode: 10000000
-    commit: <full-40-char-release-commit-sha>
-    subdir: .
-    gradle:
-      - yes
-    output: app/build/outputs/apk/release/app-release-unsigned.apk
-    prebuild:
-      - echo "sdk.dir=$$ANDROID_HOME" > local.properties
-    scandelete:
-      - app/build
-    scanignore:
-      - app/src/main/assets/debian
-      - app/src/main/assets/tessdata
-      - app/src/main/assets/legal
-      - app/src/main/jniLibs
-
-AntiFeatures:
-  - NonFreeNet
-
-AutoUpdateMode: Version
-UpdateCheckMode: Tags
-CurrentVersion: 1.0.0
-CurrentVersionCode: 10000000
-```
-
-Примечания:
-
-- F-Droid собирает **unsigned** APK; `app/build.gradle.kts` без переменных подписи
-  выдаёт `app-release-unsigned.apk` (подпись F-Droid добавляет сам).
-- `buildToolsVersion = "35.0.0"`, `compileSdk = 35`, `targetSdk = 35`, JDK 17
-  зафиксированы в проекте.
-- `scanignore` нужен, чтобы сканер не пытался разбирать большие бинарные ассеты
-  Debian/qemu/tessdata/legal как исходники; лицензии этих компонентов описаны в
-  `THIRD_PARTY_NOTICES.txt`.
-- Для F-Droid версия в `app/build.gradle.kts` должна быть обновлена на `10000000` /
-  `1.0.0` (workflow-переменные F-Droid не передаёт).
+Ключевые моменты:
+- `commit` — полный SHA коммита тега `v1.0.0` (`722380c66bcdec3390428a9f52bc4f59c0e64473`);
+- `gradle: - yes` — у проекта нет flavor, fdroidserver сам запускает `assembleRelease`;
+- `prebuild`: `chmod +x gradlew` (в git-е у `gradlew` режим 100644) и `local.properties`;
+- `output`: `app/build/outputs/apk/release/app-release-unsigned.apk`;
+- `AntiFeatures: NonFreeNet`; без переменных подписи `app/build.gradle.kts` собирает unsigned APK, подпись добавляет F-Droid;
+- `scanignore` исключает крупные бинарные ассеты Debian/qemu/tessdata/legal из сканера исходников; лицензии описаны в `THIRD_PARTY_NOTICES.txt`;
+- `UpdateCheckMode: Tags ^v\d+\.\d+\.\d+$` — только стабильные теги.
 
 ## 4. Reproducible build
 
@@ -172,6 +128,6 @@ apksigcopier compare --unsigned lldroid-unsigned.apk app-release.apk
    `python scripts/check_debian_runtime.py` и `python scripts/check_secrets.py`
    проходят на теге.
 3. Сделайте merge релизной ветки в `master`, тег `v1.0.0`, push.
-4. Дождитесь GitHub Release (signed APK) и отправьте MR в `fdroiddata` с шаблоном
-   из раздела 3. После сборки F-Droid проверьте подпись и установите APK из
-   F-Droid на чистое устройство.
+4. GitHub Release (signed APK) уже создан (`v1.0.0`). Отправьте MR в `fdroiddata`
+   с `metadata/com.lldroid.agent.yml` из `docs/release/fdroiddata/`. После сборки
+   F-Droid проверьте подпись и установите APK из F-Droid на чистое устройство.

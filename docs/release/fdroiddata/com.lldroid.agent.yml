@@ -1,0 +1,38 @@
+Categories:
+  - System
+  - Internet
+License: Apache-2.0
+SourceCode: https://github.com/YaKtoTo/LLDroid
+IssueTracker: https://github.com/YaKtoTo/LLDroid/issues
+Changelog: https://github.com/YaKtoTo/LLDroid/releases
+
+AutoName: LLDroid
+RepoType: git
+Repo: https://github.com/YaKtoTo/LLDroid.git
+
+Builds:
+  - versionName: '1.0.0'
+    versionCode: 10000000
+    commit: 722380c66bcdec3390428a9f52bc4f59c0e64473
+    subdir: .
+    gradle:
+      - yes
+    output: app/build/outputs/apk/release/app-release-unsigned.apk
+    prebuild:
+      - chmod +x gradlew
+      - echo "sdk.dir=$$ANDROID_HOME" > local.properties
+    scandelete:
+      - app/build
+    scanignore:
+      - app/src/main/assets/debian
+      - app/src/main/assets/tessdata
+      - app/src/main/assets/legal
+      - app/src/main/jniLibs
+
+AntiFeatures:
+  - NonFreeNet
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v\d+\.\d+\.\d+$
+CurrentVersion: '1.0.0'
+CurrentVersionCode: 10000000
