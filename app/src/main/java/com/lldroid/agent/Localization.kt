@@ -516,7 +516,7 @@ object AppText {
             "Taps, swipes, text input and app launches.",
         "Разрешить shell" to "Allow shell",
         "Обычный shell без root/Shizuku. Опасные команды блокируются." to
-            "Read-only shell allowlist without root/Shizuku. Each call needs approval.",
+            "Plain shell without root/Shizuku. Dangerous commands are blocked.",
         "Разрешить при заблокированном экране" to "Allow while locked",
         "Чтение, скриншоты и shell при заблокированном экране. По умолчанию выключено." to
             "Reading, screenshots and shell while locked. Off by default.",

@@ -61,6 +61,7 @@ object WebTools {
         .build()
     private val SENSITIVE_HEADERS = listOf(
         "Authorization", "Proxy-Authorization", "X-API-KEY", "X-Api-Key", "api-key", "Cookie",
+        "X-Subscription-Token",
     )
 
     private class BlockedHostException(message: String) : IOException(message)
@@ -377,7 +378,9 @@ object WebTools {
                 val next = current.url.resolve(location)
                     ?: throw IOException("Invalid redirect URL")
                 val builder = current.newBuilder().url(next)
-                if (next.host != current.url.host || next.scheme != current.url.scheme) {
+                if (next.host != current.url.host || next.scheme != current.url.scheme ||
+                    next.port != current.url.port
+                ) {
                     for (header in SENSITIVE_HEADERS) builder.removeHeader(header)
                 }
                 current = builder.build()

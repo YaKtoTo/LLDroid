@@ -508,11 +508,11 @@ internal object ToolProtocol {
                 .put("chars", s("text").length)
                 .put("clear", p.optBoolean("clear", false))
                 .put("ime_action", s("ime_action"))
-                .put("target", targetOf(p))
+                .put("target", targetOf(p, skipText = true))
             "paste_text" -> JSONObject()
                 .put("text", "<${s("text").length} chars>")
                 .put("chars", s("text").length)
-                .put("target", targetOf(p))
+                .put("target", targetOf(p, skipText = true))
             "clipboard_set" -> JSONObject()
                 .put("text", "<${s("text").length} chars>")
                 .put("chars", s("text").length)
@@ -546,10 +546,10 @@ internal object ToolProtocol {
         }
     }
 
-    private fun targetOf(p: JSONObject): JSONObject {
+    private fun targetOf(p: JSONObject, skipText: Boolean = false): JSONObject {
         val out = JSONObject()
         if (p.has("node")) out.put("node", p.opt("node"))
-        if (p.optString("text").isNotBlank()) out.put("text", p.optString("text"))
+        if (!skipText && p.optString("text").isNotBlank()) out.put("text", p.optString("text"))
         if (p.optString("rid").isNotBlank()) out.put("rid", p.optString("rid"))
         if (p.has("x")) out.put("x", p.opt("x"))
         if (p.has("y")) out.put("y", p.opt("y"))

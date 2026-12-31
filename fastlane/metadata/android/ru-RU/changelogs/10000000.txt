@@ -1,8 +1,8 @@
 LLDroid 1.0.0 — первый стабильный релиз.
 
-- Стабилизация после аудита; HMAC-аутентификация коннектора.
-- UI v4: Liquid Glass, «Новый чат», выбор моделей провайдеров, Markdown/код.
-- Debian 13 (PRoot на 4 KB, qemu-user на 16 KB), apt/gcc/git/Python, /workspace.
-- Надёжный JSON модели, уровни рассуждений, OpenCode Zen, MCP-клиент и экраны MCP/Скиллы, локальные скиллы, диагностика.
+- Аудит, HMAC-коннектор.
+- UI v4: Liquid Glass, Markdown/код.
+- Debian 13 (PRoot 4 KB, qemu 16 KB), apt/gcc/git/Python.
+- JSON модели, reasoning, OpenCode Zen, MCP-клиент и скиллы, диагностика.
 - llama.cpp meta.n_ctx (#20).
-- 1.0.x: голосовой UI, WorkManager, SMS/звонки, доп. языки.
+- 1.0.x: голос, WorkManager, SMS/звонки, языки.

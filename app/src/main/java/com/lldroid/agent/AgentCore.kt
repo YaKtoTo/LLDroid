@@ -601,7 +601,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 val replyStream = ReplyStreamExtractor()
                 val replyMaxTokens = minOf(
                     4096,
-                    maxOf(128, contextLimitTokens - tokensNow - 256),
+                    maxOf(128, contextLimitTokens - usedNow - 256),
                 )
                 val llm = try {
                     callLLM(
@@ -871,16 +871,18 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         actionsDone,
                     )
                     actionsDone = batchOutcome.first
-                    if (batchOutcome.second) {
-                        stallRecoveries = 0
-                    } else {
-                        stallRecoveries++
-                        if (stallRecoveries >= maxStallRecoveries) {
-                            val fail = INCOMPLETE_PREFIX + AppText.t(
-                                "Модель несколько раз подряд прислала неверные параметры — задача остановлена.",
-                            )
-                            onEvent(AgentEvent.Note(fail))
-                            return@withContext fail
+                    when {
+                        batchOutcome.second -> stallRecoveries = 0
+                        !batchOutcome.third -> Unit // все шаги пропущены if_exists — не ошибка и не прогресс
+                        else -> {
+                            stallRecoveries++
+                            if (stallRecoveries >= maxStallRecoveries) {
+                                val fail = INCOMPLETE_PREFIX + AppText.t(
+                                    "Модель несколько раз подряд прислала неверные параметры — задача остановлена.",
+                                )
+                                onEvent(AgentEvent.Note(fail))
+                                return@withContext fail
+                            }
                         }
                     }
                     lastAction = "batch"
@@ -889,7 +891,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     continue
                 }
 
-                if (actionName in ToolProtocol.ACTIONS) {
+                if (true) {
                     val failure = ToolProtocol.validate(actionName, params)
                     if (failure != null) {
                         Log.d("LLDroid", "ERROR: ${failure.code}: ${failure.reason}")
@@ -2646,7 +2648,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             "shell_parallel: ${results.size} commands, $okCount ok, ${elapsed}ms",
                         )
                         results.forEachIndexed { idx, (spec, outcome) ->
-                            appendLine("[${idx + 1}] ${spec.cmd.replace('\n', ' ').take(160)}")
+                            appendLine(
+                                "[${idx + 1}] ${SecretRedactor.redact(spec.cmd).replace('\n', ' ').take(160)}",
+                            )
                             val res = outcome.getOrNull()
                             if (res == null) {
                                 appendLine(
@@ -2825,7 +2829,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         "\nWARNING: no privilege escalation (Shizuku/root disabled) — this log shows ONLY processes running under LLDroid's own UID. Other apps' logs are NOT visible."
                     } else ""
                     val safeCmd = SecretRedactor.redact(cmd)
-                    val body = "shell cmd: $cmd\nbackend: ${res.backend}\ncwd: ${cwd ?: "app files"}\n" +
+                    val body = "shell cmd: $safeCmd\nbackend: ${res.backend}\ncwd: ${cwd ?: "app files"}\n" +
                             "timeout: ${timeout}ms\nexit: ${res.exitCode}\n" +
                             "stdout${if (res.stdoutTruncated) " (truncated)" else ""}:\n" +
                             "${cap(res.stdout, 1600).ifBlank { "(empty)" }}\n" +
@@ -3416,7 +3420,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         val out = org.json.JSONArray()
         for (i in 0 until arr.length()) {
             when (val value = arr.opt(i)) {
-                null, JSONObject.NULL -> Unit
+                null, JSONObject.NULL -> out.put(JSONObject.NULL)
                 is JSONObject -> out.put(sanitizeParams(value))
                 is org.json.JSONArray -> out.put(sanitizeArray(value))
                 else -> out.put(value)
@@ -3552,7 +3556,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         onEvent: (AgentEvent) -> Unit,
         evidence: StringBuilder,
         startCount: Int,
-    ): Pair<Int, Boolean> {
+    ): Triple<Int, Boolean, Boolean> {
         val limit = minOf(actions.length(), 10)
         if (limit <= 0) {
             messages.put(
@@ -3565,7 +3569,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
                     ),
                 ),
             )
-            return startCount to false
+            return Triple(startCount, false, true)
         }
         val steps = JSONArray()
         var done = startCount
@@ -3729,7 +3733,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             )
         }
         messages.put(msg("user", result.toString()))
-        return done to okAny
+        return Triple(done, okAny, failed)
     }
 
     private fun executeAction(name: String, params: JSONObject): Boolean {
@@ -3975,12 +3979,20 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         } else {
             reasoningLevel
         }
-        val effectiveMaxTokens = when (resolvedReasoning.rank) {
+        val desiredMaxTokens = when (resolvedReasoning.rank) {
             0 -> maxTokens
             1, 2 -> maxOf(maxTokens, 4096)
             3 -> maxOf(maxTokens, 8192)
             else -> maxOf(maxTokens, 12288)
         }
+        val promptTokens = TokenBudget.estimate(
+            messages,
+            SettingsManager.tokenRatio(provider.id),
+        ) + if (image != null) TokenBudget.IMAGE_TOKENS else 0
+        val effectiveMaxTokens = minOf(
+            desiredMaxTokens,
+            maxOf(128, contextLimitTokens - promptTokens - 128),
+        )
         val requestMessages = if (image != null && VisionTools.nativeImageSupported()) {
             val base64 = android.util.Base64.encodeToString(
                 image,

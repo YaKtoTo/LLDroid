@@ -83,10 +83,10 @@ Repo: https://github.com/YaKtoTo/LLDroid.git
 Builds:
   - versionName: 1.0.0
     versionCode: 10000000
-    commit: v1.0.0
+    commit: <full-40-char-release-commit-sha>
     subdir: .
     gradle:
-      - assembleRelease
+      - yes
     output: app/build/outputs/apk/release/app-release-unsigned.apk
     prebuild:
       - echo "sdk.dir=$$ANDROID_HOME" > local.properties

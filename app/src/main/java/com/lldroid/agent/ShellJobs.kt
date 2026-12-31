@@ -167,7 +167,7 @@ object ShellJobs {
             } else {
                 JSONObject()
                     .put("id", job.id)
-                    .put("command", job.command)
+                    .put("command", SecretRedactor.redact(job.command).take(2000))
                     .put("backend", job.backend)
                     .put("startedAt", job.startedAt)
             }

@@ -53,9 +53,11 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
       `apksigner verify` подтвердил подпись, `aapt2` — версию, `legal/assets` —
       содержимое; артефакт `lldroid-release-apk` и `.sha256` скачаны.
 - [ ] Проверить, что в артефакте есть `assets/legal/*`, `assets/tessdata/*`,
-      `lib/*/libqemu-user.so` и все ABI (arm64-v8a, armeabi-v7a, x86, x86_64).
+      все ABI (arm64-v8a, armeabi-v7a, x86, x86_64) и `libqemu-user.so` для
+      `arm64-v8a`/`x86_64`.
 - [ ] Подготовить `docs/release/notes/vX.Y.Z.md` из шаблона
-      `docs/release/RELEASE_NOTES_TEMPLATE.md` (или принять auto-generated notes).
+      `docs/release/RELEASE_NOTES_TEMPLATE.md` (English first, затем `## Русский`;
+      auto-generated notes не заменяют обязательные двуязычные заметки).
 - [ ] GitHub Release создан на тег, приложены APK и `.sha256`; для RC стоит
       флаг prerelease.
 - [ ] Установить APK из GitHub Release на чистое устройство (Android 10+),
@@ -69,7 +71,7 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
 - [ ] Версия по умолчанию в `app/build.gradle.kts` = `1.0.0` / `10000000`; тег
       `v1.0.0` указывает на релизный коммит.
 - [ ] Сделан MR в `fdroiddata` по шаблону `docs/release/FDROID.md`
-      (`AntiFeatures: NonFreeNet`, `Builds` с `gradle: assembleRelease`,
+      (`AntiFeatures: NonFreeNet`, `Builds` с `gradle: - yes`, полный commit SHA,
       output `app-release-unsigned.apk`).
 - [ ] Проверена воспроизводимая сборка по `docs/release/FDROID.md` (или
       зафиксированы отличия и причина).

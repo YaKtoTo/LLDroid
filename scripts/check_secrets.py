@@ -47,8 +47,9 @@ SECRET_FILE_NAMES = {
     "signing.properties",
     "release.properties",
     ".env",
+    "release.keystore.b64",
 }
-SECRET_FILE_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".pem", ".key")
+SECRET_FILE_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".b64")
 IGNORED_DIRS = {
     ".git",
     ".gradle",

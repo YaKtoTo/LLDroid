@@ -7,6 +7,9 @@ local.properties
 # Release signing material must never be committed.
 *.jks
 *.keystore
+*.keystore.*
+*.keystore.b64
+*.b64
 *.p12
 *.pfx
 *.pem

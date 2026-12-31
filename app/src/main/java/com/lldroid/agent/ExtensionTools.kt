@@ -90,14 +90,14 @@ object ExtensionTools {
         McpRuntime.reload()
         val manager = McpRuntime.manager()
         val connectError = try {
-            manager?.connect(name)
+            manager?.connect(canonicalName)
             null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             e
         }
-        val ui = manager?.snapshot()?.server(name)
+        val ui = manager?.snapshot()?.server(canonicalName)
         val connected = connectError == null && ui?.status == McpServerStatus.READY
         val tools = JSONArray()
         ui?.tools?.filter { it.allowed }?.forEach { tools.put(it.name) }

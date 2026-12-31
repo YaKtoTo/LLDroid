@@ -153,7 +153,7 @@ class McpManager(
                     it.error = null
                 }
             } catch (e: CancellationException) {
-                val stillPresent = synchronized(runtime) { runtime[name] === item }
+                val stillPresent = synchronized(runtime) { runtime[name] === item && item.config.enabled }
                 if (stillPresent) {
                     update(item) {
                         it.status = McpServerStatus.IDLE
@@ -161,6 +161,8 @@ class McpManager(
                         it.tools = emptyList()
                         it.error = null
                     }
+                } else {
+                    clients.remove(name)?.let { orphan -> runCatching { orphan.close() } }
                 }
                 throw e
             } catch (e: Exception) {
@@ -246,6 +248,12 @@ class McpManager(
                 "Tool '$tool' is not in the allow-list of MCP server '$server'",
             )
         }
+        fun requireStillActive() {
+            val valid = synchronized(runtime) { runtime[server] === activeItem && activeItem.config.enabled }
+            if (!valid) {
+                throw McpException("SERVER_DISABLED", "MCP server '$server' was disabled or removed")
+            }
+        }
         val startGeneration = stateGeneration.get()
         val active = clients[server] ?: connectMutex.withLock {
             if (stateGeneration.get() != startGeneration) {
@@ -255,6 +263,7 @@ class McpManager(
                     retryable = true,
                 )
             }
+            requireStillActive()
             clients.getOrPut(server) { clientFactory(activeItem.config) }
         }
         val resolved = active ?: throw McpException(
@@ -270,6 +279,7 @@ class McpManager(
                         retryable = true,
                     )
                 }
+                requireStillActive()
                 if (!resolved.isInitialized || activeItem.status != McpServerStatus.READY) {
                     update(activeItem) {
                         it.status = McpServerStatus.CONNECTING
@@ -314,6 +324,7 @@ class McpManager(
                 retryable = true,
             )
         }
+        requireStillActive()
         return resolved.callTool(tool, arguments)
     }
 

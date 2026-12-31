@@ -196,20 +196,22 @@ class McpClient(
         val current = initMutex.withLock {
             closed = true
             val existing = sessionId
+            val version = negotiatedVersion
             sessionId = null
             negotiatedVersion = null
             initResult = null
-            existing
+            existing to version
         }
-        if (!current.isNullOrBlank()) {
-            transport.deleteSession(config, current)
+        val currentSession = current.first
+        if (!currentSession.isNullOrBlank()) {
+            transport.deleteSession(config, currentSession, current.second)
         }
     }
 
     private suspend fun cleanupFailedInit(session: String?) {
         if (session.isNullOrBlank()) return
         try {
-            transport.deleteSession(config, session)
+            transport.deleteSession(config, session, negotiatedVersion)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -218,16 +220,18 @@ class McpClient(
 
     private suspend fun request(method: String, params: JSONObject?): JSONObject {
         if (closed) throw McpException("TRANSPORT_ERROR", "MCP client is closed", retryable = false)
+        val usedSession = sessionId
         return try {
             requestOnce(method, params)
         } catch (e: McpException) {
             val msg = e.message ?: ""
-            val failedSession = sessionId
-            val expired = failedSession != null && e.code == "HTTP_ERROR" &&
+            // tools/call не повторяем никогда (неидемпотентный инструмент).
+            val retryAllowed = method != "tools/call"
+            val expired = retryAllowed && usedSession != null && e.code == "HTTP_ERROR" &&
                 (msg.contains("HTTP 404") || msg.contains("HTTP 400"))
             if (!expired) throw e
             initMutex.withLock {
-                if (sessionId == failedSession) {
+                if (sessionId == usedSession) {
                     sessionId = null
                     negotiatedVersion = null
                     initResult = null

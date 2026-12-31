@@ -16,6 +16,7 @@ object McpRuntime {
     @Volatile private var loadedRaw: String? = null
     @Volatile private var connectedManager: McpManager? = null
     @Volatile private var lastAttemptAt: Long = 0L
+    @Volatile private var reloadGeneration: Long = 0L
     private val connectMutex = Mutex()
     private val runtimeScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
@@ -27,6 +28,7 @@ object McpRuntime {
         if (managerRef != null && raw == loadedRaw) return
         val old = managerRef
         loadedRaw = raw
+        reloadGeneration++
         val decoded = runCatching { McpConfigCodec.decode(raw) }.getOrNull()
         if (old != null && decoded != null) {
             val toClose = old.reconfigure(decoded)
@@ -66,6 +68,7 @@ object McpRuntime {
         val mgr = manager() ?: return
         connectMutex.withLock {
             if (connectedManager === mgr) return
+            val gen = reloadGeneration
             val now = System.currentTimeMillis()
             if (lastAttemptAt != 0L && now - lastAttemptAt < 20_000L) return
             val enabled = mgr.snapshot().servers.filter { it.enabled }
@@ -88,18 +91,25 @@ object McpRuntime {
                 lastAttemptAt = 0L
                 throw e
             }
+            if (gen != reloadGeneration || managerRef !== mgr) return
             connectedManager = mgr
             lastAttemptAt = 0L
             val failed = mgr.snapshot().servers.filter {
                 it.enabled && it.status != McpServerStatus.READY && it.status != McpServerStatus.CONNECTING
             }
             if (failed.isNotEmpty()) {
+                val failedNames = failed.map { it.name }.toSet()
                 runtimeScope.launch {
-                    for (attempt in 1..3) {
-                        kotlinx.coroutines.delay(30_000L * attempt)
-                        if (managerRef !== mgr) break
+                    var attempt = 0
+                    while (managerRef === mgr && gen == reloadGeneration) {
+                        attempt++
+                        kotlinx.coroutines.delay(
+                            if (attempt <= 3) 30_000L * attempt else 120_000L,
+                        )
+                        if (managerRef !== mgr || gen != reloadGeneration) break
                         val still = mgr.snapshot().servers.filter {
-                            it.enabled && it.status != McpServerStatus.READY &&
+                            it.enabled && it.name in failedNames &&
+                                it.status != McpServerStatus.READY &&
                                 it.status != McpServerStatus.CONNECTING
                         }
                         if (still.isEmpty()) break

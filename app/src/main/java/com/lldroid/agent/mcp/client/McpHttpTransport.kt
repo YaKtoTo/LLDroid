@@ -96,7 +96,11 @@ class McpHttpTransport(
     }
 
     /** Best-effort завершение сессии (HTTP DELETE по Mcp-Session-Id). */
-    suspend fun deleteSession(config: McpServerConfig, sessionId: String) {
+    suspend fun deleteSession(
+        config: McpServerConfig,
+        sessionId: String,
+        protocolVersion: String? = null,
+    ) {
         if (sessionId.isBlank()) return
         try {
             val request = try {
@@ -105,7 +109,7 @@ class McpHttpTransport(
                     method = "DELETE",
                     body = null,
                     sessionId = sessionId,
-                    protocolVersion = null,
+                    protocolVersion = protocolVersion,
                 )
             } catch (e: IllegalArgumentException) {
                 throw McpException("INVALID_CONFIG", "Invalid MCP server URL or headers")
@@ -308,7 +312,7 @@ class McpHttpTransport(
             val byte = source.readByte().toInt() and 0xFF
             sawAny = true
             if (byte == '\r'.code) {
-                if (source.request(1) && (source.buffer[0].toInt() and 0xFF) == '\n'.code) {
+                if (source.buffer.size > 0 && (source.buffer[0].toInt() and 0xFF) == '\n'.code) {
                     source.readByte()
                 }
                 break

@@ -77,14 +77,16 @@ internal object ContextInspector {
                 role == "user" && isFeedbackText(content) -> "message"
                 else -> role
             }
+            val secret = content.startsWith("Secret value:")
+            val display = if (secret) "Secret value: [redacted]" else content
             entries.add(
                 ContextEntry(
                     index = i,
                     role = role,
                     kind = kind,
-                    preview = if (content.startsWith("Secret value:")) "Secret value: [redacted]" else preview(content),
-                    chars = content.length,
-                    tokens = TokenBudget.estimateText(content) + 2,
+                    preview = if (secret) display else preview(display),
+                    chars = display.length,
+                    tokens = TokenBudget.estimateText(display) + 2,
                 ),
             )
         }
@@ -208,6 +210,7 @@ internal object ContextInspector {
             content.startsWith("wait_stable:") ||
             content.startsWith("system(") ||
             content.startsWith("{\"results\"") ||
+            content.startsWith("{\"ok\":") ||
             content.contains("\nUI:\n") && content.startsWith("Current app:") == false
 
     private fun isFeedbackText(content: String): Boolean =

@@ -123,8 +123,8 @@ jobs:
               echo "::error::Cannot derive versionCode from $VERSION_NAME"
               exit 1
             fi
-            if [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ]; then
-              echo "::error::versionCode scheme supports minor 0..99 and patch 0..99, got: $VERSION_NAME"
+            if [ "$MAJOR" -gt 209 ] || [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ]; then
+              echo "::error::versionCode scheme supports major 0..209, minor 0..99, patch 0..99, got: $VERSION_NAME"
               exit 1
             fi
             VERSION_CODE=$((10#$MAJOR * 10000000 + 10#$MINOR * 100000 + 10#$PATCH * 1000))
@@ -155,6 +155,10 @@ jobs:
 
           if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || [ "$VERSION_CODE" -le 900 ]; then
             echo "::error::versionCode must be an integer greater than 900 (0.9.0), got: $VERSION_CODE"
+            exit 1
+          fi
+          if [ "$VERSION_CODE" -gt 2100000000 ]; then
+            echo "::error::versionCode must be <= 2100000000, got: $VERSION_CODE"
             exit 1
           fi
 
@@ -292,7 +296,7 @@ jobs:
           APK_DIR="app/build/outputs/apk/release"
           NOTES_FILE="docs/release/notes/${TAG}.md"
           PRERELEASE_FLAG=""
-          if [[ "$TAG" == v*-* ]]; then
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[.-] ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           if gh release view "$TAG" > /dev/null 2>&1; then

@@ -7,7 +7,7 @@
 - [RUSTORE.md](RUSTORE.md) — метаданные и чеклист RuStore.
 - [RELEASE_NOTES_TEMPLATE.md](RELEASE_NOTES_TEMPLATE.md) — шаблон релизных заметок.
 - [notes/](notes/) — заметки для конкретных тегов `vX.Y.Z.md`.
-- [../legal/PRIVACY_POLICY.ru.md](../legal/PRIVACY_POLICY.ru.md) — черновик политики конфиденциальности.
+- [../legal/PRIVACY_POLICY.ru.md](../legal/PRIVACY_POLICY.ru.md) — политика конфиденциальности (редакция 1.0.0).
 
 Workflow: `.github/workflows/release.yml` (теги `v*` и `workflow_dispatch`).
 Существующий CI: `.github/workflows/ci.yml` (без изменений).

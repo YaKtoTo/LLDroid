@@ -712,10 +712,13 @@ class FileSkillStorage(private val root: File) : SkillStorage {
         val prefix = baseCanonical.path + File.separator
         val out = ArrayList<String>()
         val limit = SkillLimits.MAX_RESOURCES * 4
+        val visited = HashSet<String>()
+        visited.add(baseCanonical.path)
         fun walk(dir: File, relPrefix: String) {
             val children = dir.listFiles()?.sortedBy { it.name } ?: return
             for (child in children) {
                 if (out.size >= limit) return
+                if (isSymlink(child)) continue
                 val canonical = runCatching { child.canonicalFile }.getOrNull() ?: continue
                 val inside = if (System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
                         .contains("win")
@@ -727,6 +730,7 @@ class FileSkillStorage(private val root: File) : SkillStorage {
                 if (!inside) continue
                 val rel = if (relPrefix.isEmpty()) child.name else "$relPrefix/${child.name}"
                 if (child.isDirectory) {
+                    if (!visited.add(canonical.path)) continue
                     walk(canonical, rel)
                 } else if (child.isFile) {
                     val safe = SkillPaths.sanitizeRelative(rel) ?: continue
@@ -841,6 +845,7 @@ class FileSkillStorage(private val root: File) : SkillStorage {
     private fun filesDir(name: String): File? {
         val dir = skillDir(name) ?: return null
         val files = File(dir, SkillParser.FILES_DIR)
+        if (isSymlink(files)) return null
         return if (files.isDirectory) files else null
     }
 }
@@ -1330,7 +1335,8 @@ class SkillsRepository(
                     }
                     importZip(bytes, overwrite)
                 }
-                lowerName.endsWith(".json") -> importJsonManifest(bytes.toString(Charsets.UTF_8), overwrite)
+                lowerName.endsWith(".json") ->
+                    importJsonManifest(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"), overwrite)
                 else -> {
                     val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
                     if (text.startsWith("{") && !lowerName.endsWith(".md")) {
