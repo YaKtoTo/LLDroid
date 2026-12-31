@@ -52,7 +52,8 @@ SECRET_FILE_NAMES = {
 }
 SECRET_FILE_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".b64")
 SECRET_FILE_RE = re.compile(
-    r"\.(jks|keystore|p12|pfx|pem)(\..*)?$|\.(key|b64)\.(bak|old|backup|copy|tmp|save|new)$"
+    r"\.(jks|keystore|p12|pfx|pem)(\..*)?$|\."
+    r"(key|b64)\.(bak|old|orig|backup|copy|tmp|save|new|[0-9]+|gpg|asc)$"
 )
 IGNORED_DIRS = {
     ".git",

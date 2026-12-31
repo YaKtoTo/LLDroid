@@ -129,7 +129,7 @@ internal object ContextCompactor {
         // маленьком окне саммари снова уходит в overflow.
         // Консервативно: ~2 символа на токен для кириллицы/CJK.
         val previousCharBudget = minOf(16_000, maxOf(256, sourceLimitTokens / 2) * 2)
-        val previousSnippet = SecretRedactor.redact(previousText.take(previousCharBudget))
+        val previousSnippet = SecretRedactor.redact(previousText).take(previousCharBudget)
         val chunks = ArrayList<String>()
         var tokens = if (previousSnippet.isBlank()) 0 else TokenBudget.estimateText(previousSnippet) + 2
         var omitted = false

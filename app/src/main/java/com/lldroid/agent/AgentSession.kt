@@ -621,6 +621,7 @@ object AgentSession {
     }
 
     fun finishRun(agentId: Long, result: String) {
+        contextExact = false
         manualCompactRequested = false
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx < 0) {
@@ -657,6 +658,7 @@ object AgentSession {
     /** Завершение с ошибкой: текст ошибки остаётся в чате, очередь не запускается. */
     /** Run завершился, но цель не подтверждена: не выдаём это за успех. */
     fun finishIncomplete(agentId: Long, reason: String) {
+        contextExact = false
         manualCompactRequested = false
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx >= 0) {
@@ -678,6 +680,7 @@ object AgentSession {
     }
 
     fun finishError(agentId: Long, reason: String) {
+        contextExact = false
         manualCompactRequested = false
         val idx = messages.indexOfFirst { it.id == agentId }
         if (idx >= 0) {
@@ -694,6 +697,7 @@ object AgentSession {
     }
 
     fun markStopped(reason: String) {
+        contextExact = false
         manualCompactRequested = false
         val idx = messages.indexOfLast { it.streaming }
         if (idx >= 0) {

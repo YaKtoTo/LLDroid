@@ -269,7 +269,7 @@ internal object ToolProtocol {
                 } else null
             }
             "memory_delete" -> {
-                if (!has("id")) {
+                if (!number("id")) {
                     invalid("missing id", "Pass numeric id from memory_list.")
                 } else null
             }
@@ -284,8 +284,8 @@ internal object ToolProtocol {
                 } else null
             }
             "see_region", "ocr_region" -> {
-                if (!has("x") || !has("y") || !positive("w") || !positive("h")) {
-                    invalid("invalid region", "Pass x, y and positive w/h in screen pixels.")
+                if (!number("x") || !number("y") || !positive("w") || !positive("h")) {
+                    invalid("invalid region", "Pass numeric x, y and positive w/h in screen pixels.")
                 } else null
             }
             "request_permission" -> {
@@ -334,7 +334,7 @@ internal object ToolProtocol {
                 val urlOk = url.isNotBlank() && okhttp3.HttpUrl.Companion.run {
                     url.toHttpUrlOrNull()?.let { parsed ->
                         parsed.scheme in setOf("http", "https") &&
-                            (parsed.scheme != "http" || parsed.host in setOf("localhost", "127.0.0.1", "10.0.2.2"))
+                            (parsed.scheme != "http" || parsed.host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1", "[::1]"))
                     } ?: false
                 }
                 when {
@@ -588,6 +588,7 @@ internal object ToolProtocol {
         val out = JSONObject()
         if (p.has("node")) out.put("node", p.opt("node"))
         if (!skipText && p.optString("text").isNotBlank()) out.put("text", p.optString("text"))
+        if (p.optString("label").isNotBlank()) out.put("label", p.optString("label"))
         if (p.optString("rid").isNotBlank()) out.put("rid", p.optString("rid"))
         if (p.has("x")) out.put("x", p.opt("x"))
         if (p.has("y")) out.put("y", p.opt("y"))

@@ -346,7 +346,7 @@ object McpConfigValidator {
                 val parsed = trimmedUrl.toHttpUrlOrNull()
                 if (parsed == null || (parsed.scheme != "http" && parsed.scheme != "https")) {
                     issues += McpConfigIssue("INVALID_URL", "$path.url", "url must be an absolute http/https URL")
-                } else if (parsed.scheme == "http" && parsed.host !in setOf("localhost", "127.0.0.1", "10.0.2.2")) {
+                } else if (parsed.scheme == "http" && parsed.host !in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1", "[::1]")) {
                     issues += McpConfigIssue(
                         "INVALID_URL",
                         "$path.url",

@@ -255,6 +255,12 @@ object FileTools {
             target.parentFile?.mkdirs()
             if (source.isDirectory) {
                 val sourceRoot = source.canonicalFile
+                val targetRoot = target.canonicalFile
+                if (targetRoot.path == sourceRoot.path ||
+                    targetRoot.path.startsWith(sourceRoot.path + File.separator)
+                ) {
+                    return "ERROR: Cannot copy a directory into itself: $from -> $to"
+                }
                 val visited = HashSet<String>()
                 var files = 0
                 var skipped = 0

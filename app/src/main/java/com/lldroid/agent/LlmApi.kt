@@ -46,6 +46,8 @@ object LlmApi {
         // Общий таймаут на весь вызов: защищает от drip-feed серверов,
         // которые бесконечно шлют заголовки/байты, не закрывая соединение.
         .callTimeout(300, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

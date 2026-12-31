@@ -84,6 +84,7 @@ object ExtensionTools {
                 preserveToken -> existing.authToken
                 else -> null
             },
+            headers = if (preserveToken) existing.headers else emptyMap(),
             enabled = true,
         ) ?: McpServerConfig(
             name = name,

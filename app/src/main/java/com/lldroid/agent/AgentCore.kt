@@ -547,7 +547,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     lastActualPrompt = 0
                     lastRawAtCall = 0
                     lastHadImage = false
-                    usedNow = TokenBudget.estimate(messages, ratio)
+                    usedNow = TokenBudget.estimate(messages, ratio) +
+                        if (pendingImage != null) TokenBudget.IMAGE_TOKENS else 0
                     lastAutoCompactAtTokens = if (manualRequested) Int.MIN_VALUE else usedNow
                     eventSink?.invoke(
                         AgentEvent.Note(
@@ -645,10 +646,11 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             )
                             Log.w("LLDroid", "CONTEXT overflow: provider limit=$parsed")
                         } else {
+                            val suggested = maxOf(1_024, tokensNow * 4 / 5)
                             contextLimitTokens = minOf(
                                 contextLimitTokens,
-                                maxOf(32_000, tokensNow * 4 / 5),
-                            )
+                                maxOf(suggested, contextLimitTokens * 4 / 5),
+                            ).coerceAtLeast(1_024)
                             compactTriggerTokens = TokenBudget.compactTrigger(
                                 contextLimitTokens,
                                 compactOutputReserve,
@@ -859,7 +861,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ),
                         )
                         messages.put(msg("user", preview.toString()))
-                        val sig = "$actionName:$params"
+                        val sig = "$actionName:$params:${batchActions.toString()}"
                         if (sig == lastDryRunSig) dryRunStreak++ else {
                             dryRunStreak = 0
                             lastDryRunSig = sig
@@ -886,6 +888,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             stallRecoveries = 0
                             skippedBatchStreak = 0
                             lastSkippedBatchSig = ""
+                            dryRunStreak = 0
+                            lastDryRunSig = ""
                         }
                         !batchOutcome.third -> {
                             // Все шаги пропущены if_exists: не ошибка, но одинаковый
@@ -945,8 +949,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ),
                         )
                         messages.put(msg("user", preview.toString()))
-                        stallRecoveries++
-                        if (stallRecoveries >= maxStallRecoveries) {
+                        val sig = "$actionName:$params"
+                        if (sig == lastDryRunSig) dryRunStreak++ else {
+                            dryRunStreak = 0
+                            lastDryRunSig = sig
+                        }
+                        if (dryRunStreak >= maxStallRecoveries - 1) {
                             val fail = INCOMPLETE_PREFIX + AppText.t(
                                 "Модель повторяет только предпросмотр — задача остановлена.",
                             )
@@ -3071,7 +3079,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             val limit = if (content.startsWith("<conversation-checkpoint>")) 16_000 else 2_000
             val safeContent = when {
                 content.startsWith("Secret value:") -> "Secret value: [redacted]"
-                else -> SecretRedactor.redact(content.take(limit))
+                else -> SecretRedactor.redact(content).take(limit)
             }
             val chunk = "${m.optString("role")}: $safeContent\n\n"
             val cost = TokenBudget.estimateText(chunk) + 1

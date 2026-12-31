@@ -413,7 +413,11 @@ fun V4McpScreen(onBack: () -> Unit) {
                             displayName = displayName.trim().ifBlank { cleanName },
                             authToken = token.trim().ifBlank { null },
                             enabled = initial?.enabled ?: true,
-                            headers = initial?.headers ?: emptyMap(),
+                            headers = if (initial != null && initial.url == cleanUrl) {
+                                initial.headers
+                            } else {
+                                emptyMap()
+                            },
                             allowedTools = initial?.allowedTools ?: emptyList(),
                             timeoutMs = initial?.timeoutMs ?: McpServerConfig.DEFAULT_TIMEOUT_MS,
                             maxRetries = initial?.maxRetries ?: McpServerConfig.DEFAULT_MAX_RETRIES,

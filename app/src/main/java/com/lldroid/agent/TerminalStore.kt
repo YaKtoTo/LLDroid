@@ -44,7 +44,7 @@ class TerminalSession(
 
     @Synchronized
     fun append(chunk: CharSequence) {
-        buffer.append(chunk)
+        buffer.append(SecretRedactor.redact(chunk.toString()))
         val now = System.currentTimeMillis()
         if (now - lastUiUpdate >= 80L) {
             lastUiUpdate = now
@@ -123,7 +123,12 @@ object TerminalStore {
         backend: String,
     ): TerminalSession {
         val id = "term-${System.currentTimeMillis().toString(36)}-${seq.incrementAndGet()}"
-        val session = TerminalSession(id, title, command, backend)
+        val session = TerminalSession(
+            id,
+            SecretRedactor.redact(title).take(80),
+            SecretRedactor.redact(command),
+            backend,
+        )
         session.onFinished = {
             val snapshot = session
             scope.launch { persist(snapshot) }
@@ -170,7 +175,7 @@ object TerminalStore {
             session.exitCode?.let { meta.put("exitCode", it) }
             File(dir, "${session.id}.json").writeText(meta.toString(2), Charsets.UTF_8)
             File(dir, "${session.id}.log").writeText(
-                session.text.take(MAX_LOG_CHARS),
+                SecretRedactor.redact(session.text).take(MAX_LOG_CHARS),
                 Charsets.UTF_8,
             )
             prune(dir)

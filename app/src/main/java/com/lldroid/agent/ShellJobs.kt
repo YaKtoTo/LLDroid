@@ -188,7 +188,7 @@ object ShellJobs {
         }
         return JobInfo(
             id = job.id,
-            command = job.command,
+            command = SecretRedactor.redact(job.command),
             backend = job.backend,
             logPath = job.logFile.absolutePath,
             startedAt = job.startedAt,

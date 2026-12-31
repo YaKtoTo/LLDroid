@@ -118,25 +118,27 @@ internal object ContextInspector {
     ): ContextOverview {
         val entries = ArrayList<ContextEntry>()
         var idx = 0
+        val sysDisplay = SecretRedactor.redact(systemPrompt)
         entries.add(
             ContextEntry(
                 index = idx++,
                 role = "system",
                 kind = "system",
-                preview = preview(systemPrompt),
-                chars = systemPrompt.length,
-                tokens = TokenBudget.estimateText(systemPrompt) + 2,
+                preview = preview(sysDisplay),
+                chars = sysDisplay.length,
+                tokens = TokenBudget.estimateText(sysDisplay) + 2,
             ),
         )
         if (memoryBlock.isNotBlank()) {
+            val memDisplay = SecretRedactor.redact(memoryBlock)
             entries.add(
                 ContextEntry(
                     index = idx++,
                     role = "system",
                     kind = "memory",
-                    preview = preview(memoryBlock),
-                    chars = memoryBlock.length,
-                    tokens = TokenBudget.estimateText(memoryBlock) + 2,
+                    preview = preview(memDisplay),
+                    chars = memDisplay.length,
+                    tokens = TokenBudget.estimateText(memDisplay) + 2,
                 ),
             )
         }
@@ -172,14 +174,15 @@ internal object ContextInspector {
                 turn.role == "user" -> "history_user"
                 else -> "history_assistant"
             }
+            val turnDisplay = SecretRedactor.redact(turn.text)
             entries.add(
                 ContextEntry(
                     index = idx++,
                     role = turn.role,
                     kind = kind,
-                    preview = preview(turn.text),
-                    chars = turn.text.length,
-                    tokens = TokenBudget.estimateText(turn.text) + 2,
+                    preview = preview(turnDisplay),
+                    chars = turnDisplay.length,
+                    tokens = TokenBudget.estimateText(turnDisplay) + 2,
                 ),
             )
         }
