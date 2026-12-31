@@ -65,7 +65,7 @@ class McpHttpTransport(
         expectedId: Long? = null,
         onNotification: ((JSONObject) -> Unit)? = null,
     ): McpPostOutcome {
-        val retryAllowed = isRetryableMethod(body.optString("method", ""))
+        val retryAllowed = isRetryableMethod(body.strSafe("method", ""))
         var attempt = 0
         while (true) {
             try {
@@ -96,7 +96,11 @@ class McpHttpTransport(
     }
 
     /** Best-effort завершение сессии (HTTP DELETE по Mcp-Session-Id). */
-    suspend fun deleteSession(config: McpServerConfig, sessionId: String) {
+    suspend fun deleteSession(
+        config: McpServerConfig,
+        sessionId: String,
+        protocolVersion: String? = null,
+    ) {
         if (sessionId.isBlank()) return
         try {
             val request = try {
@@ -105,7 +109,7 @@ class McpHttpTransport(
                     method = "DELETE",
                     body = null,
                     sessionId = sessionId,
-                    protocolVersion = null,
+                    protocolVersion = protocolVersion,
                 )
             } catch (e: IllegalArgumentException) {
                 throw McpException("INVALID_CONFIG", "Invalid MCP server URL or headers")
@@ -143,7 +147,7 @@ class McpHttpTransport(
         } catch (e: IllegalArgumentException) {
             throw McpException("INVALID_CONFIG", "Invalid MCP server URL or headers")
         }
-        val allowConnectionRetry = isRetryableMethod(body.optString("method", ""))
+        val allowConnectionRetry = isRetryableMethod(body.strSafe("method", ""))
         val client = clientFor(config, allowConnectionRetry)
         return execute(client, request) { response ->
             val responseSession = response.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() } ?: sessionId
@@ -236,6 +240,7 @@ class McpHttpTransport(
     ): JSONObject? {
         val body = response.body
             ?: throw McpException("INVALID_RESPONSE", "SSE response has no body", retryable = true)
+        if (expectedId == null) return null
         val source = body.source()
         var found: JSONObject? = null
         val parser = McpSseParser { event ->
@@ -272,8 +277,9 @@ class McpHttpTransport(
             }
         }
         var totalBytes = 0
+        val lineState = SseLineState()
         while (found == null) {
-            val line = readSseLine(source, MAX_SSE_LINE_BYTES)
+            val line = readSseLine(source, MAX_SSE_LINE_BYTES, lineState)
             if (line == null) {
                 break
             }
@@ -296,7 +302,17 @@ class McpHttpTransport(
         )
     }
 
-    private fun readSseLine(source: BufferedSource, maxBytes: Int): String? {
+    private class SseLineState {
+        var skipLf: Boolean = false
+    }
+
+    private fun readSseLine(source: BufferedSource, maxBytes: Int, state: SseLineState): String? {
+        if (state.skipLf) {
+            state.skipLf = false
+            if (source.request(1) && (source.buffer[0].toInt() and 0xFF) == '\n'.code) {
+                source.readByte()
+            }
+        }
         val out = ByteArrayOutputStream()
         var sawAny = false
         while (true) {
@@ -306,6 +322,10 @@ class McpHttpTransport(
             }
             val byte = source.readByte().toInt() and 0xFF
             sawAny = true
+            if (byte == '\r'.code) {
+                state.skipLf = true
+                break
+            }
             if (byte == '\n'.code) break
             if (out.size() >= maxBytes) {
                 throw McpException(

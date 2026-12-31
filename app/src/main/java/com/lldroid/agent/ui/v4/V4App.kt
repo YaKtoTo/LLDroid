@@ -8,7 +8,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +39,8 @@ enum class V4Screen {
     API,
     WEBSEARCH,
     MEMORY,
+    MCP,
+    SKILLS,
     CONNECTOR,
     SHELL,
     APPEARANCE,
@@ -92,6 +101,8 @@ fun V4App(onEnableAccessibility: () -> Unit) {
 
     BackHandler(enabled = stack.isNotEmpty()) { pop() }
 
+    val travel = with(LocalDensity.current) { 32.dp.roundToPx() }
+    val axis = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val current = stack.lastOrNull() ?: V4Screen.CHAT
     Box(
         modifier = Modifier
@@ -100,23 +111,24 @@ fun V4App(onEnableAccessibility: () -> Unit) {
     ) {
         AnimatedContent(
             targetState = current,
+            modifier = Modifier.fillMaxSize(),
             transitionSpec = {
                 if (reduced) {
                     EnterTransition.None togetherWith ExitTransition.None
+                } else if (initialState == V4Screen.CHAT) {
+                    // The sheet is already sliding down. Keep its parent stationary.
+                    val enter = slideInVertically(tween(285, easing = V4Ease)) { travel } +
+                        fadeIn(tween(190, delayMillis = 65))
+                    enter togetherWith fadeOut(tween(155))
+                } else if (targetState == V4Screen.CHAT) {
+                    val exit = slideOutVertically(tween(210)) { travel } + fadeOut(tween(145))
+                    fadeIn(tween(205, delayMillis = 45)) togetherWith exit
                 } else {
-                    val forward = direction >= 0
-                    val enter = (
-                        if (forward) {
-                            slideInHorizontally(
-                                animationSpec = tween(280, easing = V4Ease),
-                            ) { height -> height / 3 }
-                        } else {
-                            slideInHorizontally(
-                                animationSpec = tween(280, easing = V4Ease),
-                            ) { height -> -height / 4 }
-                        }
-                        ) + fadeIn(tween(220, easing = V4Ease))
-                    val exit = fadeOut(tween(160, easing = V4Ease))
+                    val offset = travel * axis * direction
+                    val enter = slideInHorizontally(tween(285, easing = V4Ease)) { offset } +
+                        fadeIn(tween(195, delayMillis = 65))
+                    val exit = slideOutHorizontally(tween(200, easing = V4Ease)) { -offset / 2 } +
+                        fadeOut(tween(125))
                     enter togetherWith exit
                 }
             },
@@ -127,6 +139,8 @@ fun V4App(onEnableAccessibility: () -> Unit) {
                     onChats = { push(V4Screen.CHATS) },
                     onSettings = { push(V4Screen.SETTINGS) },
                     onMemory = { push(V4Screen.MEMORY) },
+                    onMcp = { push(V4Screen.MCP) },
+                    onSkills = { push(V4Screen.SKILLS) },
                     onEnableAccessibility = onEnableAccessibility,
                 )
                 V4Screen.CHATS -> V4ChatsScreen(
@@ -141,6 +155,8 @@ fun V4App(onEnableAccessibility: () -> Unit) {
                 V4Screen.API -> V4ApiScreen(onBack = { pop() })
                 V4Screen.WEBSEARCH -> V4WebSearchScreen(onBack = { pop() })
                 V4Screen.MEMORY -> V4MemoryScreen(onBack = { pop() })
+                V4Screen.MCP -> V4McpScreen(onBack = { pop() })
+                V4Screen.SKILLS -> V4SkillsScreen(onBack = { pop() })
                 V4Screen.CONNECTOR -> V4ConnectorScreen(onBack = { pop() })
                 V4Screen.SHELL -> V4ShellRightsScreen(onBack = { pop() })
                 V4Screen.APPEARANCE -> V4AppearanceScreen(onBack = { pop() })

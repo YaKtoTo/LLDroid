@@ -6,14 +6,13 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
 
 ## 0. Ветка и версия
 
-- [ ] Работа ведётся в релизной ветке (`feat/1.0.0-release`), `master` содержит
+- [ ] Работа ведётся в релизной ветке (`feat/1.0.0-final`), `master` содержит
       только последний выпущенный релиз (см. AGENTS.md).
 - [ ] Version freeze: все P0-задачи закрыты или осознанно перенесены в 1.0.x с
       записью в `docs/TODO.md`/`docs/STATUS.md`.
-- [ ] **Перед финальным релизом** обновить значения по умолчанию в
-      `app/build.gradle.kts`: `versionCode = 10000`, `versionName = "1.0.0"`
-      (сейчас там `16` / `0.8.5`, чтобы не выпустить 1.0.0 раньше времени).
-      Workflow дополнительно переопределяет версию из тега `vX.Y.Z`.
+- [ ] Проверить, что значения по умолчанию в `app/build.gradle.kts` —
+      `versionCode = 10000000`, `versionName = "1.0.0"`. Workflow дополнительно
+      переопределяет версию из тега `vX.Y.Z`.
 - [ ] Проверить, что `docs/STATUS.md`, `docs/TODO.md`, README/README.ru отражают
       фактическое состояние релиза и известные ограничения.
 
@@ -54,9 +53,11 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
       `apksigner verify` подтвердил подпись, `aapt2` — версию, `legal/assets` —
       содержимое; артефакт `lldroid-release-apk` и `.sha256` скачаны.
 - [ ] Проверить, что в артефакте есть `assets/legal/*`, `assets/tessdata/*`,
-      `lib/*/libqemu-user.so` и все ABI (arm64-v8a, armeabi-v7a, x86, x86_64).
+      все ABI (arm64-v8a, armeabi-v7a, x86, x86_64) и `libqemu-user.so` для
+      `arm64-v8a`/`x86_64`.
 - [ ] Подготовить `docs/release/notes/vX.Y.Z.md` из шаблона
-      `docs/release/RELEASE_NOTES_TEMPLATE.md` (или принять auto-generated notes).
+      `docs/release/RELEASE_NOTES_TEMPLATE.md` (English first, затем `## Русский`;
+      auto-generated notes не заменяют обязательные двуязычные заметки).
 - [ ] GitHub Release создан на тег, приложены APK и `.sha256`; для RC стоит
       флаг prerelease.
 - [ ] Установить APK из GitHub Release на чистое устройство (Android 10+),
@@ -65,12 +66,12 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
 
 ## 4. F-Droid (*)
 
-- [ ] Обновлены `fastlane/metadata/android/{ru-RU,en-US}/changelogs/10000.txt`,
+- [ ] Обновлены `fastlane/metadata/android/{ru-RU,en-US}/changelogs/10000000.txt`,
       описания, иконка и скриншоты.
-- [ ] Версия по умолчанию в `app/build.gradle.kts` = `1.0.0` / `10000`; тег
+- [ ] Версия по умолчанию в `app/build.gradle.kts` = `1.0.0` / `10000000`; тег
       `v1.0.0` указывает на релизный коммит.
 - [ ] Сделан MR в `fdroiddata` по шаблону `docs/release/FDROID.md`
-      (`AntiFeatures: NonFreeNet`, `Builds` с `gradle: assembleRelease`,
+      (`AntiFeatures: NonFreeNet`, `Builds` с `gradle: - yes`, полный commit SHA,
       output `app-release-unsigned.apk`).
 - [ ] Проверена воспроизводимая сборка по `docs/release/FDROID.md` (или
       зафиксированы отличия и причина).
@@ -79,7 +80,7 @@ workflow, R8, F-Droid/RuStore-метаданные, privacy policy) уже ле�
 
 ## 5. RuStore (*)
 
-- [ ] Опубликована privacy policy по HTTPS-URL; заполнены e-mail оператора и
+- [ ] Опубликована privacy policy по HTTPS-URL; указаны контакт (GitHub Issues) и
       дата вступления в силу (`docs/legal/PRIVACY_POLICY.ru.md`).
 - [ ] Заполнена карточка по `docs/release/RUSTORE.md` (описание, категория,
       рейтинг, иконка, скриншоты, политика, сведения о данных).

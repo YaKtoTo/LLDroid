@@ -53,13 +53,13 @@ object SecretRedactor {
         "(?iu)$LEFT($STRONG_LABELS)$RIGHT\\s+($VALUE_WITH_DIGIT)",
     )
     private val WEAK_DELIMITED = Regex(
-        "(?iu)$LEFT(code|код)$RIGHT(\\s*(?:is|это|[:=—–-])\\s*)($VALUE)",
+        "(?iu)$LEFT(code|код)$RIGHT(\\s*(?:is|это|[:=—–-])\\s*)($VALUE_WITH_DIGIT)",
     )
     private val WEAK_SPACE_DIGIT = Regex(
         "(?iu)$LEFT(code|код)$RIGHT\\s+($VALUE_WITH_DIGIT)",
     )
     private val REVERSE_CODE = Regex(
-        "(?iu)$LEFT([A-Za-z0-9]{4,8})(?:\\s*[—–-]\\s*|\\s+)" +
+        "(?iu)$LEFT(?=[A-Za-z0-9]*\\d)([A-Za-z0-9]{4,8})(?:\\s*[—–-]\\s*|\\s+)" +
             "(?:(?:is|это)\\s+)?(?:(?:your|ваш[ае]?)\\s+)?" +
             "(?:(?:verification|confirmation|auth(?:entication)?|sms|security|one[- ]time)\\s+)?" +
             "(?:code|код)(?:\\s+подтверждения)?$RIGHT",

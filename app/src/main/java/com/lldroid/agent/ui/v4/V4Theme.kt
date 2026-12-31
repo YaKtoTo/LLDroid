@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -66,6 +67,13 @@ import androidx.compose.ui.unit.sp
  * акцентом, матовым стеклом на плавающих слоях и концентричными радиусами.
  */
 
+data class V4AccentColors(
+    val primary: Color,
+    val onPrimary: Color,
+    val bubbleBg: Color,
+    val bubbleText: Color,
+)
+
 enum class V4Accent(
     val id: String,
     val label: String,
@@ -74,6 +82,14 @@ enum class V4Accent(
     val bubbleBg: Color,
     val bubbleText: Color,
 ) {
+    AUTO(
+        id = "auto",
+        label = "Auto",
+        primary = Color(0xFFADC6FF),
+        onPrimary = Color(0xFF0B2F63),
+        bubbleBg = Color(0xFF1E3557),
+        bubbleText = Color(0xFFE3ECFF),
+    ),
     BLUE(
         id = "blue",
         label = "Blue",
@@ -108,8 +124,10 @@ enum class V4Accent(
     ),
     ;
 
+    fun colors(): V4AccentColors = V4AccentColors(primary, onPrimary, bubbleBg, bubbleText)
+
     companion object {
-        fun fromId(id: String?): V4Accent = entries.firstOrNull { it.id == id } ?: BLUE
+        fun fromId(id: String?): V4Accent = entries.firstOrNull { it.id == id } ?: AUTO
     }
 }
 
@@ -117,22 +135,48 @@ enum class V4Accent(
 object V4Appearance {
     private const val PREFS_NAME = "lldroid_v4_ui"
     private const val KEY_ACCENT = "accent"
+    private const val KEY_ACCENT_MIGRATED = "accent_migrated"
+    private const val KEY_LIQUID_GLASS = "liquid_glass"
     private var prefs: SharedPreferences? = null
 
-    var accent by mutableStateOf(V4Accent.BLUE)
+    var accent by mutableStateOf(V4Accent.AUTO)
+        private set
+
+    var liquidGlassEnabled by mutableStateOf(true)
         private set
 
     fun init(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
-        accent = V4Accent.fromId(p.getString(KEY_ACCENT, V4Accent.BLUE.id))
+        // На Android 12–12L (API 31–32) нет AGSL и fallback — полноэкранный blur;
+        // по умолчанию там стекло выключено, на API 33+ включено.
+        liquidGlassEnabled = p.getBoolean(KEY_LIQUID_GLASS, Build.VERSION.SDK_INT >= 33)
+        val stored = p.getString(KEY_ACCENT, null)
+        val migrated = p.getBoolean(KEY_ACCENT_MIGRATED, false)
+        // Одноразовая миграция старого дефолта "blue" на Auto.
+        accent = when {
+            stored == null -> V4Accent.AUTO
+            !migrated && stored == V4Accent.BLUE.id -> V4Accent.AUTO
+            else -> V4Accent.fromId(stored)
+        }
+        if (!migrated || stored != accent.id) {
+            p.edit().putString(KEY_ACCENT, accent.id).putBoolean(KEY_ACCENT_MIGRATED, true).apply()
+        }
     }
 
     fun select(value: V4Accent) {
         accent = value
         try {
             prefs?.edit()?.putString(KEY_ACCENT, value.id)?.apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setLiquidGlass(enabled: Boolean) {
+        liquidGlassEnabled = enabled
+        try {
+            prefs?.edit()?.putBoolean(KEY_LIQUID_GLASS, enabled)?.apply()
         } catch (_: Exception) {
         }
     }
@@ -156,7 +200,7 @@ object V4Colors {
     val OnError = Color(0xFF3B1210)
 }
 
-val LocalV4Accent = compositionLocalOf { V4Accent.BLUE }
+val LocalV4Accent = compositionLocalOf { V4Accent.AUTO.colors() }
 val LocalV4ReducedMotion = compositionLocalOf { false }
 
 val V4Ease = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
@@ -323,8 +367,27 @@ private fun readReducedMotion(context: Context): Boolean = try {
 
 @Composable
 fun V4Theme(content: @Composable () -> Unit) {
-    val accent = V4Appearance.accent
+    val selectedAccent = V4Appearance.accent
+    val context = LocalContext.current
     val reduced = rememberReducedMotion()
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val dynamicScheme = remember(selectedAccent, context, configuration) {
+        if (selectedAccent == V4Accent.AUTO && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { dynamicDarkColorScheme(context) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val accent = if (dynamicScheme != null) {
+        V4AccentColors(
+            primary = dynamicScheme.primary,
+            onPrimary = dynamicScheme.onPrimary,
+            bubbleBg = dynamicScheme.primaryContainer,
+            bubbleText = dynamicScheme.onPrimaryContainer,
+        )
+    } else {
+        selectedAccent.colors()
+    }
     val scheme = darkColorScheme(
         primary = accent.primary,
         onPrimary = accent.onPrimary,
@@ -415,7 +478,18 @@ internal class V4GlassSlot {
     var edgeBandPx: Float = 0f
     var blurPx: Float = 0f
     var recorded: Boolean = false
+    var effectKey: V4GlassEffectKey? = null
+    var chainShader: Any? = null
+    var chainBlur: Float = -1f
 }
+
+internal data class V4GlassEffectKey(
+    val size: IntSize,
+    val margin: Float,
+    val radius: Float,
+    val band: Float,
+    val blur: Float,
+)
 
 class V4Backdrop internal constructor(
     internal val layer: GraphicsLayer,
@@ -424,6 +498,7 @@ class V4Backdrop internal constructor(
     internal var positionInRoot: Offset = Offset.Zero
     internal val slots = ArrayList<V4GlassSlot>()
     internal var revision by mutableIntStateOf(0)
+    internal var fallbackReady = false
 }
 
 val LocalV4Backdrop = compositionLocalOf<V4Backdrop?> { null }
@@ -451,6 +526,12 @@ fun rememberV4Backdrop(): V4Backdrop {
 fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
     val density = LocalDensity.current
     val blurPx = with(density) { 12.dp.toPx() }
+    val fallbackEffect = remember(blurPx) { BlurEffect(blurPx, blurPx, TileMode.Clamp) }
+    val glassEnabled = V4Appearance.liquidGlassEnabled
+    if (!glassEnabled) {
+        backdrop.fallbackReady = false
+        return this
+    }
     return this
         .onGloballyPositioned { coords ->
             backdrop.positionInRoot = coords.positionInRoot()
@@ -459,6 +540,11 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
             if (Build.VERSION.SDK_INT >= 31) {
                 @Suppress("UNUSED_VARIABLE")
                 val revision = backdrop.revision
+                if (backdrop.slots.isEmpty()) {
+                    backdrop.fallbackReady = false
+                    drawContent()
+                    return@drawWithContent
+                }
                 val width = size.width.toInt().coerceAtLeast(1)
                 val height = size.height.toInt().coerceAtLeast(1)
                 try {
@@ -481,20 +567,41 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                                 val margin = slot.marginPx
                                 val lw = (sw + margin * 2f).toInt().coerceAtLeast(1)
                                 val lh = (sh + margin * 2f).toInt().coerceAtLeast(1)
-                                shader.setFloatUniform("resolution", lw.toFloat(), lh.toFloat())
-                                shader.setFloatUniform("elementOrigin", margin, margin)
-                                shader.setFloatUniform("elementSize", sw.toFloat(), sh.toFloat())
-                                shader.setFloatUniform("cornerRadius", slot.radiusPx)
                                 // Фаска не должна перекрывать весь элемент: для
                                 // капсулы берём ~30% её меньшей стороны.
                                 val band = minOf(
                                     slot.edgeBandPx,
                                     minOf(sw.toFloat(), sh.toFloat()) * 0.30f,
                                 )
-                                shader.setFloatUniform("edgeBand", band)
-                                shader.setFloatUniform("refraction", 0.44f)
-                                shader.setFloatUniform("chromatic", 0.6f)
-                                shader.setFloatUniform("rimStrength", 0.08f)
+                                val key = V4GlassEffectKey(
+                                    slot.size, margin, slot.radiusPx, band, slot.blurPx,
+                                )
+                                // Uniforms обновляем при смене геометрии, но нативную
+                                // цепочку RenderEffect пересоздаём только при смене blur/shader.
+                                if (slot.effectKey != key) {
+                                    shader.setFloatUniform("resolution", lw.toFloat(), lh.toFloat())
+                                    shader.setFloatUniform("elementOrigin", margin, margin)
+                                    shader.setFloatUniform("elementSize", sw.toFloat(), sh.toFloat())
+                                    shader.setFloatUniform("cornerRadius", slot.radiusPx)
+                                    shader.setFloatUniform("edgeBand", band)
+                                    shader.setFloatUniform("refraction", 0.44f)
+                                    shader.setFloatUniform("chromatic", 0.6f)
+                                    shader.setFloatUniform("rimStrength", 0.08f)
+                                    slot.effectKey = key
+                                }
+                                if (slot.chainShader !== shader || slot.chainBlur != slot.blurPx) {
+                                    val lensEffect = RenderEffect.createRuntimeShaderEffect(
+                                        shader, "content",
+                                    )
+                                    val blurEffect = RenderEffect.createBlurEffect(
+                                        slot.blurPx, slot.blurPx, Shader.TileMode.CLAMP,
+                                    )
+                                    layer.renderEffect = RenderEffect
+                                        .createChainEffect(blurEffect, lensEffect)
+                                        .asComposeRenderEffect()
+                                    slot.chainShader = shader
+                                    slot.chainBlur = slot.blurPx
+                                }
                                 layer.record(IntSize(lw, lh)) {
                                     translate(
                                         left = backdrop.positionInRoot.x + margin -
@@ -502,36 +609,32 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                                         top = backdrop.positionInRoot.y + margin -
                                             slot.position.y,
                                     ) {
-                                        this@drawWithContent.drawContent()
+                                        // Переиспользуем уже записанный фон, не обходим
+                                        // заново всё дерево сообщений для каждой линзы.
+                                        drawLayer(backdrop.layer)
                                     }
                                 }
-                                // Сначала линза-шейдер, затем гладкое GPU-размытие:
-                                // сумма 13 сдвинутых копий давала грязные «двойники».
-                                val lensEffect = RenderEffect.createRuntimeShaderEffect(
-                                    shader,
-                                    "content",
-                                )
-                                val blurEffect = RenderEffect.createBlurEffect(
-                                    slot.blurPx,
-                                    slot.blurPx,
-                                    Shader.TileMode.CLAMP,
-                                )
-                                layer.renderEffect = RenderEffect
-                                    .createChainEffect(blurEffect, lensEffect)
-                                    .asComposeRenderEffect()
                                 slot.recorded = true
                             } catch (_: Throwable) {
                                 slot.recorded = false
                             }
                         }
                     }
-                    backdrop.blurredLayer.renderEffect =
-                        BlurEffect(blurPx, blurPx, TileMode.Clamp)
-                    backdrop.blurredLayer.record(IntSize(width, height)) {
-                        this@drawWithContent.drawContent()
+                    // Полноэкранный blur нужен только для реально используемого fallback.
+                    backdrop.fallbackReady = false
+                    if (Build.VERSION.SDK_INT < 33 &&
+                        backdrop.slots.any { !it.recorded && it.size.width > 0 && it.size.height > 0 }
+                    ) {
+                        backdrop.blurredLayer.renderEffect = fallbackEffect
+                        backdrop.blurredLayer.record(IntSize(width, height)) {
+                            drawLayer(backdrop.layer)
+                        }
+                        backdrop.fallbackReady = true
                     }
                     drawLayer(backdrop.layer)
                 } catch (_: Throwable) {
+                    backdrop.fallbackReady = false
+                    backdrop.slots.forEach { it.recorded = false }
                     drawContent()
                 }
             } else {
@@ -561,6 +664,9 @@ half4 main(float2 fragCoord) {
     float2 halfSize = elementSize * 0.5;
     float2 q = abs(fragCoord - center) - (halfSize - float2(cornerRadius, cornerRadius));
     float sdf = length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - cornerRadius;
+    // За пределами скруглённого прямоугольника слой прозрачный: не тратим
+    // выборки content и расчёт бликов на поля вокруг стекла.
+    if (sdf > 0.0) return half4(0.0);
     float inside = max(-sdf, 0.0);
     float bevel = edgeBand;
     float t = clamp(inside / bevel, 0.0, 1.0);
@@ -590,13 +696,14 @@ half4 main(float2 fragCoord) {
     // RenderEffect, поэтому нет 13-точечных «призраков» букв.
     half4 base = content.eval(clamped);
     float fringe = clamp(slope * slope * slope, 0.0, 1.0) * 0.65;
-    half4 cr = content.eval(clamp(clamped + n * chromatic, float2(0.0, 0.0), resolution));
-    half4 cb = content.eval(clamp(clamped - n * chromatic, float2(0.0, 0.0), resolution));
-    float3 rgb = float3(
-        mix(float(base.r), float(cr.r), fringe),
-        float(base.g),
-        mix(float(base.b), float(cb.b), fringe)
-    );
+    float3 rgb = float3(base.rgb);
+    // В центре линзы fringe == 0: дополнительные выборки нужны только на фаске.
+    if (fringe > 0.0) {
+        half4 cr = content.eval(clamp(clamped + n * chromatic, float2(0.0, 0.0), resolution));
+        half4 cb = content.eval(clamp(clamped - n * chromatic, float2(0.0, 0.0), resolution));
+        rgb.r = mix(rgb.r, float(cr.r), fringe);
+        rgb.b = mix(rgb.b, float(cb.b), fringe);
+    }
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     rgb = mix(float3(luma, luma, luma), rgb, 1.05);
 
@@ -627,13 +734,20 @@ fun Modifier.v4Glass(
 ): Modifier {
     val accent = LocalV4Accent.current
     val backdrop = LocalV4Backdrop.current
+    val glassEnabled = V4Appearance.liquidGlassEnabled
     val shape = RoundedCornerShape(radius)
     var position by remember { mutableStateOf(Offset.Zero) }
     val gfx = LocalGraphicsContext.current
     val slot = remember { V4GlassSlot() }
-    val glassLayer = remember(gfx) { gfx.createGraphicsLayer() }
-    val lensShader: Any? = remember {
-        if (Build.VERSION.SDK_INT >= 33) {
+    val glassLayer = remember(gfx, backdrop, glassEnabled) {
+        if (glassEnabled && backdrop != null && Build.VERSION.SDK_INT >= 33) {
+            gfx.createGraphicsLayer()
+        } else {
+            null
+        }
+    }
+    val lensShader: Any? = remember(glassLayer, glassEnabled) {
+        if (glassEnabled && glassLayer != null && Build.VERSION.SDK_INT >= 33) {
             runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull()
         } else {
             null
@@ -641,12 +755,12 @@ fun Modifier.v4Glass(
     }
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val marginPx = with(density) { 48.dp.toPx() }
+    val marginPx = with(density) { 20.dp.toPx() }
     val edgeBandPx = with(density) { 24.dp.toPx() }
     val radiusPx = with(density) { radius.toPx() }
     val blurPx = with(density) { 3.dp.toPx() }
     val bd = backdrop
-    DisposableEffect(gfx, glassLayer, bd) {
+    DisposableEffect(gfx, glassLayer, bd, glassEnabled) {
         slot.layer = glassLayer
         slot.shader = lensShader
         slot.density = density
@@ -655,18 +769,26 @@ fun Modifier.v4Glass(
         slot.marginPx = marginPx
         slot.edgeBandPx = edgeBandPx
         slot.blurPx = blurPx
-        bd?.slots?.add(slot)
-        if (bd != null) bd.revision = bd.revision + 1
-        onDispose {
-            bd?.slots?.remove(slot)
+        if (glassEnabled) {
+            bd?.slots?.add(slot)
             if (bd != null) bd.revision = bd.revision + 1
+        }
+        onDispose {
+            if (glassEnabled) {
+                bd?.slots?.remove(slot)
+                if (bd != null) bd.revision = bd.revision + 1
+            }
             slot.recorded = false
+            slot.effectKey = null
+            slot.chainShader = null
+            slot.chainBlur = -1f
             slot.layer = null
-            gfx.releaseGraphicsLayer(glassLayer)
+            if (glassLayer != null) gfx.releaseGraphicsLayer(glassLayer)
         }
     }
     return this
         .onGloballyPositioned { coords ->
+            if (!glassEnabled) return@onGloballyPositioned
             val newPosition = coords.positionInRoot()
             val moved = newPosition != slot.position || coords.size != slot.size
             position = newPosition
@@ -687,14 +809,14 @@ fun Modifier.v4Glass(
         .drawBehind {
             val corner = CornerRadius(radiusPx, radiusPx)
             var liquid = false
-            if (backdrop != null && Build.VERSION.SDK_INT >= 31) {
+            if (glassEnabled && backdrop != null && Build.VERSION.SDK_INT >= 31) {
                 try {
-                    if (slot.recorded && Build.VERSION.SDK_INT >= 33) {
+                    if (slot.recorded && glassLayer != null && Build.VERSION.SDK_INT >= 33) {
                         translate(left = -marginPx, top = -marginPx) {
                             drawLayer(glassLayer)
                         }
                         liquid = true
-                    } else if (backdrop.layer.size.width > 0 && slot.size.width > 0) {
+                    } else if (backdrop.fallbackReady && slot.size.width > 0) {
                         translate(
                             left = backdrop.positionInRoot.x - position.x,
                             top = backdrop.positionInRoot.y - position.y,

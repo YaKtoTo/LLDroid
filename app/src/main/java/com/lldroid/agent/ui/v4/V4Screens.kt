@@ -1,5 +1,6 @@
 package com.lldroid.agent.ui.v4
 
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -29,17 +30,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -145,10 +147,17 @@ fun V4SettingsScreen(
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    var memoryCount by remember(tick) { mutableIntStateOf(0) }
+    var memoryCount by remember { mutableIntStateOf(-1) }
+    var mcpCount by remember { mutableIntStateOf(-1) }
+    var skillCount by remember { mutableIntStateOf(-1) }
     LaunchedEffect(tick) {
         MemoryStore.init(ctx)
-        memoryCount = MemoryStore.all().size
+        val counts = withContext(Dispatchers.IO) {
+            Triple(MemoryStore.all().size, v4McpServerCount(), v4SkillCount(ctx))
+        }
+        memoryCount = counts.first
+        mcpCount = counts.second
+        skillCount = counts.third
     }
     val serviceReady = remember(tick) { LldroidAccessibilityService.instance != null }
     val provider = SettingsManager.activeProvider()
@@ -210,14 +219,18 @@ fun V4SettingsScreen(
                     V4Row(
                         icon = V4Icons.Layers,
                         title = AppText.t("Память"),
-                        subtitle = v4CountLabel(
-                            memoryCount,
-                            ruOne = "факт",
-                            ruFew = "факта",
-                            ruMany = "фактов",
-                            enOne = "fact",
-                            enMany = "facts",
-                        ),
+                        subtitle = if (memoryCount < 0) {
+                            "…"
+                        } else {
+                            v4CountLabel(
+                                memoryCount,
+                                ruOne = "факт",
+                                ruFew = "факта",
+                                ruMany = "фактов",
+                                enOne = "fact",
+                                enMany = "facts",
+                            )
+                        },
                         onClick = { onOpen(V4Screen.MEMORY) },
                         chevron = true,
                     )
@@ -226,6 +239,28 @@ fun V4SettingsScreen(
                         title = AppText.t("Коннектор"),
                         subtitle = connectorSub,
                         onClick = { onOpen(V4Screen.CONNECTOR) },
+                        chevron = true,
+                    )
+                    V4Row(
+                        icon = V4Icons.Mcp,
+                        title = "MCP",
+                        subtitle = when {
+                            mcpCount < 0 -> "…"
+                            mcpCount == 0 -> AppText.t("Не настроены")
+                            else -> AppText.f("Серверов: {0}", mcpCount)
+                        },
+                        onClick = { onOpen(V4Screen.MCP) },
+                        chevron = true,
+                    )
+                    V4Row(
+                        icon = V4Icons.Skill,
+                        title = AppText.t("Скиллы"),
+                        subtitle = when {
+                            skillCount < 0 -> "…"
+                            skillCount == 0 -> AppText.t("Нет скиллов")
+                            else -> AppText.f("Скиллов: {0}", skillCount)
+                        },
+                        onClick = { onOpen(V4Screen.SKILLS) },
                         chevron = true,
                     )
                 }
@@ -261,7 +296,7 @@ fun V4SettingsScreen(
                     V4Row(
                         icon = V4Icons.Palette,
                         title = AppText.t("Оформление"),
-                        subtitle = "${AppText.t("Системный акцент")} · ${accent.label}",
+                        subtitle = "${AppText.t("Системный акцент")} · ${if (accent == V4Accent.AUTO) AppText.t("Авто") else accent.label}",
                         onClick = { onOpen(V4Screen.APPEARANCE) },
                         chevron = true,
                     )
@@ -348,14 +383,16 @@ fun V4ApiScreen(onBack: () -> Unit) {
         modelMenu = false
     }
 
+    var modelLoadSeq by remember { mutableLongStateOf(0L) }
     LaunchedEffect(provider.id, provider.baseUrl, savedKey) {
-        if (modelsLoading) return@LaunchedEffect
         if (provider.builtIn && savedKey.isBlank()) return@LaunchedEffect
         if (!SettingsManager.shouldRefreshModels(provider.id)) return@LaunchedEffect
+        val seq = ++modelLoadSeq
         modelsLoading = true
         modelsError = null
         try {
             val ids = LlmApi.listModels(provider, savedKey)
+            if (seq != modelLoadSeq) return@LaunchedEffect
             if (ids.isEmpty()) {
                 modelsError = AppText.t("Провайдер не вернул моделей")
             } else {
@@ -368,21 +405,24 @@ fun V4ApiScreen(onBack: () -> Unit) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            modelsError = e.message ?: AppText.t("Не удалось загрузить модели")
+            if (seq == modelLoadSeq) {
+                modelsError = e.message ?: AppText.t("Не удалось загрузить модели")
+            }
         } finally {
-            modelsLoading = false
+            if (seq == modelLoadSeq) modelsLoading = false
         }
     }
 
     fun fetchModels() {
         if (modelsLoading) return
         val target = provider
+        val seq = ++modelLoadSeq
         modelsLoading = true
         modelsError = null
         scope.launch {
             try {
                 val ids = LlmApi.listModels(target, keyInput)
-                if (provider.id != target.id) return@launch
+                if (seq != modelLoadSeq || provider.id != target.id) return@launch
                 if (ids.isEmpty()) {
                     modelsError = AppText.t("Провайдер не вернул моделей")
                 } else {
@@ -395,11 +435,11 @@ fun V4ApiScreen(onBack: () -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (provider.id == target.id) {
+                if (seq == modelLoadSeq && provider.id == target.id) {
                     modelsError = e.message ?: AppText.t("Не удалось загрузить модели")
                 }
             } finally {
-                if (provider.id == target.id) modelsLoading = false
+                if (seq == modelLoadSeq && provider.id == target.id) modelsLoading = false
             }
         }
     }
@@ -514,7 +554,7 @@ fun V4ApiScreen(onBack: () -> Unit) {
                                 ),
                                 onClick = { modelMenu = true },
                             )
-                            DropdownMenu(
+                            V4BottomMenu(
                                 expanded = modelMenu,
                                 onDismissRequest = { modelMenu = false },
                             ) {
@@ -1311,9 +1351,24 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 V4SectionLabel(AppText.t("Системный акцент"))
                 V4Group {
+                    val activeAccent = LocalV4Accent.current
+                    val autoCtx = LocalContext.current
+                    val autoConfig = androidx.compose.ui.platform.LocalConfiguration.current
+                    val autoPreview = remember(autoCtx, autoConfig) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            runCatching { dynamicDarkColorScheme(autoCtx).primary }.getOrNull()
+                        } else {
+                            null
+                        }
+                    }
                     V4Accent.entries.forEach { accent ->
+                        val preview = if (accent == V4Accent.AUTO) {
+                            autoPreview ?: V4Accent.AUTO.primary
+                        } else {
+                            accent.primary
+                        }
                         V4RadioRow(
-                            title = accent.label,
+                            title = if (accent == V4Accent.AUTO) AppText.t("Авто") else accent.label,
                             selected = V4Appearance.accent == accent,
                             onClick = {
                                 Haptics.tick(view)
@@ -1324,7 +1379,7 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(accent.primary)
+                                        .background(preview)
                                         .border(
                                             1.dp,
                                             Color.White.copy(alpha = 0.22f),
@@ -1337,7 +1392,7 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                                     Icon(
                                         imageVector = V4Icons.Check,
                                         contentDescription = null,
-                                        tint = accent.primary,
+                                        tint = preview,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
@@ -1348,6 +1403,22 @@ fun V4AppearanceScreen(onBack: () -> Unit) {
                 V4Caption(
                     AppText.t("Акцент применяется ко всем экранам приложения и сохраняется."),
                 )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                V4SectionLabel(AppText.t("Эффекты"))
+                V4Group {
+                    V4SwitchRow(
+                        title = AppText.t("Жидкое стекло"),
+                        subtitle = AppText.t(
+                            "Размытие и преломление фона (Liquid Glass). Выключите, если интерфейс лагает.",
+                        ),
+                        checked = V4Appearance.liquidGlassEnabled,
+                        onCheckedChange = { enabled ->
+                            Haptics.tick(view)
+                            V4Appearance.setLiquidGlass(enabled)
+                        },
+                    )
+                }
             }
         }
     }

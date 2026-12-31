@@ -71,7 +71,7 @@ class McpClient(
             val parsed: McpInitializeResult
             try {
                 val result = McpJsonRpc.parseResult(id, outcome.json)
-                version = result.optString("protocolVersion", "").trim()
+                version = result.strSafe("protocolVersion", "").trim()
                 if (version.isEmpty() || version !in McpProtocol.SUPPORTED_VERSIONS) {
                     throw McpException(
                         "PROTOCOL_ERROR",
@@ -83,7 +83,7 @@ class McpClient(
                     protocolVersion = version,
                     capabilities = result.optJSONObject("capabilities") ?: JSONObject(),
                     serverInfo = result.optJSONObject("serverInfo") ?: JSONObject(),
-                    instructions = result.optString("instructions", "").takeIf { it.isNotBlank() },
+                    instructions = result.strSafe("instructions", "").takeIf { it.isNotBlank() },
                     sessionId = outcome.sessionId,
                 )
             } catch (e: CancellationException) {
@@ -106,14 +106,14 @@ class McpClient(
                     onNotification = onNotification,
                 )
             } catch (e: CancellationException) {
-                cleanupFailedInit(effectiveSession)
+                cleanupFailedInit(effectiveSession, version)
                 throw e
             } catch (e: Exception) {
-                cleanupFailedInit(effectiveSession)
+                cleanupFailedInit(effectiveSession, version)
                 throw e
             }
             if (closed) {
-                cleanupFailedInit(effectiveSession)
+                cleanupFailedInit(effectiveSession, version)
                 throw McpException("TRANSPORT_ERROR", "MCP client is closed", retryable = false)
             }
             sessionId = effectiveSession
@@ -150,7 +150,7 @@ class McpClient(
                     if (includeDisallowed || config.isToolAllowed(tool.name)) tools.add(tool)
                 }
             }
-            val next = result.optString("nextCursor", "").trim()
+            val next = result.strSafe("nextCursor", "").trim()
             if (next.isEmpty()) break
             if (!seenCursors.add(next)) {
                 throw McpException("PROTOCOL_ERROR", "tools/list returned a duplicate cursor")
@@ -196,20 +196,33 @@ class McpClient(
         val current = initMutex.withLock {
             closed = true
             val existing = sessionId
+            val version = negotiatedVersion
             sessionId = null
             negotiatedVersion = null
             initResult = null
-            existing
+            existing to version
         }
-        if (!current.isNullOrBlank()) {
-            transport.deleteSession(config, current)
+        val currentSession = current.first
+        if (!currentSession.isNullOrBlank()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                    transport.deleteSession(config, currentSession, current.second)
+                }
+            }
         }
     }
 
-    private suspend fun cleanupFailedInit(session: String?) {
+    private suspend fun cleanupFailedInit(
+        session: String?,
+        protocolVersion: String? = negotiatedVersion,
+    ) {
         if (session.isNullOrBlank()) return
         try {
-            transport.deleteSession(config, session)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                kotlinx.coroutines.withTimeoutOrNull(1_000L) {
+                    transport.deleteSession(config, session, protocolVersion)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -218,6 +231,30 @@ class McpClient(
 
     private suspend fun request(method: String, params: JSONObject?): JSONObject {
         if (closed) throw McpException("TRANSPORT_ERROR", "MCP client is closed", retryable = false)
+        val usedSession = sessionId
+        return try {
+            requestOnce(method, params)
+        } catch (e: McpException) {
+            val msg = e.message ?: ""
+            val expired = usedSession != null && e.code == "HTTP_ERROR" &&
+                (msg.contains("HTTP 404") || msg.contains("HTTP 400"))
+            if (!expired) throw e
+            initMutex.withLock {
+                if (sessionId == usedSession) {
+                    sessionId = null
+                    negotiatedVersion = null
+                    initResult = null
+                }
+            }
+            // tools/call не повторяем (неидемпотентный инструмент), но мёртвую
+            // сессию уже сбросили — следующий вызов переинициализируется.
+            if (method == "tools/call") throw e
+            initialize()
+            requestOnce(method, params)
+        }
+    }
+
+    private suspend fun requestOnce(method: String, params: JSONObject?): JSONObject {
         val id = nextId.getAndIncrement()
         val outcome = transport.post(
             config = config,

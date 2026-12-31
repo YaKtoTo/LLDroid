@@ -79,7 +79,7 @@ object ShellJobs {
         val logFile = File(d, "$id.log")
         val meta = JSONObject()
             .put("id", id)
-            .put("command", command.take(2000))
+            .put("command", SecretRedactor.redact(command).take(2000))
             .put("backend", backend)
             .put("startedAt", started)
         runCatching { File(d, "$id.json").writeText(meta.toString()) }
@@ -167,7 +167,7 @@ object ShellJobs {
             } else {
                 JSONObject()
                     .put("id", job.id)
-                    .put("command", job.command)
+                    .put("command", SecretRedactor.redact(job.command).take(2000))
                     .put("backend", job.backend)
                     .put("startedAt", job.startedAt)
             }
@@ -188,7 +188,7 @@ object ShellJobs {
         }
         return JobInfo(
             id = job.id,
-            command = job.command,
+            command = SecretRedactor.redact(job.command),
             backend = job.backend,
             logPath = job.logFile.absolutePath,
             startedAt = job.startedAt,
@@ -280,7 +280,7 @@ object ShellJobs {
         return buildString {
             appendLine("Job ${job.id}: $state")
             appendLine("backend: ${job.backend}")
-            appendLine("command: ${job.command.take(300)}")
+            appendLine("command: ${SecretRedactor.redact(job.command).take(300)}")
             appendLine("log: ${job.logPath} ($size bytes)")
             appendLine("--- output (tail) ---")
             append(output.ifBlank { "(empty)" })

@@ -34,6 +34,7 @@ data class McpServerUiItem(
     val tools: List<McpToolUiItem> = emptyList(),
     val errorCode: String? = null,
     val errorMessage: String? = null,
+    val errorRetryable: Boolean = true,
     val timeoutMs: Long,
     val maxRetries: Int,
     val authConfigured: Boolean,
@@ -50,7 +51,8 @@ data class McpUiState(
     val totalTools: Int get() = servers.sumOf { it.tools.size }
     val allowedTools: Int get() = servers.sumOf { it.allowedToolCount }
 
-    fun server(name: String): McpServerUiItem? = servers.firstOrNull { it.name == name }
+    fun server(name: String): McpServerUiItem? =
+        servers.firstOrNull { it.name == name } ?: servers.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
     companion object {
         fun empty(): McpUiState = McpUiState(emptyList())
@@ -85,6 +87,7 @@ internal fun McpServerConfig.toUiItem(
     },
     errorCode = error?.code,
     errorMessage = error?.reason,
+    errorRetryable = error?.retryable ?: true,
     timeoutMs = timeoutMs,
     maxRetries = maxRetries,
     authConfigured = hasAuthorization(),

@@ -6,7 +6,14 @@ local.properties
 *.aab
 # Release signing material must never be committed.
 *.jks
+*.jks.*
 *.keystore
+*.keystore.*
+*.keystore.b64
+*.key.*
+*.b64
+*.b64.*
+keystore.properties.*
 *.p12
 *.pfx
 *.pem
@@ -18,6 +25,8 @@ app/release/
 
 # Environment
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 

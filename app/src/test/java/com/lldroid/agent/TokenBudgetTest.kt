@@ -97,6 +97,42 @@ class TokenBudgetTest {
     }
 
     @Test
+    fun parseLlamaCppMetaNctxInsteadOfTrainingContext() {
+        val item = JSONObject(
+            """{"id":"ggml-org/gemma-4-E4B-it-GGUF:Q4_0","meta":{"n_ctx":16384,"n_ctx_train":131072}}""",
+        )
+        assertEquals(16_384, ContextWindow.parseHint(item))
+        // Только n_ctx_train использовать нельзя: это максимум обучения, а не сервер.
+        assertNull(
+            ContextWindow.parseHint(
+                JSONObject("""{"meta":{"n_ctx_train":131072}}"""),
+            ),
+        )
+        assertEquals(8_192, ContextWindow.parseHint(JSONObject("""{"n_ctx":8192}""")))
+        assertEquals(
+            16_384,
+            ContextWindow.parseHint(JSONObject("""{"meta":{"n_ctx":"16384.0"}}""")),
+        )
+        assertEquals(
+            8_192,
+            ContextWindow.parseHint(
+                JSONObject("""{"meta":{"n_ctx":null},"n_ctx":8192}"""),
+            ),
+        )
+        assertEquals(
+            4_096,
+            ContextWindow.parseHint(JSONObject("""{"meta":{"n_ctx":4096}}""")),
+        )
+    }
+
+    @Test
+    fun recognizesLlamaCppOverflowMessagesAndLimits() {
+        val message = "the request exceeds the available context size (4096 tokens)"
+        assertTrue(ContextWindow.isOverflowError(message))
+        assertEquals(4_096, ContextWindow.parseErrorLimit(message))
+    }
+
+    @Test
     fun heuristicKnowsMajorFamilies() {
         val deepseek = ProviderConfig(
             id = "deepseek",

@@ -34,11 +34,18 @@ internal object ToolProtocol {
         "file_mkdir", "web_search", "webfetch", "screenshot", "ocr", "ocr_region",
         "ui_tree", "see", "see_file", "see_region", "see_grid", "done", "reply",
         "annotate", "todo_write", "doctor", "skill", "skill_file", "mcp_call",
+        "mcp_install", "mcp_remove", "skill_install", "skill_remove",
     )
 
     private val DANGEROUS_SHELL: List<Pair<Regex, String>> = listOf(
-        Regex("""\brm\s+[^;&|]*(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|--recursive)""") to
-            "recursive delete (rm -rf)",
+        Regex(
+            """\brm\s+[^;&|]*(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|--recursive)""",
+            RegexOption.IGNORE_CASE,
+        ) to "recursive delete (rm -rf)",
+        Regex(
+            """\brm\s+[^;&|]*-[a-zA-Z]*r[a-zA-Z]*\s+[^;&|]*-[a-zA-Z]*f""",
+            RegexOption.IGNORE_CASE,
+        ) to "recursive delete (rm -rf)",
         Regex("""\b(mkfs(\.[a-z0-9]+)?|wipefs|fdisk|parted)\b""") to "filesystem/partition modification",
         Regex("""\bdd\s+if=""") to "raw disk write (dd)",
         Regex("""\b(reboot|shutdown|poweroff|fastboot)\b""") to "device reboot/flash command",
@@ -86,12 +93,25 @@ internal object ToolProtocol {
         }
     }
 
+    private val BATCH_ACTIONS = setOf(
+        "tap", "swipe", "drag", "long_press", "input_text",
+        "paste_text", "scroll", "press_key", "launch_app", "press_recents", "wait",
+    )
+
     fun validateBatchStep(name: String, params: JSONObject): Failure? {
         if (name == "done" || name == "reply") {
             return Failure(
                 "TERMINAL_IN_BATCH",
                 "$name is not allowed inside a batch.",
                 "Execute the batch, read its result, then call $name as a separate next message.",
+            )
+        }
+        if (name in ACTIONS && name !in BATCH_ACTIONS) {
+            return Failure(
+                "UNSUPPORTED_IN_BATCH",
+                "$name is not allowed inside a batch.",
+                "Batch supports only UI steps (tap/swipe/drag/long_press/input_text/paste_text/" +
+                    "scroll/press_key/launch_app/press_recents/wait); call other tools separately.",
             )
         }
         return validate(name, params)
@@ -105,7 +125,7 @@ internal object ToolProtocol {
                 "Use one of the listed action names; for several steps use {\"actions\":[...]}.",
             )
         }
-        fun str(key: String): String = params.optString(key, "").trim()
+        fun str(key: String): String = if (params.isNull(key)) "" else params.optString(key, "").trim()
         fun has(key: String): Boolean = params.has(key) && !params.isNull(key)
         fun number(key: String): Boolean = when (val value = params.opt(key)) {
             is Number -> value.toDouble().isFinite()
@@ -186,7 +206,19 @@ internal object ToolProtocol {
                     invalid("missing commands", "Pass commands: an array of 1-5 command strings or {cmd:...} objects.")
                 } else if (commands.length() > 5) {
                     invalid("too many commands (${commands.length()})", "Pass 1-5 independent commands per shell_parallel call.")
-                } else null
+                } else {
+                    var bad = false
+                    for (i in 0 until commands.length()) {
+                        when (val item = commands.opt(i)) {
+                            is String -> if (item.isBlank()) bad = true
+                            is JSONObject -> if (item.isNull("cmd") || item.optString("cmd", "").isBlank()) bad = true
+                            else -> bad = true
+                        }
+                    }
+                    if (bad) {
+                        invalid("empty or invalid command", "Each command must be a non-empty string or {cmd:...} object.")
+                    } else null
+                }
             }
             "shell_session_send" -> {
                 if (str("id").isBlank() || str("cmd").isBlank()) {
@@ -198,7 +230,14 @@ internal object ToolProtocol {
                     invalid("missing session id", "Pass id returned by shell_session_open.")
                 } else null
             }
-            "file_list", "file_read", "file_tail", "file_write", "file_mkdir" -> {
+            "file_write" -> {
+                if (str("path").isBlank()) {
+                    invalid("missing path", "Pass params.path.")
+                } else if (!has("content")) {
+                    invalid("missing content", "Pass content (use \"\" to truncate explicitly).")
+                } else null
+            }
+            "file_list", "file_read", "file_tail", "file_mkdir" -> {
                 if (str("path").isBlank()) {
                     invalid("missing path", "Pass params.path.")
                 } else null
@@ -230,7 +269,7 @@ internal object ToolProtocol {
                 } else null
             }
             "memory_delete" -> {
-                if (!has("id")) {
+                if (!number("id")) {
                     invalid("missing id", "Pass numeric id from memory_list.")
                 } else null
             }
@@ -245,8 +284,8 @@ internal object ToolProtocol {
                 } else null
             }
             "see_region", "ocr_region" -> {
-                if (!has("x") || !has("y") || !positive("w") || !positive("h")) {
-                    invalid("invalid region", "Pass x, y and positive w/h in screen pixels.")
+                if (!number("x") || !number("y") || !positive("w") || !positive("h")) {
+                    invalid("invalid region", "Pass numeric x, y and positive w/h in screen pixels.")
                 } else null
             }
             "request_permission" -> {
@@ -288,6 +327,46 @@ internal object ToolProtocol {
                 if (str("server").isBlank() || str("tool").isBlank()) {
                     invalid("missing server or tool", "Pass server, tool and arguments (JSON object).")
                 } else null
+            }
+            "mcp_install" -> {
+                val name = str("name")
+                val url = str("url")
+                val urlOk = url.isNotBlank() && okhttp3.HttpUrl.Companion.run {
+                    url.toHttpUrlOrNull()?.let { parsed ->
+                        parsed.scheme in setOf("http", "https") &&
+                            (parsed.scheme != "http" || parsed.host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1", "[::1]"))
+                    } ?: false
+                }
+                when {
+                    name.isBlank() || url.isBlank() ->
+                        invalid("missing name or url", "Pass name and url (optional auth_token/display_name).")
+                    !Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$").matches(name) ->
+                        invalid("invalid name", "Use letters/digits/._- (up to 64 chars).")
+                    !urlOk ->
+                        invalid("invalid url", "Use an http(s) URL; cleartext HTTP only for localhost/127.0.0.1.")
+                    else -> null
+                }
+            }
+            "mcp_remove", "skill_remove" -> {
+                if (str("name").isBlank()) {
+                    invalid("missing name", "Pass name of the MCP server or skill.")
+                } else null
+            }
+            "skill_install" -> {
+                val url = str("url")
+                val path = str("path")
+                val text = str("text")
+                when {
+                    url.isBlank() && path.isBlank() && text.isBlank() ->
+                        invalid("missing source", "Pass url, path (absolute) or text (SKILL.md/JSON).")
+                    url.isNotBlank() -> {
+                        val err = SkillUrlPolicy.validate(url)
+                        if (err != null) invalid(err.reason, err.hint) else null
+                    }
+                    path.isNotBlank() && !path.startsWith("/") ->
+                        invalid("path must be absolute", "Use /sdcard/Download/skill.zip or pass inline text.")
+                    else -> null
+                }
             }
             else -> null
         }
@@ -393,6 +472,18 @@ internal object ToolProtocol {
         ) {
             out += "privileged=true (root/Shizuku execution)"
         }
+        if (name == "shell_parallel") {
+            val arr = commandsArray(params)
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.opt(i) as? JSONObject ?: continue
+                    if (item.optBoolean("privileged", false)) {
+                        out += "privileged=true (root/Shizuku execution)"
+                        break
+                    }
+                }
+            }
+        }
         if (name == "file_write" && !params.optBoolean("append", false)) {
             out += "replaces existing content at ${params.optString("path").take(160)}"
         }
@@ -417,12 +508,19 @@ internal object ToolProtocol {
                 .put("pty", p.optBoolean("pty", false))
             "shell_parallel" -> JSONObject()
                 .put("commands", JSONArray().also { out ->
-                    val arr = p.optJSONArray("commands") ?: JSONArray()
+                    val arr = commandsArray(p) ?: JSONArray()
                     for (i in 0 until minOf(arr.length(), 5)) {
                         val item = arr.opt(i)
                         when (item) {
                             is String -> out.put(item.take(300))
-                            is JSONObject -> out.put(item.optString("cmd").take(300))
+                            is JSONObject -> out.put(
+                                JSONObject()
+                                    .put("cmd", item.optString("cmd").take(300))
+                                    .put("backend", item.optString("backend", "auto"))
+                                    .put("cwd", item.optString("cwd", ""))
+                                    .put("timeout_ms", item.optLong("timeout_ms", 0L))
+                                    .put("privileged", item.optBoolean("privileged", false)),
+                            )
                         }
                     }
                 })
@@ -444,11 +542,24 @@ internal object ToolProtocol {
                 .put("to", s("to"))
                 .put("overwrite", p.optBoolean("overwrite", false))
             "input_text" -> JSONObject()
-                .put("text", s("text").take(120))
+                .put("text", "<${s("text").length} chars>")
                 .put("chars", s("text").length)
                 .put("clear", p.optBoolean("clear", false))
                 .put("ime_action", s("ime_action"))
-                .put("target", targetOf(p))
+                .put("target", targetOf(p, skipText = true))
+            "paste_text" -> JSONObject()
+                .put("text", "<${s("text").length} chars>")
+                .put("chars", s("text").length)
+                .put("target", targetOf(p, skipText = true))
+            "clipboard_set" -> JSONObject()
+                .put("text", "<${s("text").length} chars>")
+                .put("chars", s("text").length)
+            "mcp_install" -> JSONObject()
+                .put("name", s("name"))
+                .put("url", com.lldroid.agent.mcp.client.McpRedaction.redactUrl(s("url")))
+                .put("display_name", s("display_name"))
+                .put("auth_token", if (s("auth_token").isNotBlank() || s("token").isNotBlank()) "***" else "")
+                .put("reset", p.optBoolean("reset", false))
             "tap" -> JSONObject()
                 .put("target", targetOf(p))
             "ask_user" -> JSONObject()
@@ -473,10 +584,11 @@ internal object ToolProtocol {
         }
     }
 
-    private fun targetOf(p: JSONObject): JSONObject {
+    private fun targetOf(p: JSONObject, skipText: Boolean = false): JSONObject {
         val out = JSONObject()
         if (p.has("node")) out.put("node", p.opt("node"))
-        if (p.optString("text").isNotBlank()) out.put("text", p.optString("text"))
+        if (!skipText && p.optString("text").isNotBlank()) out.put("text", p.optString("text"))
+        if (p.optString("label").isNotBlank()) out.put("label", p.optString("label"))
         if (p.optString("rid").isNotBlank()) out.put("rid", p.optString("rid"))
         if (p.has("x")) out.put("x", p.opt("x"))
         if (p.has("y")) out.put("y", p.opt("y"))

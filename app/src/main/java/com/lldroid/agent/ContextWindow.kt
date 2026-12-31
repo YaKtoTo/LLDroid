@@ -14,6 +14,8 @@ import org.json.JSONObject
  */
 internal object ContextWindow {
     const val MIN_TOKENS = 8_192
+    /** Явно настроенный контекст сервера (llama.cpp n_ctx) может быть меньше 8k. */
+    const val MIN_SERVER_TOKENS = 1_024
     const val MAX_TOKENS = 20_000_000
     const val DEFAULT_TOKENS = 131_072
 
@@ -29,7 +31,7 @@ internal object ContextWindow {
      * окно не сообщает.
      */
     internal fun chooseWindow(saved: Int, catalog: Int?, fallback: Int): Int = when {
-        saved in MIN_TOKENS..MAX_TOKENS -> saved
+        saved in MIN_SERVER_TOKENS..MAX_TOKENS -> saved
         catalog != null && catalog in MIN_TOKENS..MAX_TOKENS -> catalog
         else -> fallback
     }
@@ -99,6 +101,8 @@ internal object ContextWindow {
             "context_length_exceeded",
             "context length",
             "context window",
+            "available context size",
+            "context size",
             "maximum context",
             "max context",
             "too many tokens",
@@ -130,17 +134,36 @@ internal object ContextWindow {
                 """context (?:length|window|limit)[^\d]{0,25}(\d+)""",
                 RegexOption.IGNORE_CASE,
             ),
+            Regex(
+                """(?:available\s+)?context\s+size[^\d]{0,25}(\d+)""",
+                RegexOption.IGNORE_CASE,
+            ),
         )
         for (pattern in patterns) {
             val raw = pattern.find(normalized)?.groupValues?.get(1) ?: continue
             val value = raw.toLongOrNull() ?: continue
-            normalize(value)?.let { return it }
+            normalize(value, min = MIN_SERVER_TOKENS)?.let { return it }
         }
         return null
     }
 
     /** Достаёт размер окна из объекта модели в ответе `/models`. */
     fun parseHint(model: JSONObject): Int? {
+        // llama.cpp /v1/models отдаёт meta.n_ctx — реально настроенный на
+        // сервере контекст. meta.n_ctx_train — тренировочный максимум модели,
+        // его использовать нельзя (иначе 16k сервер считается 131k).
+        val metaRaw = model.optJSONObject("meta")?.opt("n_ctx")
+            ?.takeUnless { it == JSONObject.NULL }
+        val topRaw = model.opt("n_ctx")?.takeUnless { it == JSONObject.NULL }
+        val nCtxRaw = metaRaw ?: topRaw
+        val nCtx = when (nCtxRaw) {
+            is Number -> nCtxRaw.toLong()
+            is String -> nCtxRaw.trim().let { text ->
+                text.toLongOrNull() ?: text.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+            }
+            else -> null
+        }
+        normalize(nCtx, min = MIN_SERVER_TOKENS)?.let { return it }
         val keys = listOf(
             "context_window",
             "context_length",
@@ -158,7 +181,7 @@ internal object ContextWindow {
                 is String -> raw.trim().toLongOrNull()
                 else -> null
             }
-            val normalized = normalize(value)
+            val normalized = normalize(value, min = MIN_SERVER_TOKENS)
             if (normalized != null) return normalized
         }
         // Некоторые шлюзы кладут окно во вложенный объект limits/context.
@@ -170,9 +193,9 @@ internal object ContextWindow {
         return null
     }
 
-    fun normalize(value: Long?): Int? {
+    fun normalize(value: Long?, min: Int = MIN_TOKENS): Int? {
         val v = value ?: return null
-        if (v < MIN_TOKENS || v > MAX_TOKENS) return null
+        if (v < min || v > MAX_TOKENS) return null
         return v.toInt()
     }
 }

@@ -59,8 +59,8 @@ object McpToolMapper {
 
     /** Разбор params `mcp_call`; при ошибке бросает [McpException] с INVALID_PARAMS. */
     fun parseCall(params: JSONObject): McpCallRequest {
-        val server = params.optString("server", "").trim()
-        val tool = params.optString("tool", "").trim()
+        val server = params.strSafe("server", "").trim()
+        val tool = params.strSafe("tool", "").trim()
         if (server.isEmpty() || tool.isEmpty()) {
             throw McpException("INVALID_PARAMS", "$ACTION: server and tool are required")
         }

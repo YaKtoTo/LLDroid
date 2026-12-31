@@ -1,9 +1,26 @@
-# LLDroid {VERSION} — {ДАТА}
+# LLDroid vX.Y.Z — <short title>
 
 > Шаблон релизных заметок. Для авто-подхвата workflow сохраните файл как
 > `docs/release/notes/vX.Y.Z.md` (например `v1.0.0.md`) и заполните разделы.
 > Пишите честно: непроверенные на устройствах функции перечисляйте в
-> «Известные ограничения».
+> «Известные ограничения». English first, затем `## Русский`.
+
+## Highlights
+
+- <English highlight 1>
+- <English highlight 2>
+
+## Installation
+
+**Upgrade note:** <if signing key or versionCode changes>
+
+## Checks
+
+- JVM tests: <N> passed; lint: 0 errors
+- Python core: <N> passed; connector: <N> passed
+- Live checks: <devices>
+
+## Русский
 
 ## Главное
 

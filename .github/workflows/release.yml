@@ -19,7 +19,7 @@ on:
         required: false
         type: string
       version_code:
-        description: "Целое versionCode (например 10000); пусто — вычислить из версии"
+        description: "Целое versionCode (например 10000000); пусто — вычислить из версии"
         required: false
         type: string
 
@@ -43,12 +43,18 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          REF_TYPE: ${{ github.ref_type }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Release signing secrets are not configured; signed APK build is skipped"
+            if [ "${REF_TYPE:-}" = "tag" ] || [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+              echo "::error::Release builds require RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD"
+              exit 1
+            fi
+            echo "::warning::Release signing secrets are not configured; signed APK build is skipped for non-release run"
           fi
 
   release-apk:
@@ -112,15 +118,48 @@ jobs:
               MAJOR="${BASH_REMATCH[1]}"
               MINOR="${BASH_REMATCH[2]}"
               PATCH="${BASH_REMATCH[3]}"
+              SUFFIX="${BASH_REMATCH[4]}"
             else
               echo "::error::Cannot derive versionCode from $VERSION_NAME"
               exit 1
             fi
-            VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+            if [ "$MAJOR" -gt 210 ] || [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ] || \
+               { [ "$MAJOR" -eq 210 ] && { [ "$MINOR" -ne 0 ] || [ "$PATCH" -ne 0 ]; }; }; then
+              echo "::error::versionCode scheme supports major 0..209 (210 only 210.0.0), minor/patch 0..99, got: $VERSION_NAME"
+              exit 1
+            fi
+            VERSION_CODE=$((10#$MAJOR * 10000000 + 10#$MINOR * 100000 + 10#$PATCH * 1000))
+            if [ -n "${SUFFIX:-}" ]; then
+              # Pre-release codes occupy slots below the final version, so every
+              # patch version keeps room for alpha/beta/rc (alpha 0..29, beta 30..59, rc 60..89).
+              SUFFIX_LOWER=$(printf '%s' "$SUFFIX" | tr '[:upper:]' '[:lower:]')
+              if [[ "$SUFFIX_LOWER" =~ ^[.-]alpha[.-]?([0-9]+)$ ]]; then
+                CHANNEL_BASE=0
+                PRENUM="${BASH_REMATCH[1]}"
+              elif [[ "$SUFFIX_LOWER" =~ ^[.-]beta[.-]?([0-9]+)$ ]]; then
+                CHANNEL_BASE=30
+                PRENUM="${BASH_REMATCH[1]}"
+              elif [[ "$SUFFIX_LOWER" =~ ^[.-]rc[.-]?([0-9]+)$ ]]; then
+                CHANNEL_BASE=60
+                PRENUM="${BASH_REMATCH[1]}"
+              else
+                echo "::error::Unsupported pre-release suffix: $VERSION_NAME (use alphaN|betaN|rcN)"
+                exit 1
+              fi
+              if [ "$PRENUM" -lt 1 ] || [ "$PRENUM" -gt 29 ]; then
+                echo "::error::Pre-release number must be 1..29, got: $VERSION_NAME"
+                exit 1
+              fi
+              VERSION_CODE=$((VERSION_CODE - 1000 + CHANNEL_BASE + 10#$PRENUM))
+            fi
           fi
 
-          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || [ "$VERSION_CODE" -le 16 ]; then
-            echo "::error::versionCode must be an integer greater than 16 (current 0.8.5), got: $VERSION_CODE"
+          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || [ "$VERSION_CODE" -le 900 ]; then
+            echo "::error::versionCode must be an integer greater than 900 (0.9.0), got: $VERSION_CODE"
+            exit 1
+          fi
+          if [ "$VERSION_CODE" -gt 2100000000 ]; then
+            echo "::error::versionCode must be <= 2100000000, got: $VERSION_CODE"
             exit 1
           fi
 
@@ -173,6 +212,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests
+        env:
+          LLDROID_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          LLDROID_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          LLDROID_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           sed -i 's/\r$//' gradlew
@@ -214,14 +257,21 @@ jobs:
             echo "::error::APK version does not match ${VERSION_NAME} (${VERSION_CODE})"
             exit 1
           fi
-          if unzip -l "$APK" | grep -q "assets/legal/THIRD_PARTY_NOTICES.txt" && \
-             unzip -l "$APK" | grep -q "lib/arm64-v8a/libqemu-user.so" && \
-             unzip -l "$APK" | grep -q "assets/tessdata/rus.traineddata"; then
-            echo "APK contents OK"
-          else
-            echo "::error::Required assets/native runtime missing from APK"
-            exit 1
-          fi
+          LISTING="$(unzip -Z1 "$APK")"
+          REQUIRED="assets/legal/THIRD_PARTY_NOTICES.txt assets/tessdata/rus.traineddata assets/tessdata/eng.traineddata"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            REQUIRED="$REQUIRED lib/$abi/libproot.so lib/$abi/libproot_loader.so lib/$abi/libtalloc.so lib/$abi/libandroid-shmem.so"
+          done
+          for abi in arm64-v8a x86_64; do
+            REQUIRED="$REQUIRED lib/$abi/libqemu-user.so"
+          done
+          for entry in $REQUIRED; do
+            if ! printf '%s\n' "$LISTING" | grep -qx "$entry"; then
+              echo "::error::Required APK entry missing: $entry"
+              exit 1
+            fi
+          done
+          echo "APK contents OK"
           (cd app/build/outputs/apk/release && sha256sum app-release.apk > app-release.apk.sha256)
 
       - name: Upload release APK artifact
@@ -246,15 +296,31 @@ jobs:
           set -euo pipefail
           APK_DIR="app/build/outputs/apk/release"
           NOTES_FILE="docs/release/notes/${TAG}.md"
-          PRERELEASE_FLAG=""
-          if [[ "$TAG" == v*-* ]]; then
-            PRERELEASE_FLAG="--prerelease"
+          PRERELEASE_FLAG="--prerelease=false"
+          LATEST_FLAG="--latest=true"
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[.-] ]]; then
+            PRERELEASE_FLAG="--prerelease=true"
+            LATEST_FLAG="--latest=false"
           fi
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" \
               "$APK_DIR/app-release.apk" \
               "$APK_DIR/app-release.apk.sha256" \
               --clobber
+            if [ -f "$NOTES_FILE" ]; then
+              gh release edit "$TAG" \
+                --title "LLDroid ${TAG#v}" \
+                --notes-file "$NOTES_FILE" \
+                --draft=false \
+                $PRERELEASE_FLAG \
+                $LATEST_FLAG
+            else
+              gh release edit "$TAG" \
+                --title "LLDroid ${TAG#v}" \
+                --draft=false \
+                $PRERELEASE_FLAG \
+                $LATEST_FLAG
+            fi
           else
             if [ -f "$NOTES_FILE" ]; then
               gh release create "$TAG" \
@@ -263,6 +329,7 @@ jobs:
                 --title "LLDroid ${TAG#v}" \
                 --notes-file "$NOTES_FILE" \
                 $PRERELEASE_FLAG \
+                $LATEST_FLAG \
                 --verify-tag
             else
               gh release create "$TAG" \
@@ -271,6 +338,7 @@ jobs:
                 --title "LLDroid ${TAG#v}" \
                 --generate-notes \
                 $PRERELEASE_FLAG \
+                $LATEST_FLAG \
                 --verify-tag
             fi
           fi

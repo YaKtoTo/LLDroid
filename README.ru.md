@@ -21,7 +21,7 @@
 
 ---
 
-**Скачать:** [APK последнего релиза](https://github.com/YaKtoTo/LLDroid/releases/latest) — debug-сборка для Android 10 и выше.
+**Скачать:** [APK последнего релиза](https://github.com/YaKtoTo/LLDroid/releases/latest) — release APK для Android 10 и выше.
 
 **LLDroid** — экспериментальный агент, который управляет Android-устройством через Accessibility API. Модель получает дерево интерфейса (и может запросить OCR, полное XML-дерево или скриншот), решает, что делать дальше, и выполняет действия: тапы, свайпы, drag, long press, ввод текста, запуск приложений, shell-команды. Каждый шаг виден в чате.
 
@@ -55,7 +55,7 @@
 - Уровни рассуждений (Выкл / Низкий / Средний / Высокий) для поддерживающих моделей, переключатель в верхнем меню модели. Харнесс отправляет провайдерское поле (`reasoning_effort`, Claude thinking, Gemini thinkingConfig, DeepSeek thinking) и откатывается без него, если шлюз его отверг. Нативные рассуждения (`reasoning_content`, thinking-блоки Claude, thought-части Gemini) стримятся в чат и показываются живьём.
 - Выбор модели в шапке чата: сменить модель, не заходя в настройки.
 - Не управляет собственным интерфейсом — чат остаётся под контролем пользователя.
-- Выбор провайдера: Gemini, Claude, OpenAI, DeepSeek или NVIDIA NIM, плюс любой OpenAI-совместимый провайдер (имя, base URL, ключ). ID моделей загружаются из API провайдера, а не зашиты в приложение, и обновляются при открытии раздела API после истечения 6-часового кэша.
+- Выбор провайдера: Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM или OpenCode Zen, плюс любой OpenAI-совместимый провайдер (имя, base URL, ключ). ID моделей загружаются из API провайдера, а не зашиты в приложение, и обновляются при открытии раздела API после истечения 6-часового кэша.
 - Коннектор для внешних агентов: WSS, JSON-RPC 2.0 и типизированные команды, независимо от LLM-чата.
 - Остановка кнопкой в чате, из уведомления или квадратом «стоп» на плавающем значке. Значок перетаскивается, прилипает к краю, а крестик скрывает его до следующего запуска; навсегда отключается в настройках.
 
@@ -97,12 +97,12 @@
 
 ### Приватность
 
-- API-ключи поддерживаемых провайдеров (Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM) вводятся в приложении и хранятся только на устройстве. В APK и репозитории ключей нет.
+- API-ключи поддерживаемых провайдеров (Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM, OpenCode Zen) вводятся в приложении и хранятся только на устройстве. В APK и репозитории ключей нет.
 - История чатов — локальные JSON-файлы в приватном каталоге приложения.
 
 ### Провайдеры
 
-Приложение и Python-ядро поддерживают одни и те же провайдеры. Ключ настраивается там, где вы запускаете агента.
+Приложение поддерживает Gemini, Claude, OpenAI, DeepSeek, NVIDIA NIM и OpenCode Zen (плюс кастомные OpenAI-совместимые провайдеры); Python-ядро поддерживает Gemini, Claude, OpenAI, DeepSeek и NVIDIA NIM. Ключ настраивается там, где вы запускаете агента.
 
 | Провайдер | В приложении | В `.env` |
 |-----------|--------------|----------|
@@ -111,6 +111,7 @@
 | OpenAI | Настройки → API → OpenAI | `OPENAI_API_KEY`, `LLM_MODEL=openai` |
 | DeepSeek | Настройки → API → DeepSeek | `DEEPSEEK_API_KEY`, `LLM_MODEL=deepseek` |
 | NVIDIA NIM | Настройки → API → NVIDIA | `NVIDIA_API_KEY`, `LLM_MODEL=nvidia` |
+| OpenCode Zen | Настройки → API → OpenCode Zen | — (только приложение) |
 
 У каждого провайдера своя модель в приложении: её можно менять независимо от остальных. Списки моделей кэшируются на 6 часов; смена сохранённого ключа инвалидирует кэш, а ошибка или пустой ответ не затирают последний удачный список.
 
@@ -150,9 +151,9 @@ flowchart LR
 ## Скриншоты
 
 <p align="center">
-  <img src="docs/assets/screenshots/chat-v4.png" width="32%" alt="Чат LLDroid UI v4 с Markdown и блоком кода">
-  <img src="docs/assets/screenshots/model-picker.png" width="32%" alt="Выбор модели: подключённые провайдеры и уровни рассуждений">
-  <img src="docs/assets/screenshots/settings-v4.png" width="32%" alt="Настройки LLDroid UI v4">
+  <img src="docs/assets/screenshots/ru/chat-v4.png" width="32%" alt="Чат LLDroid UI v4 с Markdown и блоком кода">
+  <img src="docs/assets/screenshots/ru/model-picker.png" width="32%" alt="Выбор модели: подключённые провайдеры и уровни рассуждений">
+  <img src="docs/assets/screenshots/ru/settings-v4.png" width="32%" alt="Настройки LLDroid UI v4">
 </p>
 
 ## Быстрый старт: Android
@@ -210,7 +211,7 @@ copy .env.example .env
 
 | Переменная | По умолчанию | Значения |
 |------------|--------------|----------|
-| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` |
+| `LLM_MODEL` | `deepseek` | `gemini`, `claude`, `openai`, `deepseek`, `nvidia` (OpenCode Zen — только приложение) |
 | `SAFETY_MODE` | `strict` | `strict`, `normal`, `permissive` |
 | `ENVIRONMENT` | `auto` | `auto`, `mock`, `pcadb`, `termux`, `native` |
 | `MAX_STEPS_PER_TASK` | `30` | целое число |
@@ -250,7 +251,7 @@ SDK: [connector/README.md](connector/README.md).
 .venv\Scripts\pytest.exe tests/ -q
 ```
 
-`ruff` с `line-length=100`, `mypy` в strict-режиме, 147 тестов.
+`ruff` с `line-length=100`, `mypy` в strict-режиме, 174 теста.
 
 ## Структура репозитория
 
@@ -308,7 +309,7 @@ LLDroid/
 | [docs/release/SIGNING.md](docs/release/SIGNING.md) | Подпись релиза, keystore и GitHub Secrets |
 | [docs/release/FDROID.md](docs/release/FDROID.md) | F-Droid: метаданные, anti-features, reproducible build |
 | [docs/release/RUSTORE.md](docs/release/RUSTORE.md) | RuStore: метаданные и чеклист |
-| [docs/legal/PRIVACY_POLICY.ru.md](docs/legal/PRIVACY_POLICY.ru.md) | Политика конфиденциальности (черновик) |
+| [docs/legal/PRIVACY_POLICY.ru.md](docs/legal/PRIVACY_POLICY.ru.md) | Политика конфиденциальности |
 | [AGENTS.md](AGENTS.md) | Правила разработки для людей и ИИ-агентов |
 
 ## Ограничения
@@ -322,7 +323,6 @@ LLDroid/
 - «Выкл» для рассуждений — best-effort: o-series, Gemini 2.5 Pro/3.x/4.x и Claude 5.x не всегда позволяют отключить thinking, поэтому поле просто не отправляется, и модель может всё равно рассуждать. В меню модели есть пометка.
 - Привилегированный shell требует включённых root/Shizuku; деструктивные команды по-прежнему блокируются.
 - Debian arm64 16 KB ещё ждёт live-теста на физическом устройстве; x86_64 16 KB проверен.
-- Долгоживущая shell-сессия с постоянным `cwd`/TTY и продолжение задачи после смерти процесса — в планах на 0.8.1.
 - Python-ядро и Android-приложение не связаны напрямую: это два независимых пути управления.
 - Коннектор включается отдельно; ввод и shell — раздельные разрешения, shell по умолчанию выключен. Shell и запуск приложений требуют локального подтверждения.
 

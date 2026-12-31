@@ -54,7 +54,7 @@ data class McpServerConfig(
         val obj = JSONObject()
         obj.put("name", name)
         obj.put("displayName", displayName)
-        obj.put("url", url)
+        obj.put("url", if (includeSecrets) url else McpRedaction.redactUrl(url))
         val headersObj = JSONObject()
         for ((key, value) in headers) {
             if (!includeSecrets && McpRedaction.isSensitiveHeader(key)) {
@@ -94,30 +94,30 @@ data class McpServerConfig(
             val headersObj = obj.optJSONObject("headers")
             if (headersObj != null) {
                 for (key in headersObj.keys()) {
-                    headers[key] = headersObj.optString(key, "")
+                    headers[key] = headersObj.strSafe(key, "")
                 }
             }
-            val authRaw = if (obj.has("authToken") && !obj.isNull("authToken")) obj.optString("authToken", "") else null
+            val authRaw = if (obj.has("authToken") && !obj.isNull("authToken")) obj.strSafe("authToken", "") else null
             val allowed = mutableListOf<String>()
             val allowedArray = obj.optJSONArray("allowedTools")
             if (allowedArray != null) {
                 for (i in 0 until allowedArray.length()) {
-                    val value = allowedArray.optString(i, "").trim()
+                    val value = if (allowedArray.isNull(i)) "" else allowedArray.optString(i, "").trim()
                     if (value.isNotEmpty()) allowed.add(value)
                 }
             }
-            val name = obj.optString("name", "").trim()
+            val name = obj.strSafe("name", "").trim()
             return McpServerConfig(
                 name = name,
-                url = obj.optString("url", "").trim(),
-                displayName = obj.optString("displayName", "").trim().ifEmpty { name },
+                url = obj.strSafe("url", "").trim(),
+                displayName = obj.strSafe("displayName", "").trim().ifEmpty { name },
                 headers = headers,
                 authToken = authRaw?.trim()?.ifEmpty { null },
                 enabled = obj.optBoolean("enabled", true),
                 allowedTools = allowed,
                 timeoutMs = obj.optLong("timeoutMs", DEFAULT_TIMEOUT_MS),
                 maxRetries = obj.optInt("maxRetries", DEFAULT_MAX_RETRIES),
-                protocolVersion = obj.optString("protocolVersion", McpProtocol.VERSION_2025_06_18)
+                protocolVersion = obj.strSafe("protocolVersion", McpProtocol.VERSION_2025_06_18)
                     .trim()
                     .ifEmpty { McpProtocol.VERSION_2025_06_18 },
             )
@@ -141,6 +141,9 @@ object McpRedaction {
         "apikey",
         "x-api-key",
         "credential",
+        "auth",
+        "authentication",
+        "signature",
     )
 
     fun isSensitiveHeader(name: String): Boolean {
@@ -151,7 +154,15 @@ object McpRedaction {
 
     /** Убирает userinfo и значения query-параметров, чтобы в логах не было токенов. */
     fun redactUrl(url: String): String {
-        val parsed = url.toHttpUrlOrNull() ?: return url.substringBefore('?').substringBefore('#')
+        val parsed = url.toHttpUrlOrNull()
+        if (parsed == null) {
+            val base = url.substringBefore('?').substringBefore('#')
+            val schemeEnd = base.indexOf("://")
+            if (schemeEnd < 0) return base
+            val rest = base.substring(schemeEnd + 3)
+            val at = rest.lastIndexOf('@')
+            return if (at >= 0) base.substring(0, schemeEnd + 3) + rest.substring(at + 1) else base
+        }
         val builder = parsed.newBuilder().username("").password("")
         if (parsed.querySize > 0) {
             val names = parsed.queryParameterNames.toList()
@@ -219,21 +230,21 @@ object McpConfigValidator {
 
     fun validateJsonObject(obj: JSONObject, path: String = "server"): List<McpConfigIssue> {
         val issues = mutableListOf<McpConfigIssue>()
-        val name = obj.optString("name", "").trim()
-        val url = obj.optString("url", "").trim()
+        val name = obj.strSafe("name", "").trim()
+        val url = obj.strSafe("url", "").trim()
         if (name.isEmpty()) issues += McpConfigIssue("INVALID_NAME", "$path.name", "name is required")
         if (url.isEmpty()) issues += McpConfigIssue("INVALID_URL", "$path.url", "url is required")
 
         val headers = linkedMapOf<String, String>()
         val headersValue = obj.opt("headers")
-        if (headersValue != null && headersValue !is JSONObject) {
+        if (headersValue != null && headersValue != JSONObject.NULL && headersValue !is JSONObject) {
             issues += McpConfigIssue("INVALID_HEADERS", "$path.headers", "headers must be an object")
         } else if (headersValue is JSONObject) {
-            for (key in headersValue.keys()) headers[key] = headersValue.optString(key, "")
+            for (key in headersValue.keys()) headers[key] = headersValue.strSafe(key, "")
         }
         val authRaw = when {
             !obj.has("authToken") || obj.isNull("authToken") -> null
-            obj.opt("authToken") is String -> obj.optString("authToken", "")
+            obj.opt("authToken") is String -> obj.strSafe("authToken", "")
             else -> {
                 issues += McpConfigIssue("INVALID_AUTH", "$path.authToken", "authToken must be a string or null")
                 null
@@ -241,7 +252,7 @@ object McpConfigValidator {
         }
         val allowed = mutableListOf<String>()
         val allowedRaw = obj.opt("allowedTools")
-        if (allowedRaw != null && allowedRaw !is JSONArray) {
+        if (allowedRaw != null && allowedRaw != JSONObject.NULL && allowedRaw !is JSONArray) {
             issues += McpConfigIssue("INVALID_ALLOW_LIST", "$path.allowedTools", "allowedTools must be an array")
         } else if (allowedRaw is JSONArray) {
             for (i in 0 until allowedRaw.length()) {
@@ -253,7 +264,7 @@ object McpConfigValidator {
                 }
             }
         }
-        if (obj.has("enabled") && obj.opt("enabled") !is Boolean) {
+        if (obj.has("enabled") && obj.opt("enabled") != JSONObject.NULL && obj.opt("enabled") !is Boolean) {
             issues += McpConfigIssue("INVALID_ENABLED", "$path.enabled", "enabled must be a boolean")
         }
         val timeoutRaw = obj.opt("timeoutMs")
@@ -335,6 +346,12 @@ object McpConfigValidator {
                 val parsed = trimmedUrl.toHttpUrlOrNull()
                 if (parsed == null || (parsed.scheme != "http" && parsed.scheme != "https")) {
                     issues += McpConfigIssue("INVALID_URL", "$path.url", "url must be an absolute http/https URL")
+                } else if (parsed.scheme == "http" && parsed.host !in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1", "[::1]")) {
+                    issues += McpConfigIssue(
+                        "INVALID_URL",
+                        "$path.url",
+                        "cleartext HTTP is allowed only for localhost/127.0.0.1; use HTTPS for LAN/remote MCP servers",
+                    )
                 }
             }
         }

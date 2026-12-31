@@ -10,7 +10,7 @@
 | Возрастной рейтинг | 16+ (использование ИИ-сервисов, доступ к файлам и shell по команде пользователя) |
 | Язык карточки | русский (при необходимости — английский) |
 | Цена | бесплатно |
-| Контакты разработчика | GitHub Issues: https://github.com/YaKtoTo/LLDroid/issues (при публикации указать e-mail оператора) |
+| Контакты разработчика | GitHub Issues: https://github.com/YaKtoTo/LLDroid/issues |
 | Политика конфиденциальности | URL опубликованной `docs/legal/PRIVACY_POLICY.ru.md` |
 | Сайт | https://github.com/YaKtoTo/LLDroid |
 | Лицензия | Apache-2.0 |
@@ -52,18 +52,18 @@
 > локальный эндпоинт). Агент выполняет действия на устройстве по вашему заданию:
 > проверяйте важные операции и используйте резервные копии данных.
 
-### Что нового (шаблон для 1.0.0)
+### Что нового
 
-> Версия 1.0.0: [кратко перечислить ключевые изменения из release notes].
+> Версия 1.0.0: первый стабильный релиз — стабилизация после аудита, HMAC-коннектор,
+> LLDroid UI v4, встроенная Debian 13 (PRoot/qemu-user), MCP-клиент и скиллы,
+> надёжный разбор JSON модели, исправление llama.cpp meta.n_ctx (#20).
 > Полный список — в релизных заметках GitHub. Контрольная сумма APK приложена
 > в релизе.
 
 ## Медиа-материалы
 
-- иконка 512×512 PNG: `docs/assets/branding/final-2d/png/lldroid-icon-2d-512.png`;
-- скриншоты: `docs/assets/screenshots/chat-markdown.png`,
-  `chat-markdown-code.png`, `chat-webfetch.png`, `settings-search.png`
-  (требуется не менее 3 скриншотов; можно добавить экран Debian/настроек);
+- иконка 512×512 PNG без прозрачности (непрозрачный квадрат): `fastlane/metadata/android/en-US/images/icon.png` (и `ru-RU/.../icon.png`);
+- скриншоты RuStore 9:16 (1080×1920, вертикальные): ru — `docs/assets/screenshots/rustore/ru/{chat-v4,model-picker,settings-v4}.png`; en — `docs/assets/screenshots/rustore/en/...` (требуется не менее 3 скриншотов 9:16 или 16:9); для F-Droid/README остаются `docs/assets/screenshots/{,ru/}*`;
 - при необходимости — feature-графика 1024×500 в брендинге проекта.
 
 ## Чеклист RuStore

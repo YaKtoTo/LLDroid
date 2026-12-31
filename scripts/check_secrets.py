@@ -40,6 +40,7 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GitHub fine-grained token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
     ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("NVIDIA NIM key", re.compile(r"\bnvapi-[A-Za-z0-9_-]{20,}\b")),
 )
 
 SECRET_FILE_NAMES = {
@@ -47,8 +48,13 @@ SECRET_FILE_NAMES = {
     "signing.properties",
     "release.properties",
     ".env",
+    "release.keystore.b64",
 }
-SECRET_FILE_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".pem", ".key")
+SECRET_FILE_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".b64")
+SECRET_FILE_RE = re.compile(
+    r"\.(jks|keystore|p12|pfx|pem)(\..*)?$|\."
+    r"(key|b64)\.(bak|old|orig|backup|copy|tmp|save|new|[0-9]+|gpg|asc)$"
+)
 IGNORED_DIRS = {
     ".git",
     ".gradle",
@@ -106,7 +112,14 @@ def main() -> int:
     for path in _tracked_files():
         rel = path.relative_to(ROOT).as_posix()
         name = path.name.lower()
-        if name in SECRET_FILE_NAMES or name.endswith(SECRET_FILE_SUFFIXES):
+        is_env_variant = name.startswith(".env.") and name != ".env.example"
+        is_secret_name = (
+            name in SECRET_FILE_NAMES
+            or name.endswith(SECRET_FILE_SUFFIXES)
+            or SECRET_FILE_RE.search(name) is not None
+            or is_env_variant
+        )
+        if is_secret_name:
             errors.append(f"{rel}: secret/keystore file must not be tracked")
             continue
 

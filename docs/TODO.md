@@ -1,5 +1,7 @@
 # Незавершённое
 
+> **31.12.2026 (актуально):** ветка `feat/1.0.0-final`, `versionName=1.0.0`, `versionCode=10000000`; 725 JVM-тестов, 174 Python, 55 connector (+1 skip), lint 0 ошибок, `assembleDebug` — зелёные; Samsung Galaxy A56 5G (Android 17 / One UI 9.0) live-проверен (Settings-задача, MCP, скиллы, оверлей); 16 КБ x86_64 эмулятор — приложение запускается. Осталось: release keystore + 4 GitHub-секрета → подписанный `v1.0.0`, merge в `master`, тег, GitHub Release; Redmi armv7 и физический arm64 16 КБ live; issue #20 закрыть после 1.0.0. Старые заметки ниже — исторические.
+
 > **28.12.2026:** полный аудит завершён (см. `BUGS.md` и `docs/STATUS.md`): 716 JVM-тестов, 174 Python, 55 connector, lint 0 ошибок, debug/release сборки, legal/secrets/debian — зелёные. HMAC-аутентификация connector реализована полностью. Следующий шаг — проверка debug APK пользователем на Poco, затем релиз 0.9.0 и подключение оставшихся `[~]`-модулей к 1.0.0.
 
 > **29.12.2026:** 0.9.0 выпущен (debug APK, тег `v0.9.0`). После 1.0.0 обязательно вернуться к оформлению open-source: roadmap, GitHub Issues/метки/milestones, CONTRIBUTING.md, шаблоны — черновик и объяснение в `docs/ROADMAP_AFTER_1.0.md`; плюс задача по лицензии/авторству ниже.
@@ -7,11 +9,17 @@
 Список того, что осознанно не доделано или не проверено до конца.
 Обновляется по мере закрытия пунктов.
 
+## Остаточные находки аудита (1.0.0)
+
+- Критичные и высокие находки `BUGS.md` исправлены (см. `docs/STATUS.md`, циклы ревью 1–6).
+- Остаточные low/medium находки из `BUGS.md` не блокируют 1.0.0 и ведутся здесь как известные ограничения; отдельный постатейный перенос — в 1.0.x.
+- Аудит безопасности/приватности 1.0: выполнены проверка секретов (`.env`, keystore, b64, токены), HMAC-коннектор, approvals, шифрование ключей/токенов Keystore (с документированным локальным fallback при недоступном Keystore), `allowBackup=false`; открытый пункт — независимый внешний аудит (в 1.0.x).
+
 ## 🔥 План до 1.0.0 — 26–31 декабря 2026 (жёсткий дедлайн)
 
 **Цель:** 31.12.2026 выложить LLDroid **1.0.0** — лучше SkyPhone по харнессу, инструментам, приватности и контролю пользователя, при этом с его лучшими UX-идеями.
-**Ветка разработки:** `feat/1.0.0` (от `master` = v0.8.5). При релизе: merge в `master`, тег `v1.0.0`, GitHub Release с подписанным APK, отправка в F-Droid и RuStore.
-**Уже готово в цикле 1.0:** `ToolProtocol` (structured errors `code/reason/hint/retryable`, валидация всех действий, JSON-batch, `dry_run` с предупреждениями); UI v4 + liquid glass на капсуле/композере; OpenCode Zen; динамические reasoning-уровни из API/models.dev; `SessionHealthGuard`, `SmartScroll`, `annotate`, `doctor`, `todo_write`, скиллы, MCP-клиент/`mcp_call`, root-input, slash-команды, очередь сообщений, контекст/чекпойнты; 670 JVM-тестов, 147 Python-тестов; live-проверки на Poco. Модули `ReliableInput`, `ActionGeometry`, `AdaptiveObserver`, `ScreenRecorder`, `VoiceInput`, `NotificationTools`, `ClipboardHistory`, `ChatOrganization`, `TaskQueue`, `Subagents`, `TelephonyMediaTools` готовы и покрыты тестами, но ещё не подключены к рантайму/UI (помечены `[~]`).
+**Ветка разработки:** `feat/1.0.0-final` (от `master` = v0.9.0). При релизе: merge в `master`, тег `v1.0.0`, GitHub Release с подписанным APK, отправка в F-Droid и RuStore.
+**Уже готово в цикле 1.0:** `ToolProtocol` (structured errors `code/reason/hint/retryable`, валидация всех действий, JSON-batch, `dry_run` с предупреждениями); UI v4 + liquid glass на капсуле/композере; OpenCode Zen; динамические reasoning-уровни из API/models.dev; `SessionHealthGuard`, `SmartScroll`, `annotate`, `doctor`, `todo_write`, скиллы, MCP-клиент/`mcp_call`, root-input, slash-команды, очередь сообщений, контекст/чекпойнты; 725 JVM-тестов, 174 Python-теста; live-проверки на Poco. Модули `ReliableInput`, `ActionGeometry`, `AdaptiveObserver`, `ScreenRecorder`, `VoiceInput`, `NotificationTools`, `ClipboardHistory`, `ChatOrganization`, `TaskQueue`, `Subagents`, `TelephonyMediaTools` готовы и покрыты тестами, но ещё не подключены к рантайму/UI (помечены `[~]`).
 
 ### P0 — обязательно до 1.0.0
 
@@ -37,8 +45,8 @@
 **Функции 1.0.0**
 - [x] Провайдер OpenCode (OpenCode Zen): встроенный OpenAI-совместимый провайдер `https://opencode.ai/zen/v1`, ключ, `/models`, окна и reasoning из models.dev, выбор в листе «Модель». Динамические уровни рассуждений из API (`ReasoningOptions`).
 - [~] Сабагенты: модуль `Subagents` готов (лимиты, отмена, результат); подключить tool/UI.
-- [~] MCP-клиент: `McpRuntime` + `mcp_call` + allow-list/таймауты работают в агенте; осталось добавить экран «MCP» и удобное редактирование конфига серверов.
-- [x] Скиллы: `SkillsRuntime`, `skill(name)`, `skill_file`, индекс в system prompt, локальные пакеты/импорт; осталось добавить экран «Скиллы».
+- [x] MCP-клиент: `McpRuntime` + `mcp_call` + allow-list/таймауты + экран «MCP» (добавление/редактирование/удаление/вкл/подключение/инструменты/ошибки) и инструменты `mcp_install`/`mcp_remove`; LLDroid — MCP-клиент.
+- [x] Скиллы: `SkillsRuntime`, `skill(name)`, `skill_file`, индекс в system prompt, локальные пакеты/импорт + экран «Скиллы» и `skill_install`/`skill_remove`.
 - [ ] Фоновые/отложенные задачи: WorkManager + foreground, уведомление о завершении фонового run. (`TaskQueue` готов как модуль, но не подключён.)
 - [~] NotificationListener + `ACTION_COPY/PASTE`: модули `NotificationTools` + `ClipboardHistory` готовы и покрыты тестами; подключить listener и инструменты. Вложения-файлы/изображения уже работают; камера/голос — в подключении `TelephonyMediaTools`/`VoiceInput`.
 - [~] Поиск по всем чатам, pin/archive/folders: модуль `ChatOrganization` готов; подключить к UI чатов.
@@ -46,11 +54,11 @@
 - [ ] Расширение локализации: RU/EN работают; es/fr/de/pt/zh/ja убраны из выбора языка как неготовые — вернуть после полного перевода (можно в 1.0.x).
 
 **Релиз-инжиниринг и качество**
-- [ ] Release keystore + GitHub Secrets + подписанный release APK; поднять `versionCode/versionName` до `1.0.0` (сейчас `16`/`0.8.5`); прогнать `assembleRelease` с R8/minify. Workflow `.github/workflows/release.yml`, `proguard-rules.pro` и release-конфиг уже подготовлены.
+- [~] Release keystore + GitHub Secrets + подписанный release APK: `versionName=1.0.0`, `versionCode=10000000` подняты; осталось создать keystore/4 секрета и запустить тег `v1.0.0`. Workflow `.github/workflows/release.yml`, `proguard-rules.pro` и release-конфиг подготовлены.
 - [x] F-Droid metadata (fastlane, anti-features, reproducible build), RuStore карточка, privacy policy, release-доки подготовлены; `check_legal_assets.py` — OK, `check_secrets.py` — `no secrets found`.
 - [ ] Аудит безопасности/приватности 1.0: Keystore, approvals, коннектор, экспорт данных, отсутствие секретов в логах/памяти/отчётах.
-- [ ] Полный прогон: ruff/mypy/pytest Python (147 проходят), connector, Android JVM (670 проходят), `assembleRelease`, CI на master/tag.
-- [ ] Live-проверки: Poco HyperOS 3 — проверено (UI v4, liquid glass, язык, dry-run, коннектор, Debian, root-input); Samsung OneUI 8/5/6 (local stop, approval, OEM подсказки), Redmi armv7, реальный 16 KB arm64, BUSY/4009 на втором устройстве — остаются.
+- [~] Полный прогон: ruff/mypy/pytest Python (174), connector (55+1 skip), Android JVM (725), lint 0, `assembleDebug` — OK; подписанный `assembleRelease` и CI на теге — после секретов.
+- [~] Live-проверки: Poco HyperOS 3 — проверено; Samsung Galaxy A56 5G (Android 17 / One UI 9.0: Settings-задача, MCP, скиллы, оверлей) — проверено; остаются Redmi armv7, физический arm64 16 КБ, approvals/OEM-подсказки на OneUI, BUSY/4009 на втором устройстве.
 - [ ] Release notes, README/README.ru/STATUS/TODO, скриншоты, APK-артефакт, GitHub Release, F-Droid submission, RuStore upload; merge `feat/1.0.0` → `master`, тег `v1.0.0`.
 
 ### График 26–31 декабря

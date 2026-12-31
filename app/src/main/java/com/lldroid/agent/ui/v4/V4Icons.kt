@@ -88,8 +88,8 @@ object V4Icons {
     val Palette: ImageVector = mixed(
         "palette",
         lines = listOf(
-            "M12 3.5a8.5 8.5 0 100 17c1.5 0 2.3-.9 2.3-2 0-1.3-.9-1.8-.9-2.9 " +
-                "0-1 .8-1.6 2-1.6h1.7c1.4 0 2.4-1 2.4-2.5C19.5 7 16.2 3.5 12 3.5z",
+            "M12 3.5a8.5 8.5 0 1 0 0 17c1.5 0 2.4-.9 2.4-2.1 0-1.2-.8-1.8-.8-2.8 " +
+                "0-1 .8-1.7 2-1.7h1.7c1.4 0 2.4-1 2.4-2.5C19.7 7.2 16.3 3.5 12 3.5z",
         ),
         fills = listOf(
             circle(8f, 10f, 1f),
@@ -103,8 +103,9 @@ object V4Icons {
     )
     val Link: ImageVector = line(
         "link",
-        "M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.2 1.2",
-        "M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.2-1.2",
+        "M10.5 13.5l3-3",
+        "M8.5 11.5l-1.5 1.5c-1.2 1.2-1.2 3.1 0 4.3s3.1 1.2 4.3 0l1.5-1.5",
+        "M15.5 12.5l1.5-1.5c1.2-1.2 1.2-3.1 0-4.3s-3.1-1.2-4.3 0l-1.5 1.5",
     )
     val Shield: ImageVector = line(
         "shield",
@@ -115,6 +116,25 @@ object V4Icons {
         "external",
         "M14 5h5v5M19 5l-8 8" +
             "M11 6H6.5A1.5 1.5 0 005 7.5v10A1.5 1.5 0 006.5 19h10a1.5 1.5 0 001.5-1.5V13",
+    )
+    val Mcp: ImageVector = mixed(
+        "mcp",
+        lines = listOf(
+            "M12 9.5V6.5M9.5 12H6.5M14.5 12h3M12 14.5v3",
+        ),
+        fills = listOf(
+            circle(12f, 12f, 2.6f),
+            circle(12f, 4.5f, 1.5f),
+            circle(4.5f, 12f, 1.5f),
+            circle(19.5f, 12f, 1.5f),
+            circle(12f, 19.5f, 1.5f),
+        ),
+    )
+    val Skill: ImageVector = line(
+        "skill",
+        "M5 5.5c2.5-.8 5-.8 7 0v13c-2-.8-4.5-.8-7 0v-13z",
+        "M19 5.5c-2.5-.8-5-.8-7 0v13c2-.8 4.5-.8 7 0v-13z",
+        "M8 9.5h2M14 9.5h2",
     )
 }
 

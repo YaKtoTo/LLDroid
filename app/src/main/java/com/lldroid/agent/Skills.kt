@@ -403,7 +403,8 @@ object SkillParser {
         body: String? = null,
         availableFiles: Set<String>? = null,
     ): SkillParseResult {
-        val manifestBytes = manifestJson.toByteArray(Charsets.UTF_8).size
+        val cleanManifest = manifestJson.removePrefix("\uFEFF")
+        val manifestBytes = cleanManifest.toByteArray(Charsets.UTF_8).size
         if (manifestBytes > SkillLimits.MAX_MANIFEST_BYTES) {
             return fail(
                 "LIMIT_EXCEEDED",
@@ -412,7 +413,7 @@ object SkillParser {
             )
         }
         val parsed = try {
-            SkillJson.parse(manifestJson)
+            SkillJson.parse(cleanManifest)
         } catch (e: SkillJson.ParseException) {
             return fail("INVALID_MANIFEST", "invalid manifest JSON: ${e.message}")
         }
@@ -675,10 +676,15 @@ interface SkillStorage {
 class FileSkillStorage(private val root: File) : SkillStorage {
     override fun listNames(): List<String> {
         val dirs = root.listFiles() ?: return emptyList()
-        return dirs.filter { it.isDirectory && SkillParser.isValidName(it.name) }
+        return dirs.filter {
+            it.isDirectory && SkillParser.isValidName(it.name) && !isSymlink(it)
+        }
             .map { it.name }
             .sorted()
     }
+
+    private fun isSymlink(file: File): Boolean =
+        runCatching { java.nio.file.Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
 
     override fun exists(name: String): Boolean {
         if (!SkillParser.isValidName(name)) return false
@@ -688,16 +694,16 @@ class FileSkillStorage(private val root: File) : SkillStorage {
 
     override fun readManifest(name: String): String? {
         val dir = skillDir(name) ?: return null
-        val file = File(dir, SkillParser.MANIFEST_FILE)
+        val file = SkillPaths.resolveSafe(dir, SkillParser.MANIFEST_FILE) ?: return null
         if (!file.isFile || file.length() > SkillLimits.MAX_MANIFEST_BYTES.toLong()) return null
         return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
     }
 
     override fun readInstructions(name: String): String? {
         val dir = skillDir(name) ?: return null
-        val file = File(dir, SkillParser.INSTRUCTIONS_FILE)
+        val file = SkillPaths.resolveSafe(dir, SkillParser.INSTRUCTIONS_FILE) ?: return null
         if (!file.isFile || file.length() > SkillLimits.MAX_BODY_BYTES.toLong()) return null
-        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+        return runCatching { file.readText(Charsets.UTF_8).removePrefix("\uFEFF") }.getOrNull()
     }
 
     override fun listFiles(name: String): List<String> {
@@ -707,10 +713,13 @@ class FileSkillStorage(private val root: File) : SkillStorage {
         val prefix = baseCanonical.path + File.separator
         val out = ArrayList<String>()
         val limit = SkillLimits.MAX_RESOURCES * 4
+        val visited = HashSet<String>()
+        visited.add(baseCanonical.path)
         fun walk(dir: File, relPrefix: String) {
             val children = dir.listFiles()?.sortedBy { it.name } ?: return
             for (child in children) {
                 if (out.size >= limit) return
+                if (isSymlink(child)) continue
                 val canonical = runCatching { child.canonicalFile }.getOrNull() ?: continue
                 val inside = if (System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
                         .contains("win")
@@ -722,6 +731,7 @@ class FileSkillStorage(private val root: File) : SkillStorage {
                 if (!inside) continue
                 val rel = if (relPrefix.isEmpty()) child.name else "$relPrefix/${child.name}"
                 if (child.isDirectory) {
+                    if (!visited.add(canonical.path)) continue
                     walk(canonical, rel)
                 } else if (child.isFile) {
                     val safe = SkillPaths.sanitizeRelative(rel) ?: continue
@@ -762,8 +772,16 @@ class FileSkillStorage(private val root: File) : SkillStorage {
             }
             val rootCanonical = root.canonicalFile
             val target = File(rootCanonical, name)
+            if (isSymlink(target)) {
+                return SkillError("UNSAFE_PATH", "skill directory is a symlink")
+            }
             if (target.parentFile?.canonicalFile != rootCanonical) {
                 return SkillError("UNSAFE_PATH", "skill directory escapes storage root")
+            }
+            val targetCanonical = runCatching { target.canonicalFile }.getOrNull()
+                ?: return SkillError("UNSAFE_PATH", "cannot resolve skill directory")
+            if (targetCanonical.parentFile?.canonicalFile != rootCanonical) {
+                return SkillError("UNSAFE_PATH", "skill directory is a symlink outside storage root")
             }
             val stamp = System.nanoTime()
             val tmp = File(rootCanonical, ".tmp-$name-$stamp")
@@ -818,12 +836,17 @@ class FileSkillStorage(private val root: File) : SkillStorage {
 
     private fun skillDir(name: String): File? {
         if (!SkillParser.isValidName(name)) return null
-        return SkillPaths.resolveSafe(root, name)?.takeIf { it.isDirectory }
+        val lexical = File(root, name)
+        if (isSymlink(lexical)) return null
+        val resolved = SkillPaths.resolveSafe(root, name) ?: return null
+        if (resolved.name != name) return null
+        return resolved.takeIf { it.isDirectory }
     }
 
     private fun filesDir(name: String): File? {
         val dir = skillDir(name) ?: return null
         val files = File(dir, SkillParser.FILES_DIR)
+        if (isSymlink(files)) return null
         return if (files.isDirectory) files else null
     }
 }
@@ -912,6 +935,21 @@ object SkillUrlPolicy {
         if (host.isEmpty()) {
             return SkillError("INVALID_PARAMS", "URL has no host")
         }
+        // Android network security config blocks cleartext for non-loopback hosts.
+        if (scheme == "http" && !allowPrivateHosts) {
+            return SkillError(
+                "URL_BLOCKED",
+                "cleartext http is not allowed for skill downloads",
+                "Use an https:// URL for the skill package.",
+            )
+        }
+        if (scheme == "http" && !isLoopbackHost(host)) {
+            return SkillError(
+                "URL_BLOCKED",
+                "cleartext http is allowed only for loopback hosts",
+                "Use an https:// URL or a localhost URL.",
+            )
+        }
         if (!allowPrivateHosts && isPrivateHost(host)) {
             return SkillError(
                 "URL_BLOCKED",
@@ -920,6 +958,12 @@ object SkillUrlPolicy {
             )
         }
         return null
+    }
+
+    private fun isLoopbackHost(host: String): Boolean {
+        val h = host.removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+        if (h == "localhost" || h.endsWith(".localhost")) return true
+        return runCatching { java.net.InetAddress.getByName(h).isLoopbackAddress }.getOrDefault(false)
     }
 
     private fun isPrivateHost(host: String): Boolean {
@@ -936,7 +980,7 @@ object SkillUrlPolicy {
         return addresses.any { isPrivateAddress(it) }
     }
 
-    private fun isPrivateAddress(address: java.net.InetAddress): Boolean {
+    internal fun isPrivateAddress(address: java.net.InetAddress): Boolean {
         if (address.isAnyLocalAddress || address.isLoopbackAddress ||
             address.isLinkLocalAddress || address.isSiteLocalAddress ||
             address.isMulticastAddress
@@ -953,15 +997,51 @@ object SkillUrlPolicy {
             if (a == 192 && b == 168) return true
             if (a == 100 && b in 64..127) return true
             if (a == 198 && (b == 18 || b == 19)) return true
+            if (a >= 240) return true
             return false
         }
         if (bytes.size == 16) {
             val b0 = bytes[0].toInt() and 0xff
+            // NAT64 64:ff9b::/96 и local-use 64:ff9b:1::/48; прочие раскладки — блокируем.
+            if (b0 == 0x00 && (bytes[1].toInt() and 0xff) == 0x64 &&
+                (bytes[2].toInt() and 0xff) == 0xff && (bytes[3].toInt() and 0xff) == 0x9b
+            ) {
+                val tailZero = (4 until 12).all { bytes[it].toInt() == 0 }
+                if (tailZero) {
+                    val v4 = java.net.InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                    return isPrivateAddress(v4)
+                }
+                if (bytes[4].toInt() == 0 && (bytes[5].toInt() and 0xff) == 0x01) {
+                    val v4 = java.net.InetAddress.getByAddress(
+                        byteArrayOf(bytes[6], bytes[7], bytes[9], bytes[10]),
+                    )
+                    return isPrivateAddress(v4)
+                }
+                return true
+            }
+            // IPv4-translated ::ffff:0:a.b.c.d
+            if ((0 until 8).all { bytes[it].toInt() == 0 } &&
+                (bytes[8].toInt() and 0xff) == 0xff && (bytes[9].toInt() and 0xff) == 0xff &&
+                bytes[10].toInt() == 0 && bytes[11].toInt() == 0
+            ) {
+                val v4 = java.net.InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                return isPrivateAddress(v4)
+            }
+            if (b0 == 0x20 && (bytes[1].toInt() and 0xff) == 0x02) {
+                val v4 = java.net.InetAddress.getByAddress(bytes.copyOfRange(2, 6))
+                return isPrivateAddress(v4)
+            }
+            if (b0 == 0x20 && (bytes[1].toInt() and 0xff) == 0x01 &&
+                bytes[2].toInt() == 0 && bytes[3].toInt() == 0
+            ) return true
             if ((b0 and 0xfe) == 0xfc) return true
             if (b0 == 0xfe && (bytes[1].toInt() and 0xc0) == 0x80) return true
             // IPv4-mapped (::ffff:a.b.c.d)
-            val mapped = bytes.copyOfRange(0, 10).all { it.toInt() == 0 } &&
-                bytes[10].toInt() == 0xff && bytes[11].toInt() == 0xff
+            val prefixZero = bytes.copyOfRange(0, 10).all { it.toInt() == 0 }
+            if (prefixZero && bytes[10].toInt() == 0 && bytes[11].toInt() == 0) return true
+            val mapped = prefixZero &&
+                (bytes[10].toInt() and 0xff) == 0xff &&
+                (bytes[11].toInt() and 0xff) == 0xff
             if (mapped) {
                 val a = bytes[12].toInt() and 0xff
                 val b = bytes[13].toInt() and 0xff
@@ -970,6 +1050,8 @@ object SkillUrlPolicy {
                 if (a == 172 && b in 16..31) return true
                 if (a == 192 && b == 168) return true
                 if (a == 100 && b in 64..127) return true
+                if (a == 198 && (b == 18 || b == 19)) return true
+                if (a >= 240) return true
             }
             return false
         }
@@ -979,32 +1061,58 @@ object SkillUrlPolicy {
 
 /** Простой HTTP-загрузчик для Android/JVM (без внешних зависимостей). */
 object HttpSkillDownloader : SkillDownloader {
-    override fun download(url: String, maxBytes: Int): ByteArray {
+    override fun download(url: String, maxBytes: Int): ByteArray =
+        downloadInternal(url, maxBytes, allowPrivateHosts = false)
+
+    internal fun downloadInternal(
+        url: String,
+        maxBytes: Int,
+        allowPrivateHosts: Boolean,
+    ): ByteArray {
+        val client = okhttp3.OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> {
+                    val resolved = okhttp3.Dns.SYSTEM.lookup(hostname)
+                    if (resolved.isEmpty() ||
+                        (!allowPrivateHosts && resolved.any { SkillUrlPolicy.isPrivateAddress(it) })
+                    ) {
+                        throw java.net.UnknownHostException("blocked host: $hostname")
+                    }
+                    return resolved
+                }
+            })
+            .build()
         var current = url
         repeat(4) {
-            SkillUrlPolicy.validate(current)?.let { throw IOException(it.reason) }
-            val conn = URL(current).openConnection() as HttpURLConnection
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 15_000
-            conn.instanceFollowRedirects = false
-            conn.setRequestProperty("User-Agent", "LLDroid-Skills/1.0")
-            try {
-                val code = conn.responseCode
+            SkillUrlPolicy.validate(current, allowPrivateHosts)?.let { throw IOException(it.reason) }
+            val request = okhttp3.Request.Builder()
+                .url(current)
+                .header("User-Agent", "LLDroid-Skills/1.0")
+                .build()
+            client.newCall(request).execute().use { response ->
+                val code = response.code
                 if (code in 300..399) {
-                    val location = conn.getHeaderField("Location")
+                    val location = response.header("Location")
                         ?: throw IOException("redirect without Location header")
-                    val next = URL(URL(current), location).toString()
-                    SkillUrlPolicy.validate(next)?.let { throw IOException("redirect blocked: ${it.reason}") }
+                    val next = response.request.url.resolve(location)?.toString()
+                        ?: throw IOException("invalid redirect URL")
+                    SkillUrlPolicy.validate(next, allowPrivateHosts)?.let {
+                        throw IOException("redirect blocked: ${it.reason}")
+                    }
                     current = next
                     return@repeat
                 }
                 if (code !in 200..299) throw IOException("HTTP $code")
-                val declared = conn.contentLengthLong
-                if (declared > maxBytes) {
+                val body = response.body ?: throw IOException("empty response")
+                if (body.contentLength() > maxBytes) {
                     throw SkillLimitException("response is larger than $maxBytes bytes")
                 }
                 val out = ByteArrayOutputStream()
-                conn.inputStream.use { input ->
+                body.byteStream().use { input ->
                     val buf = ByteArray(8192)
                     var total = 0
                     while (true) {
@@ -1018,8 +1126,6 @@ object HttpSkillDownloader : SkillDownloader {
                     }
                 }
                 return out.toByteArray()
-            } finally {
-                conn.disconnect()
             }
         }
         throw IOException("too many redirects")
@@ -1262,7 +1368,8 @@ class SkillsRepository(
                     }
                     importZip(bytes, overwrite)
                 }
-                lowerName.endsWith(".json") -> importJsonManifest(bytes.toString(Charsets.UTF_8), overwrite)
+                lowerName.endsWith(".json") ->
+                    importJsonManifest(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"), overwrite)
                 else -> {
                     val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
                     if (text.startsWith("{") && !lowerName.endsWith(".md")) {
@@ -1316,7 +1423,15 @@ class SkillsRepository(
         val check = SkillUrlPolicy.validate(url, allowPrivateHosts)
         if (check != null) return SkillImportResult(error = check)
         val bytes = try {
-            downloader.download(url.trim(), SkillLimits.MAX_PACKAGE_BYTES)
+            if (downloader === HttpSkillDownloader) {
+                HttpSkillDownloader.downloadInternal(
+                    url.trim(),
+                    SkillLimits.MAX_PACKAGE_BYTES,
+                    allowPrivateHosts,
+                )
+            } else {
+                downloader.download(url.trim(), SkillLimits.MAX_PACKAGE_BYTES)
+            }
         } catch (e: SkillLimitException) {
             return err(
                 "LIMIT_EXCEEDED",
@@ -1546,11 +1661,12 @@ class SkillsRepository(
             if (instructionsPath != null) {
                 val md = entries.getValue(instructionsPath).toString(Charsets.UTF_8)
                 val split = SkillParser.splitFrontMatter(md)
-                body = split?.second ?: md.trim()
+                body = (split?.second ?: md.trim()).removePrefix("\uFEFF")
             }
             parsed = SkillParser.parseManifest(manifestText, body, resources.keys.toSet())
         } else {
             val md = entries.getValue(instructionsPath!!).toString(Charsets.UTF_8)
+                .removePrefix("\uFEFF")
             val split = SkillParser.splitFrontMatter(md)
                 ?: return err(
                     "INVALID_MANIFEST",

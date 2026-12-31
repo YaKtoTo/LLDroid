@@ -1,5 +1,9 @@
 package com.lldroid.agent.ui.v4
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.LaunchedEffect
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -84,6 +88,7 @@ fun V4ModelSheetContent(
     onReasoningChange: (ReasoningLevel) -> Unit,
 ) {
     val accent = LocalV4Accent.current
+    val reducedMotion = LocalV4ReducedMotion.current
     val scope = rememberCoroutineScope()
     val allProviders = remember(provider.id) {
         SettingsManager.providers().filter {
@@ -287,8 +292,10 @@ fun V4ModelSheetContent(
                             }
                             AnimatedVisibility(
                                 visible = expanded,
-                                enter = expandVertically(v4Tween(200)) + fadeIn(v4Tween(180)),
-                                exit = shrinkVertically(v4Tween(160)) + fadeOut(v4Tween(120)),
+                                enter = expandVertically(v4Tween(200, reducedMotion)) +
+                                    fadeIn(v4Tween(180, reducedMotion)),
+                                exit = shrinkVertically(v4Tween(160, reducedMotion)) +
+                                    fadeOut(v4Tween(120, reducedMotion)),
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -314,7 +321,9 @@ fun V4ModelSheetContent(
                                                 color = accent.primary,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable(enabled = !loading) { loadOther(other) }
+                                                    .clickable(enabled = loadingOtherId == null) {
+                                                        loadOther(other)
+                                                    }
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                             )
                                             if (loading) {
@@ -383,6 +392,8 @@ fun V4MenuSheetContent(
     onChats: () -> Unit,
     onNewChat: () -> Unit,
     onSettings: () -> Unit,
+    onMcp: () -> Unit,
+    onSkills: () -> Unit,
     onContext: () -> Unit,
     onShareMarkdown: () -> Unit,
     onShareJson: () -> Unit,
@@ -421,6 +432,25 @@ fun V4MenuSheetContent(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            V4SectionLabel(AppText.t("Расширения"))
+            V4Group {
+                V4Row(
+                    title = "MCP",
+                    subtitle = AppText.t("Серверы и инструменты MCP"),
+                    icon = V4Icons.Mcp,
+                    onClick = onMcp,
+                    chevron = true,
+                )
+                V4Row(
+                    title = AppText.t("Скиллы"),
+                    subtitle = AppText.t("Локальные инструкции для агента"),
+                    icon = V4Icons.Skill,
+                    onClick = onSkills,
+                    chevron = true,
+                )
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -465,7 +495,7 @@ private fun V4QuickTile(
             .clip(shape)
             .background(Color.White.copy(alpha = 0.045f))
             .border(1.dp, Color.White.copy(alpha = 0.075f), shape)
-            .clickable(onClick = onClick)
+            .v4Button(onClick = onClick)
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -493,7 +523,13 @@ private fun V4QuickTile(
 @Composable
 fun V4ContextSheetContent() {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val appCtx = ctx.applicationContext
+    // Compaction must finish even if the user closes the context sheet mid-request.
+    val scope = remember {
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate,
+        )
+    }
     val accent = LocalV4Accent.current
     val reduced = LocalV4ReducedMotion.current
     val isRunning = AgentSession.isRunning
@@ -505,10 +541,26 @@ fun V4ContextSheetContent() {
     val exactState = AgentSession.contextExact
     var autoCompact by remember { mutableStateOf(SettingsManager.autoCompact) }
     var expandedIndex by remember { mutableIntStateOf(-1) }
-    val fallback = remember(isRunning, checkpoint, compacting, usedState, limitState, exactState) {
-        AgentSession.buildContextOverview()
+    var fallback by remember { mutableStateOf<com.lldroid.agent.ContextOverview?>(null) }
+    var lastLive by remember { mutableStateOf<com.lldroid.agent.ContextOverview?>(live) }
+    LaunchedEffect(live) {
+        if (live != null) lastLive = live
     }
-    val ov = if (isRunning) (live ?: fallback) else fallback
+    LaunchedEffect(isRunning, checkpoint, compacting, usedState, limitState, exactState) {
+        if (!isRunning) {
+            fallback = withContext(Dispatchers.Default) { AgentSession.buildContextOverview() }
+        }
+    }
+    val ov = if (isRunning) (live ?: fallback) else (fallback ?: lastLive)
+    if (ov == null) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(AppText.t("Загрузка…"), color = V4Colors.OnVar)
+        }
+        return
+    }
     val limit = ov.limitTokens.coerceAtLeast(1)
     val fraction = (ov.usedTokens.toFloat() / limit).coerceIn(0f, 1f)
     val triggerPercent = ((ov.autoTriggerTokens.toLong() * 100L) / limit)
@@ -521,7 +573,7 @@ fun V4ContextSheetContent() {
     )
 
     fun toast(text: String) {
-        Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
+        Toast.makeText(appCtx, text, Toast.LENGTH_SHORT).show()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

@@ -46,6 +46,8 @@ object LlmApi {
         // Общий таймаут на весь вызов: защищает от drip-feed серверов,
         // которые бесконечно шлют заголовки/байты, не закрывая соединение.
         .callTimeout(300, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -226,17 +228,23 @@ object LlmApi {
     ) {
         if (model.isBlank()) return
         if (provider.builtIn && apiKey.isBlank()) return
-        if (SettingsManager.contextWindow(provider.id, model) > 0) return
+        // У custom-провайдера сохранённый контекст может устареть после
+        // перезапуска сервера/смены baseUrl — периодически перепроверяем /models.
+        if (SettingsManager.contextWindow(provider.id, model) > 0 &&
+            provider.kind != ProviderKind.CUSTOM_OPENAI
+        ) {
+            return
+        }
         val key = provider.id + "|" + model
         val now = System.currentTimeMillis()
         val last = contextProbeAt[key]
-        if (last != null && now - last < 10 * 60_000L) return
-        contextProbeAt[key] = now
+        if (last != null && now - last < 5 * 60_000L) return
         try {
             val entries = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
                 fetchModelEntries(provider, apiKey)
             } ?: return
             saveContextHints(provider, entries)
+            contextProbeAt[key] = now
             val found = SettingsManager.contextWindow(provider.id, model)
             Log.d(
                 "LLDroid",
@@ -244,7 +252,7 @@ object LlmApi {
                     if (found > 0) "$found" else "not advertised",
             )
         } catch (_: Exception) {
-            // Эвристика ContextWindow останется запасным вариантом.
+            // Ошибка ContextWindow остаётся fallback; повтор при следующем запуске.
         }
     }
 
@@ -295,7 +303,9 @@ object LlmApi {
         val headers = buildMap {
             if (apiKey.isNotBlank()) put("Authorization", "Bearer ${apiKey.trim()}")
         }
-        val data = getJson(url, headers).optJSONArray("data") ?: return emptyList()
+        val root = getJson(url, headers)
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val rootHint = ContextWindow.parseHint(root)
         val out = ArrayList<ModelEntry>()
         for (i in 0 until data.length()) {
             val item = data.optJSONObject(i) ?: continue
@@ -303,7 +313,7 @@ object LlmApi {
             if (id.isEmpty()) continue
             out += ModelEntry(
                 id,
-                ContextWindow.parseHint(item) ?: 0,
+                ContextWindow.parseHint(item) ?: rootHint ?: 0,
                 ReasoningOptions.parseModel(item),
             )
         }

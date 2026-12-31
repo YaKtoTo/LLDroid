@@ -1,0 +1,8 @@
+LLDroid 1.0.0 — first stable release.
+
+- Audit stabilization; HMAC connector authentication.
+- UI v4: Liquid Glass, New chat, configured-provider model picker, Markdown/code.
+- Debian 13 (PRoot on 4 KB, qemu-user on 16 KB), apt/gcc/git/Python, /workspace.
+- Reliable model JSON, reasoning levels, OpenCode Zen, MCP client + MCP/Skills screens, local skills, diagnostics.
+- llama.cpp meta.n_ctx fix (#20).
+- 1.0.x: voice UI, WorkManager, SMS/calls, extra languages.

@@ -37,12 +37,32 @@ object WebTools {
             "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    private val strictDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val resolved = okhttp3.Dns.SYSTEM.lookup(hostname)
+            if (resolved.isEmpty() || resolved.any { isPrivateAddress(it) }) {
+                throw java.net.UnknownHostException("blocked host: $hostname")
+            }
+            return resolved
+        }
+    }
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
+        .dns(strictDns)
         .build()
+    private val localClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+    private val SENSITIVE_HEADERS = listOf(
+        "Authorization", "Proxy-Authorization", "X-API-KEY", "X-Api-Key", "api-key", "Cookie",
+        "X-Subscription-Token",
+    )
 
     private class BlockedHostException(message: String) : IOException(message)
 
@@ -282,6 +302,7 @@ object WebTools {
                 return@withContext null
             }
             if (isPrivateHost(parsed.host)) return@withContext null
+            if (parsed.scheme == "http" && !isPrivateHost(parsed.host)) return@withContext null
             val request = Request.Builder()
                 .url(parsed)
                 .header("User-Agent", USER_AGENT)
@@ -306,7 +327,7 @@ object WebTools {
         }
 
     private fun execute(request: Request): Pair<Int, String> {
-        return executeChecked(request, allowLocal = true).use { response ->
+        return executeChecked(request, allowLocal = SettingsManager.allowLocalWeb).use { response ->
             val raw = response.body
             if (raw == null) return response.code to ""
             val bytes = readLimited(raw.byteStream(), MAX_PAGE_BYTES + 1)
@@ -320,6 +341,9 @@ object WebTools {
     private fun validateHost(url: HttpUrl, allowLocal: Boolean, redirect: Boolean) {
         if (url.scheme != "http" && url.scheme != "https") {
             throw BlockedHostException("Only http/https URLs are allowed")
+        }
+        if (url.scheme == "http" && !isPrivateHost(url.host)) {
+            throw BlockedHostException("HTTPS is required for public hosts")
         }
         if (!allowLocal && isPrivateHost(url.host)) {
             throw BlockedHostException(
@@ -337,9 +361,10 @@ object WebTools {
     private fun executeChecked(request: Request, allowLocal: Boolean): Response {
         var current = request
         var redirects = 0
+        val httpClient = if (allowLocal) localClient else client
         while (true) {
             validateHost(current.url, allowLocal, redirect = redirects > 0)
-            val response = client.newCall(current).execute()
+            val response = httpClient.newCall(current).execute()
             val location = response.header("Location")
             val code = response.code
             if (code in 300..399 && code != 304 && !location.isNullOrBlank()) {
@@ -352,7 +377,13 @@ object WebTools {
                 }
                 val next = current.url.resolve(location)
                     ?: throw IOException("Invalid redirect URL")
-                current = current.newBuilder().url(next).build()
+                val builder = current.newBuilder().url(next)
+                if (next.host != current.url.host || next.scheme != current.url.scheme ||
+                    next.port != current.url.port
+                ) {
+                    for (header in SENSITIVE_HEADERS) builder.removeHeader(header)
+                }
+                current = builder.build()
                 continue
             }
             return response
@@ -370,6 +401,9 @@ object WebTools {
             if (!allowLocal && isPrivateHost(parsed.host)) {
                 return@withContext "ERROR: Local/private network URLs are blocked. " +
                     "Enable Settings → Web → Allow local hosts."
+            }
+            if (parsed.scheme == "http" && !isPrivateHost(parsed.host)) {
+                return@withContext "ERROR: HTTPS is required for public hosts"
             }
             val request = Request.Builder()
                 .url(parsed)
@@ -543,7 +577,7 @@ object WebTools {
         val addresses = try {
             InetAddress.getAllByName(h)
         } catch (_: java.net.UnknownHostException) {
-            return false
+            return true
         } catch (_: Exception) {
             return true
         }
@@ -576,10 +610,47 @@ object WebTools {
             val prefixZero = (0 until 10).all { bytes[it].toInt() == 0 }
             val mapped = prefixZero &&
                 ((bytes[10].toInt() and 0xFF) == 0xFF || (bytes[10].toInt() == 0 && bytes[11].toInt() == 0))
-            if (mapped && (bytes[10].toInt() and 0xFF) == 0xFF) {
+            if (prefixZero && (bytes[10].toInt() and 0xFF) == 0xFF && (bytes[11].toInt() and 0xFF) == 0xFF) {
                 val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
                 return isPrivateAddress(v4)
             }
+            if (prefixZero && bytes[10].toInt() == 0 && bytes[11].toInt() == 0) return true
+            // NAT64 64:ff9b::/96 и local-use 64:ff9b:1::/48; прочие раскладки — консервативно блокируем.
+            if ((bytes[0].toInt() and 0xFF) == 0x00 && (bytes[1].toInt() and 0xFF) == 0x64 &&
+                (bytes[2].toInt() and 0xFF) == 0xFF && (bytes[3].toInt() and 0xFF) == 0x9B
+            ) {
+                val tailZero = (4 until 12).all { bytes[it].toInt() == 0 }
+                if (tailZero) {
+                    val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                    return isPrivateAddress(v4)
+                }
+                if (bytes[4].toInt() == 0 && (bytes[5].toInt() and 0xFF) == 0x01) {
+                    val b6 = bytes[6]
+                    val b7 = bytes[7]
+                    val b9 = bytes[9]
+                    val b10 = bytes[10]
+                    val v4 = InetAddress.getByAddress(byteArrayOf(b6, b7, b9, b10))
+                    return isPrivateAddress(v4)
+                }
+                return true
+            }
+            // IPv4-translated ::ffff:0:a.b.c.d
+            if ((0 until 8).all { bytes[it].toInt() == 0 } &&
+                (bytes[8].toInt() and 0xFF) == 0xFF && (bytes[9].toInt() and 0xFF) == 0xFF &&
+                bytes[10].toInt() == 0 && bytes[11].toInt() == 0
+            ) {
+                val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                return isPrivateAddress(v4)
+            }
+            // 6to4 2002::/16 — встроенный IPv4 в байтах 2..5.
+            if ((bytes[0].toInt() and 0xFF) == 0x20 && (bytes[1].toInt() and 0xFF) == 0x02) {
+                val v4 = InetAddress.getByAddress(bytes.copyOfRange(2, 6))
+                return isPrivateAddress(v4)
+            }
+            // Teredo 2001:0000::/32 — консервативно приватный.
+            if ((bytes[0].toInt() and 0xFF) == 0x20 && (bytes[1].toInt() and 0xFF) == 0x01 &&
+                bytes[2].toInt() == 0 && bytes[3].toInt() == 0
+            ) return true
             val first = bytes[0].toInt() and 0xFF
             // Unique local fc00::/7
             if ((first and 0xFE) == 0xFC) return true

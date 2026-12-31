@@ -85,19 +85,23 @@ internal object ContextCompactor {
         }
         if (live.isEmpty()) return IdleResult.Empty
 
+        val provider = SettingsManager.activeProvider()
+        val contextLimit = ContextWindow.resolve(provider, model)
+        // На маленьком окне хвост recent-context не должен съедать всё окно.
+        val keepBudget = minOf(ContextHistory.KEEP_TOKENS, maxOf(1_000, contextLimit / 4))
         val costs = live.map { TokenBudget.estimateText(renderSummaryMessage(it)) + 1 }
         var total = 0
         var keepIndex = live.size - 1
         for (i in live.indices.reversed()) {
             val cost = costs[i]
-            if (total > 0 && total + cost > ContextHistory.KEEP_TOKENS) break
+            if (total > 0 && total + cost > keepBudget) break
             total += cost
             keepIndex = i
-            if (total >= ContextHistory.KEEP_TOKENS) break
+            if (total >= keepBudget) break
         }
         // Вся история помещается в keep-бюджет: оставляем только последний обмен,
         // чтобы не дублировать весь диалог рядом с саммари (как в OpenCode).
-        if (keepIndex == 0 && total <= ContextHistory.KEEP_TOKENS) {
+        if (keepIndex == 0 && total <= keepBudget) {
             val lastUser = live.indexOfLast { it.role == ChatRole.USER }
             if (lastUser > 0) {
                 keepIndex = lastUser
@@ -108,10 +112,10 @@ internal object ContextCompactor {
         val keepFromId = live[keepIndex].id
         val coveredThroughId = live.maxOf { it.id }
 
-        val provider = SettingsManager.activeProvider()
-        val contextLimit = ContextWindow.resolve(provider, model)
         // Бюджет исходника в токенах с запасом на промпт и ответ саммари.
-        val sourceLimitTokens = (contextLimit - 1_500).coerceAtLeast(1_500)
+        val sourceLimitTokens = (contextLimit - 1_500)
+            .coerceAtLeast(contextLimit * 2 / 5)
+            .coerceAtLeast(256)
         val previousText = if (previous != null) {
             val cpTurn = history.firstOrNull { it.isCheckpoint }?.text
             cpTurn ?: ContextHistory.formatCheckpoint(
@@ -123,9 +127,9 @@ internal object ContextCompactor {
         }
         // Прошлый чекпойнт не должен съедать весь бюджет source: иначе на
         // маленьком окне саммари снова уходит в overflow.
-        val previousCharBudget = ((sourceLimitTokens / 2).coerceAtLeast(256) * 4)
-            .coerceAtMost(16_000)
-        val previousSnippet = SecretRedactor.redact(previousText.take(previousCharBudget))
+        // Консервативно: ~2 символа на токен для кириллицы/CJK.
+        val previousCharBudget = minOf(16_000, maxOf(256, sourceLimitTokens / 2) * 2)
+        val previousSnippet = SecretRedactor.redact(previousText).take(previousCharBudget)
         val chunks = ArrayList<String>()
         var tokens = if (previousSnippet.isBlank()) 0 else TokenBudget.estimateText(previousSnippet) + 2
         var omitted = false
@@ -149,7 +153,8 @@ internal object ContextCompactor {
         }.trim()
         if (source.isBlank()) return IdleResult.Empty
 
-        val summary = summarize(provider, model, source)
+        val summaryBudget = minOf(1200, maxOf(128, contextLimit / 3))
+        val summary = summarize(provider, model, source, summaryBudget)
             ?: return IdleResult.Failed("model returned no summary")
         return IdleResult.Success(
             ContextCheckpoint(
@@ -166,6 +171,7 @@ internal object ContextCompactor {
         provider: ProviderConfig,
         model: String,
         source: String,
+        maxTokens: Int = 1200,
     ): String? {
         if (model.isBlank()) return null
         val apiKey = SettingsManager.apiKey(provider)
@@ -179,7 +185,7 @@ internal object ContextCompactor {
                 apiKey,
                 model,
                 messages,
-                1200,
+                maxTokens,
                 reasoningLevel = ReasoningLevel.OFF,
             ).trim().takeIf { it.isNotEmpty() }
         } catch (e: kotlinx.coroutines.CancellationException) {

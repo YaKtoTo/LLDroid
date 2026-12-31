@@ -72,6 +72,8 @@ internal fun v4ReasoningLabel(level: com.lldroid.agent.ReasoningLevel): String {
 internal fun v4ContextKindLabel(kind: String): String = when (kind) {
     "system" -> AppText.t("Системный промпт")
     "memory" -> AppText.t("Память")
+    "skills" -> AppText.t("Скиллы")
+    "mcp" -> "MCP"
     "checkpoint" -> AppText.t("Чекпойнт")
     "goal" -> AppText.t("Цель")
     "history_user" -> AppText.t("История · пользователь")

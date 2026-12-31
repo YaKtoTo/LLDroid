@@ -58,6 +58,10 @@ internal object ContextInspector {
                 role == "system" -> {
                     if (content.startsWith("<conversation-checkpoint>")) {
                         "checkpoint"
+                    } else if (content.startsWith("Available skills")) {
+                        "skills"
+                    } else if (content.startsWith("Available MCP tools")) {
+                        "mcp"
                     } else if (!systemSeen) {
                         systemSeen = true
                         "system"
@@ -73,14 +77,20 @@ internal object ContextInspector {
                 role == "user" && isFeedbackText(content) -> "message"
                 else -> role
             }
+            val secret = content.startsWith("Secret value:")
+            val display = if (secret) {
+                "Secret value: [redacted]"
+            } else {
+                SecretRedactor.redact(content)
+            }
             entries.add(
                 ContextEntry(
                     index = i,
                     role = role,
                     kind = kind,
-                    preview = preview(content),
-                    chars = content.length,
-                    tokens = TokenBudget.estimateText(content) + 2,
+                    preview = if (secret) display else preview(display),
+                    chars = display.length,
+                    tokens = TokenBudget.estimateText(display) + 2,
                 ),
             )
         }
@@ -102,17 +112,60 @@ internal object ContextInspector {
         limitTokens: Int,
         exact: Boolean,
         autoTriggerTokens: Int,
+        skillsBlock: String = "",
+        mcpBlock: String = "",
+        memoryBlock: String = "",
     ): ContextOverview {
         val entries = ArrayList<ContextEntry>()
         var idx = 0
+        val sysDisplay = SecretRedactor.redact(systemPrompt)
         entries.add(
             ContextEntry(
                 index = idx++,
                 role = "system",
                 kind = "system",
-                preview = preview(systemPrompt),
-                chars = systemPrompt.length,
-                tokens = TokenBudget.estimateText(systemPrompt) + 2,
+                preview = preview(sysDisplay),
+                chars = sysDisplay.length,
+                tokens = TokenBudget.estimateText(sysDisplay) + 2,
+            ),
+        )
+        if (memoryBlock.isNotBlank()) {
+            val memDisplay = SecretRedactor.redact(memoryBlock)
+            entries.add(
+                ContextEntry(
+                    index = idx++,
+                    role = "system",
+                    kind = "memory",
+                    preview = preview(memDisplay),
+                    chars = memDisplay.length,
+                    tokens = TokenBudget.estimateText(memDisplay) + 2,
+                ),
+            )
+        }
+        val skillsText = "Available skills (load with skill {\"name\":...}):\n" + skillsBlock.ifBlank {
+            "No local skills installed. Use skill_install to add one from URL, file path or inline text."
+        }
+        entries.add(
+            ContextEntry(
+                index = idx++,
+                role = "system",
+                kind = "skills",
+                preview = preview(skillsText),
+                chars = skillsText.length,
+                tokens = TokenBudget.estimateText(skillsText) + 2,
+            ),
+        )
+        val mcpText = "Available MCP tools (call with mcp_call):\n" + mcpBlock.ifBlank {
+            "No connected MCP servers. Use mcp_install to add a Streamable HTTP/SSE server."
+        }
+        entries.add(
+            ContextEntry(
+                index = idx++,
+                role = "system",
+                kind = "mcp",
+                preview = preview(mcpText),
+                chars = mcpText.length,
+                tokens = TokenBudget.estimateText(mcpText) + 2,
             ),
         )
         for (turn in history) {
@@ -121,14 +174,15 @@ internal object ContextInspector {
                 turn.role == "user" -> "history_user"
                 else -> "history_assistant"
             }
+            val turnDisplay = SecretRedactor.redact(turn.text)
             entries.add(
                 ContextEntry(
                     index = idx++,
                     role = turn.role,
                     kind = kind,
-                    preview = preview(turn.text),
-                    chars = turn.text.length,
-                    tokens = TokenBudget.estimateText(turn.text) + 2,
+                    preview = preview(turnDisplay),
+                    chars = turnDisplay.length,
+                    tokens = TokenBudget.estimateText(turnDisplay) + 2,
                 ),
             )
         }
@@ -144,12 +198,31 @@ internal object ContextInspector {
     }
 
     private fun isToolResultText(content: String): Boolean =
-        content.startsWith("Tool ") ||
+        TOOL_RESULT_PREFIX.containsMatchIn(content) ||
+            content.startsWith("Tool ") ||
             content.startsWith("Tool result") ||
             content.startsWith("UI diff") ||
             content.startsWith("Got event") ||
             content.startsWith("Waited ") ||
             content.startsWith("screen_diff") ||
+            content.startsWith("OCR ") ||
+            content.startsWith("OCR result:") ||
+            content.startsWith("Full UI tree XML:") ||
+            content.startsWith("Permission status:") ||
+            content.startsWith("Vision ") ||
+            content.startsWith("Web search results:") ||
+            content.startsWith("Web page content:") ||
+            content.startsWith("annotate result:") ||
+            content.startsWith("wait_for_change:") ||
+            content.startsWith("wait_stable:") ||
+            content.startsWith("system(") ||
+            content.startsWith("see:") ||
+            content.startsWith("see_file:") ||
+            content.startsWith("see_region:") ||
+            content.startsWith("see_grid:") ||
+            content.startsWith("UI tree written to") ||
+            content.startsWith("{\"results\"") ||
+            content.startsWith("{\"ok\":") ||
             content.contains("\nUI:\n") && content.startsWith("Current app:") == false
 
     private fun isFeedbackText(content: String): Boolean =
@@ -157,6 +230,8 @@ internal object ContextInspector {
             content.startsWith("Verification FAILED") ||
             content.startsWith("Your reply") ||
             content.startsWith("Your JSON")
+
+    private val TOOL_RESULT_PREFIX = Regex("^[a-z][a-z0-9_]* result:\\n")
 
     private fun preview(text: String): String {
         val t = text.trim()

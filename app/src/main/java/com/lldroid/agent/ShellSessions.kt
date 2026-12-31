@@ -157,7 +157,7 @@ object ShellSessions {
                 Log.d(
                     TAG,
                     "session reader EOF id=${session.id} exit=$code len=${session.buffer.length} " +
-                        "tail=${session.buffer.toString().takeLast(160).replace('\n', ' ')}",
+                        "tail=${SecretRedactor.redact(session.buffer.toString()).takeLast(160).replace('\n', ' ')}",
                 )
                 session.lock.notifyAll()
             }
@@ -170,7 +170,7 @@ object ShellSessions {
             ?: return SendResult(false, "", null, "session not found: ${id.trim()}")
         if (command.isBlank()) return SendResult(false, "", null, "empty command")
         if (!ActionExecutor.isSessionCommandAllowed(command, session.allowSudo)) {
-            return SendResult(false, "", null, "blocked by policy: ${command.take(120)}")
+            return SendResult(false, "", null, "blocked by policy: ${SecretRedactor.redact(command).take(120)}")
         }
         val timeout = timeoutMs.coerceIn(500L, 120_000L)
         synchronized(session.lock) {
@@ -191,7 +191,7 @@ object ShellSessions {
             try {
                 session.writer.write(script)
                 session.writer.flush()
-                Log.d(TAG, "session send id=${session.id} seq=${session.cmdSeq} cmd=${command.take(120)}")
+                Log.d(TAG, "session send id=${session.id} seq=${session.cmdSeq} cmd=${SecretRedactor.redact(command).take(120)}")
             } catch (e: Exception) {
                 closeInternal(session)
                 return SendResult(false, "", null, "write failed: ${e.message}")

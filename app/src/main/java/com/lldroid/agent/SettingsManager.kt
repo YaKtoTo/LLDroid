@@ -54,6 +54,7 @@ object SettingsManager {
             migrateSearchKeyToPerProvider()
             migrateDeepSeekModel()
             migrateBubbleClose()
+            initLanguageFirstLaunch()
         }
         ModelsDevCatalog.init(context.applicationContext)
     }
@@ -65,6 +66,14 @@ object SettingsManager {
      * у всех, кто закрыл индикатор. В 0.8 крестик скрывает только до следующего
      * запуска, поэтому один раз возвращаем индикатор и даём выключить его снова.
      */
+    /** Первый запуск: язык интерфейса из системного; неподдерживаемый → English. */
+    private fun initLanguageFirstLaunch() {
+        if (prefs.contains(KEY_LANGUAGE)) return
+        val sys = java.util.Locale.getDefault().language.lowercase(java.util.Locale.ROOT)
+        val selected = if (sys == "ru") AppLanguage.RU else AppLanguage.EN
+        prefs.edit().putString(KEY_LANGUAGE, selected.code).apply()
+    }
+
     private fun migrateBubbleClose() {
         if (prefs.getBoolean(KEY_BUBBLE_CLOSE_MIGRATED, false)) return
         prefs.edit()
@@ -199,15 +208,56 @@ object SettingsManager {
         }
     }
 
+    /** Признак того, что enc1-конфиг MCP не удалось расшифровать (не сбрасывать молча). */
+    @Volatile
+    var mcpConfigCorrupted: Boolean = false
+        private set
+
     /** JSON-конфиг MCP-серверов клиента (см. McpConfigCodec). */
     var mcpServersJson: String
         get() = try {
-            if (!isInitialized) "" else prefs.getString(KEY_MCP_SERVERS_JSON, "") ?: ""
+            if (!isInitialized) {
+                ""
+            } else {
+                val stored = prefs.getString(KEY_MCP_SERVERS_JSON, "") ?: ""
+                when {
+                    stored.isBlank() -> {
+                        mcpConfigCorrupted = false
+                        ""
+                    }
+                    SecretCipher.isEncrypted(stored) -> {
+                        val decrypted = SecretCipher.decrypt(stored)
+                        if (decrypted == null) {
+                            mcpConfigCorrupted = true
+                            ""
+                        } else {
+                            mcpConfigCorrupted = false
+                            decrypted
+                        }
+                    }
+                    else -> {
+                        // Миграция старого открытого JSON с токенами на enc1:.
+                        mcpConfigCorrupted = false
+                        val migrated = runCatching { SecretCipher.encrypt(stored) }.getOrNull()
+                        if (migrated != null) {
+                            prefs.edit().putString(KEY_MCP_SERVERS_JSON, migrated).apply()
+                        }
+                        stored
+                    }
+                }
+            }
         } catch (_: Exception) {
             ""
         }
         set(value) {
-            if (isInitialized) prefs.edit().putString(KEY_MCP_SERVERS_JSON, value).apply()
+            if (!isInitialized) return
+            val stored = if (value.isBlank()) {
+                ""
+            } else {
+                runCatching { SecretCipher.encrypt(value) }.getOrDefault(value)
+            }
+            mcpConfigCorrupted = false
+            prefs.edit().putString(KEY_MCP_SERVERS_JSON, stored).apply()
         }
 
     /** Разрешить webfetch к localhost/LAN (по умолчанию выключено). */
@@ -319,8 +369,8 @@ object SettingsManager {
     var language: AppLanguage
         get() {
             try {
-                if (!isInitialized) return AppLanguage.RU
-                return AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.RU.code))
+                if (!isInitialized) return AppLanguage.EN
+                return AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.EN.code))
             } catch (_: Exception) {
                 return AppLanguage.RU
             }
@@ -454,10 +504,20 @@ object SettingsManager {
 
     fun saveCustomProvider(provider: ProviderConfig) {
         if (!isInitialized || provider.builtIn) return
+        val old = customProviders().firstOrNull { it.id == provider.id }
         val list = customProviders().filter { it.id != provider.id } + provider
         val array = org.json.JSONArray()
         list.forEach { array.put(it.toJson()) }
-        prefs.edit().putString(KEY_CUSTOM_PROVIDERS, array.toString()).apply()
+        val editor = prefs.edit().putString(KEY_CUSTOM_PROVIDERS, array.toString())
+        if (old != null && old.baseUrl != provider.baseUrl) {
+            prefs.all.keys
+                .filter {
+                    it.startsWith(KEY_CONTEXT_PREFIX + provider.id + "|") ||
+                        it.startsWith(KEY_REASONING_OPTIONS_PREFIX + provider.id + "|")
+                }
+                .forEach { editor.remove(it) }
+        }
+        editor.apply()
     }
 
     fun removeCustomProvider(id: String) {
@@ -523,7 +583,7 @@ object SettingsManager {
 
     fun setContextWindow(providerId: String, model: String, tokens: Int) {
         if (!isInitialized) return
-        if (tokens !in ContextWindow.MIN_TOKENS..ContextWindow.MAX_TOKENS) return
+        if (tokens !in ContextWindow.MIN_SERVER_TOKENS..ContextWindow.MAX_TOKENS) return
         prefs.edit().putInt(contextKey(providerId, model), tokens).apply()
     }
 
