@@ -1,0 +1,4 @@
+LLDroid 1.0.1 — исправление для Android 10–12.
+
+- Исправлен краш при запуске (NoClassDefFoundError: RuntimeShader) на Android 10–12 из-за R8 API-outlining в Liquid Glass; проверено на Redmi 6 (Android 10, armv7).
+- Установка поверх 1.0.0 сохраняет чаты и настройки.

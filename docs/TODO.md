@@ -1,5 +1,7 @@
 # Незавершённое
 
+> **31.12.2026 (хотфикс 1.0.1):** ветка `fix/1.0.1`, `versionName=1.0.1`, `versionCode=10001000`; исправлен краш release-сборки на Android 10–12 (`RuntimeShader` check-cast от R8); проверено на Redmi 6 (Android 10, armv7), все проверки зелёные. Далее: merge в `master`, тег `v1.0.1`, GitHub Release, обновить F-Droid metadata/MR `!65240` на 1.0.1.
+
 > **31.12.2026 (релиз):** LLDroid **1.0.0** опубликован: тег `v1.0.0`, GitHub Release с подписанным APK, issue #20 закрыт. Остаются задачи 1.0.x (см. ниже).
 
 > **31.12.2026 (актуально):** ветка `feat/1.0.0-final`, `versionName=1.0.0`, `versionCode=10000000`; 725 JVM-тестов, 174 Python, 55 connector (+1 skip), lint 0 ошибок, `assembleDebug` — зелёные; Samsung Galaxy A56 5G (Android 17 / One UI 9.0) live-проверен (Settings-задача, MCP, скиллы, оверлей); 16 КБ x86_64 эмулятор — приложение запускается. Осталось: release keystore + 4 GitHub-секрета → подписанный `v1.0.0`, merge в `master`, тег, GitHub Release; Redmi armv7 и физический arm64 16 КБ live; issue #20 закрыть после 1.0.0. Старые заметки ниже — исторические.

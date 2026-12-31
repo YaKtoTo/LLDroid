@@ -746,7 +746,10 @@ fun Modifier.v4Glass(
             null
         }
     }
-    val lensShader: Any? = remember(glassLayer, glassEnabled) {
+    // Явный T = Any? у remember: иначе тип выводится как RuntimeShader?, и R8
+    // оставляет безусловный check-cast через API-outline helper, который падает
+    // с NoClassDefFoundError на Android 10–12 (API 29–32) даже при null.
+    val lensShader: Any? = remember<Any?>(glassLayer, glassEnabled) {
         if (glassEnabled && glassLayer != null && Build.VERSION.SDK_INT >= 33) {
             runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull()
         } else {

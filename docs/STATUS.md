@@ -4,6 +4,12 @@
 
 ---
 
+## Релиз 1.0.1 (31.12.2026)
+
+- **Хотфикс Android 10–12 (31.12.2026):** найден и исправлен краш release-сборки 1.0.0 на Redmi 6 (Android 10 / API 29, armeabi-v7a): `NoClassDefFoundError: Failed resolution of: Landroid/graphics/RuntimeShader;` в `V4ThemeKt.v4Glass`. Причина — R8 API outlining превращал `remember`-значение шейдера (выведенный тип `RuntimeShader?`) в безусловный check-cast через synthetic helper `LC0.d.c(Object)` даже при выключенном Liquid Glass; на API 29–32 класса `RuntimeShader` нет, поэтому падало до входа в SDK-ветку. Исправление: `remember<Any?>` для `lensShader` в `V4Theme.kt` (явный тип `Any?` убирает безусловный cast; вызовы `RuntimeShader` остаются только под `Build.VERSION.SDK_INT >= 33`). Версия поднята до `1.0.1` / `versionCode 10001000` (`app/build.gradle.kts`), добавлены release notes `v1.0.1.md`, fastlane-чейнджлоги `10001000.txt`; из `10000000.txt` убраны оставшиеся упоминания OpenCode Zen и планов 1.0.x. Проверки: 725 JVM-тестов, `lintDebug` 0 ошибок, `assembleDebug`, подписанный `assembleRelease` (release keystore), Python 174, connector 55 (+1 skip), `check_secrets`, `check_debian_runtime`, `check_legal_assets` — OK. Подписанный 1.0.1 установлен на Redmi 6 (Android 10, armv7): приложение запускается, чат и экран Оформление → Жидкое стекло работают без крашей. Примечание: на Poco стоит debug-подпись (versionCode 10000000), поэтому release 1.0.1 поверх неё не ставится без удаления данных — не трогали.
+
+- **F-Droid (31.12.2026):** MR `!65240` в `fdroiddata` открыт, но pipeline не запускается из-за требования GitLab подтвердить личность аккаунта (телефон + карта); после релиза 1.0.1 metadata в MR нужно обновить на versionCode 10001000 и тег `v1.0.1`.
+
 ## Релиз 1.0.0 (31.12.2026)
 
 - **F-Droid (31.12.2026):** подготовлен `docs/release/fdroiddata/com.lldroid.agent.yml` для MR (versionCode 10000000, commit `722380c...`, `gradle: - yes`, `prebuild` chmod gradlew + local.properties, `AntiFeatures: NonFreeNet`, scanignore для Debian/qemu/tessdata/legal); `fdroid readmeta` — OK; чистая сборка из тега `v1.0.0` без подписи даёт `app-release-unsigned.apk` (versionCode 10000000 / 1.0.0). Осталось открыть MR в `fdroiddata` (нужен вход в GitLab).
