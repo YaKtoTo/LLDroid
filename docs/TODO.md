@@ -1,6 +1,6 @@
 # Незавершённое
 
-> **31.12.2026 (хотфикс 1.0.1):** ветка `fix/1.0.1`, `versionName=1.0.1`, `versionCode=10001000`; исправлен краш release-сборки на Android 10–12 (`RuntimeShader` check-cast от R8); проверено на Redmi 6 (Android 10, armv7), все проверки зелёные. Далее: merge в `master`, тег `v1.0.1`, GitHub Release, обновить F-Droid metadata/MR `!65240` на 1.0.1.
+> **31.12.2026 (хотфикс 1.0.1 выпущен):** ветка `fix/1.0.1` влита в `master`, тег `v1.0.1`, GitHub Release опубликован (подписанный APK, SHA-256 в ассетах); исправлен краш release-сборки на Android 10–12 (`RuntimeShader` check-cast от R8); проверено на Redmi 6 (Android 10, armv7), CI/Release зелёные. F-Droid metadata в MR `!65240` обновлена на 1.0.1; осталось дождаться подтверждения личности GitLab и перезапустить pipeline. Актуальные задачи 1.0.x — ниже.
 
 > **31.12.2026 (релиз):** LLDroid **1.0.0** опубликован: тег `v1.0.0`, GitHub Release с подписанным APK, issue #20 закрыт. Остаются задачи 1.0.x (см. ниже).
 

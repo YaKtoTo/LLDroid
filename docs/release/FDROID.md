@@ -12,7 +12,8 @@ fastlane/metadata/android/
 │   ├── full_description.txt
 │   ├── changelogs/
 │   │   ├── 16.txt
-│   │   └── 10000000.txt
+│   │   ├── 10000000.txt
+│   │   └── 10001000.txt
 │   └── images/
 │       ├── icon.png
 │       └── phoneScreenshots/
@@ -22,7 +23,8 @@ fastlane/metadata/android/
     ├── full_description.txt
     ├── changelogs/
     │   ├── 16.txt
-    │   └── 10000000.txt
+    │   ├── 10000000.txt
+    │   └── 10001000.txt
     └── images/
         ├── icon.png
         └── phoneScreenshots/
@@ -31,8 +33,8 @@ fastlane/metadata/android/
 - `title.txt` — до 30 символов; `short_description.txt` — до 80; `full_description.txt` — до 4000;
 - `changelogs/<versionCode>.txt` — заметки для конкретного `versionCode`;
 - `images/icon.png` — 512×512 PNG; `phoneScreenshots/` — en из `docs/assets/screenshots/`, ru из `docs/assets/screenshots/ru/`.
-- В `changelogs/10000000.txt` лежит черновик для версии 1.0.0 (versionCode 10000000).
-  Перед релизом обновите его под фактический состав изменений.
+- `changelogs/10000000.txt` — 1.0.0 (versionCode 10000000), `changelogs/10001000.txt` — 1.0.1 (versionCode 10001000, хотфикс Android 10–12).
+  Перед релизом обновите соответствующий файл под фактический состав изменений.
 
 ## 2. Anti-features
 
@@ -67,7 +69,7 @@ fastlane/metadata/android/
 (в MR в `fdroiddata` он кладётся как `metadata/com.lldroid.agent.yml`).
 
 Ключевые моменты:
-- `commit` — полный SHA коммита тега `v1.0.0` (`722380c66bcdec3390428a9f52bc4f59c0e64473`);
+- `commit` — полный SHA коммита тега `v1.0.1` (`7388889e7af25017a68f71bd173dd4b841528b2f`, versionName 1.0.1 / versionCode 10001000);
 - `gradle: - yes` — у проекта нет flavor, fdroidserver сам запускает `assembleRelease`;
 - `prebuild`: `chmod +x gradlew` (в git-е у `gradlew` режим 100644) и `local.properties`;
 - `output`: `app/build/outputs/apk/release/app-release-unsigned.apk`;
@@ -86,7 +88,7 @@ fastlane/metadata/android/
 - JDK 17 (Temurin 17, как в CI);
 - Android SDK: `platforms;android-35`, `build-tools;35.0.0`;
 - Gradle 8.10 из wrapper, AGP 8.7.0, Kotlin 1.9.24 (не менять);
-- чистая копия тега `v1.0.0`, без локальных изменений и без env подписи.
+- чистая копия тега `v1.0.1`, без локальных изменений и без env подписи.
 
 Сборка:
 
@@ -95,7 +97,7 @@ export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/Android/Sdk
 git clone https://github.com/YaKtoTo/LLDroid.git
 cd LLDroid
-git checkout v1.0.0
+git checkout v1.0.1
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew clean assembleRelease --no-daemon --console=plain
 cp app/build/outputs/apk/release/app-release-unsigned.apk lldroid-unsigned.apk
@@ -123,11 +125,11 @@ apksigcopier compare --unsigned lldroid-unsigned.apk app-release.apk
 
 ## 5. Отправка
 
-1. Обновите `changelogs/10000000.txt` и `full_description.txt` под фактический релиз.
+1. Обновите `changelogs/10001000.txt` и `full_description.txt` под фактический релиз.
 2. Убедитесь, что `python scripts/check_legal_assets.py . <path-to-apk>`,
    `python scripts/check_debian_runtime.py` и `python scripts/check_secrets.py`
    проходят на теге.
-3. Сделайте merge релизной ветки в `master`, тег `v1.0.0`, push.
-4. GitHub Release (signed APK) уже создан (`v1.0.0`). Отправьте MR в `fdroiddata`
+3. Сделайте merge релизной ветки в `master`, тег `v1.0.1`, push.
+4. GitHub Release (signed APK) уже создан (`v1.0.1`). Отправьте MR в `fdroiddata`
    с `metadata/com.lldroid.agent.yml` из `docs/release/fdroiddata/`. После сборки
    F-Droid проверьте подпись и установите APK из F-Droid на чистое устройство.
