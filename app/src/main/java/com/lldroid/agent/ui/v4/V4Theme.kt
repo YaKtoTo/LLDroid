@@ -36,13 +36,20 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -499,6 +506,8 @@ class V4Backdrop internal constructor(
     internal val slots = ArrayList<V4GlassSlot>()
     internal var revision by mutableIntStateOf(0)
     internal var fallbackReady = false
+    internal var blurScaleX: Float = 1f
+    internal var blurScaleY: Float = 1f
 }
 
 val LocalV4Backdrop = compositionLocalOf<V4Backdrop?> { null }
@@ -537,7 +546,6 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
             backdrop.positionInRoot = coords.positionInRoot()
         }
         .drawWithContent {
-            if (Build.VERSION.SDK_INT >= 31) {
                 @Suppress("UNUSED_VARIABLE")
                 val revision = backdrop.revision
                 if (backdrop.slots.isEmpty()) {
@@ -620,14 +628,34 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                             }
                         }
                     }
-                    // Полноэкранный blur нужен только для реально используемого fallback.
+                    // Fallback для Android 10–12 (API 29–32): AGSL RuntimeShader
+                    // доступен только с API 33, RenderEffect blur — с API 31.
                     backdrop.fallbackReady = false
                     if (Build.VERSION.SDK_INT < 33 &&
                         backdrop.slots.any { !it.recorded && it.size.width > 0 && it.size.height > 0 }
                     ) {
-                        backdrop.blurredLayer.renderEffect = fallbackEffect
-                        backdrop.blurredLayer.record(IntSize(width, height)) {
-                            drawLayer(backdrop.layer)
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            backdrop.blurredLayer.renderEffect = fallbackEffect
+                            backdrop.blurredLayer.record(IntSize(width, height)) {
+                                drawLayer(backdrop.layer)
+                            }
+                            backdrop.blurScaleX = 1f
+                            backdrop.blurScaleY = 1f
+                        } else {
+                            // Без RenderEffect записываем backdrop в 1/5 разрешения
+                            // и растягиваем с билинейной фильтрацией — дешёвое размытие.
+                            val down = 5
+                            val bw = (width / down).coerceAtLeast(1)
+                            val bh = (height / down).coerceAtLeast(1)
+                            val downSx = bw.toFloat() / width.toFloat()
+                            val downSy = bh.toFloat() / height.toFloat()
+                            backdrop.blurredLayer.record(IntSize(bw, bh)) {
+                                scale(downSx, downSy, pivot = Offset.Zero) {
+                                    drawLayer(backdrop.layer)
+                                }
+                            }
+                            backdrop.blurScaleX = 1f / downSx
+                            backdrop.blurScaleY = 1f / downSy
                         }
                         backdrop.fallbackReady = true
                     }
@@ -637,9 +665,6 @@ fun Modifier.v4BackdropSource(backdrop: V4Backdrop): Modifier {
                     backdrop.slots.forEach { it.recorded = false }
                     drawContent()
                 }
-            } else {
-                drawContent()
-            }
         }
 }
 
@@ -812,7 +837,7 @@ fun Modifier.v4Glass(
         .drawBehind {
             val corner = CornerRadius(radiusPx, radiusPx)
             var liquid = false
-            if (glassEnabled && backdrop != null && Build.VERSION.SDK_INT >= 31) {
+            if (glassEnabled && backdrop != null) {
                 try {
                     if (slot.recorded && glassLayer != null && Build.VERSION.SDK_INT >= 33) {
                         translate(left = -marginPx, top = -marginPx) {
@@ -820,12 +845,14 @@ fun Modifier.v4Glass(
                         }
                         liquid = true
                     } else if (backdrop.fallbackReady && slot.size.width > 0) {
-                        translate(
-                            left = backdrop.positionInRoot.x - position.x,
-                            top = backdrop.positionInRoot.y - position.y,
-                        ) {
-                            drawLayer(backdrop.blurredLayer)
-                        }
+                        drawFallbackGlass(
+                            backdrop = backdrop,
+                            position = position,
+                            width = slot.size.width.toFloat(),
+                            height = slot.size.height.toFloat(),
+                            radiusPx = radiusPx,
+                            edgeBandPx = edgeBandPx,
+                        )
                         liquid = true
                     }
                 } catch (_: Throwable) {
@@ -875,6 +902,111 @@ fun Modifier.v4Glass(
                 style = Stroke(width = if (focused) 1.1.dp.toPx() else 0.75.dp.toPx()),
             )
         }
+}
+
+/**
+ * Fallback «жидкого стекла» для Android 10–12 (API 29–32), где нет AGSL
+ * RuntimeShader. Рисует размытый/уменьшенный backdrop (для API 31–32 —
+ * RenderEffect blur, для API 29–30 — билинейно растянутый 1/5 слой) и
+ * две кольцевые зоны у кромки со сдвигом к центру: это повторяет профиль
+ * линзы AGSL-шейдера (максимум у края, плавный сход к центру).
+ */
+private fun DrawScope.drawFallbackGlass(
+    backdrop: V4Backdrop,
+    position: Offset,
+    width: Float,
+    height: Float,
+    radiusPx: Float,
+    edgeBandPx: Float,
+) {
+    if (width <= 0f || height <= 0f) return
+    val offsetX = backdrop.positionInRoot.x - position.x
+    val offsetY = backdrop.positionInRoot.y - position.y
+    val bsX = backdrop.blurScaleX
+    val bsY = backdrop.blurScaleY
+    val center = Offset(width / 2f, height / 2f)
+    drawFallbackBackdrop(backdrop, offsetX, offsetY, bsX, bsY, 1f, 1f, center)
+
+    val minSide = minOf(width, height)
+    val band = minOf(edgeBandPx, minSide * 0.30f)
+    val radius = minOf(radiusPx, minSide * 0.5f)
+    if (band < 1f) return
+
+    val rings = arrayOf(
+        floatArrayOf(0f, 0.40f, 0.29f),
+        floatArrayOf(0.40f, 0.75f, 0.085f),
+    )
+    for (ring in rings) {
+        val insetOuter = band * ring[0]
+        val insetInner = band * ring[1]
+        if (width <= insetInner * 2f || height <= insetInner * 2f) continue
+        val shift = band * ring[2]
+        val ringPath = Path()
+        val outer = roundRectPath(width, height, radius, insetOuter)
+        val inner = roundRectPath(width, height, radius, insetInner)
+        if (!ringPath.op(outer, inner, PathOperation.Difference)) continue
+        val ringScaleX = 1f + 2f * shift / width
+        val ringScaleY = 1f + 2f * shift / height
+        clipPath(ringPath) {
+            drawFallbackBackdrop(
+                backdrop = backdrop,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                scaleX = bsX,
+                scaleY = bsY,
+                ringScaleX = ringScaleX,
+                ringScaleY = ringScaleY,
+                pivot = center,
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawFallbackBackdrop(
+    backdrop: V4Backdrop,
+    offsetX: Float,
+    offsetY: Float,
+    scaleX: Float,
+    scaleY: Float,
+    ringScaleX: Float,
+    ringScaleY: Float,
+    pivot: Offset,
+) {
+    val drawBlock: DrawScope.() -> Unit = {
+        translate(left = offsetX, top = offsetY) {
+            if (scaleX == 1f && scaleY == 1f) {
+                drawLayer(backdrop.blurredLayer)
+            } else {
+                scale(scaleX, scaleY, pivot = Offset.Zero) {
+                    drawLayer(backdrop.blurredLayer)
+                }
+            }
+        }
+    }
+    if (ringScaleX == 1f && ringScaleY == 1f) {
+        drawBlock()
+    } else {
+        scale(ringScaleX, ringScaleY, pivot = pivot) {
+            drawBlock()
+        }
+    }
+}
+
+private fun roundRectPath(
+    width: Float,
+    height: Float,
+    radius: Float,
+    inset: Float,
+): Path {
+    val corner = (radius - inset).coerceAtLeast(0f)
+    return Path().apply {
+        addRoundRect(
+            RoundRect(
+                Rect(inset, inset, width - inset, height - inset),
+                CornerRadius(corner, corner),
+            ),
+        )
+    }
 }
 
 

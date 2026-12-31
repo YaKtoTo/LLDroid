@@ -1,0 +1,5 @@
+LLDroid 1.0.2 — Liquid Glass on Android 10–12.
+
+- Liquid Glass now works on Android 10–12 (API 29–32): blurred backdrop plus lens-like edge refraction; previously Android 10–11 had no effect and Android 12 had blur only.
+- The Appearance → Effects → Liquid Glass toggle now visibly switches the effect on Android 10–12.
+- Install over 1.0.1 keeps chats, settings and keys.
