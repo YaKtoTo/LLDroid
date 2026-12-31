@@ -50,7 +50,8 @@ data class McpUiState(
     val totalTools: Int get() = servers.sumOf { it.tools.size }
     val allowedTools: Int get() = servers.sumOf { it.allowedToolCount }
 
-    fun server(name: String): McpServerUiItem? = servers.firstOrNull { it.name == name }
+    fun server(name: String): McpServerUiItem? =
+        servers.firstOrNull { it.name == name } ?: servers.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
     companion object {
         fun empty(): McpUiState = McpUiState(emptyList())

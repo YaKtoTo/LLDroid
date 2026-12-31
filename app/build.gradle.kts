@@ -5,9 +5,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-fun releaseOverride(envName: String, propertyName: String): String? =
-    System.getenv(envName)?.trim()?.takeIf { it.isNotEmpty() }
-        ?: findProperty(propertyName)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+fun releaseOverride(
+    envName: String,
+    propertyName: String,
+    trim: Boolean = true,
+): String? {
+    val raw = System.getenv(envName)?.takeIf { it.isNotEmpty() }
+        ?: findProperty(propertyName)?.toString()?.takeIf { it.isNotEmpty() }
+    val value = if (trim) raw?.trim() else raw
+    return value?.takeIf { it.isNotEmpty() }
+}
 
 // Version defaults stay at the current development values. Release CI (or a
 // local signed build) overrides them from the git tag via env vars/properties.
@@ -22,9 +29,17 @@ val resolvedVersionName = versionNameOverride ?: "1.0.0"
 // via environment variables or Gradle properties. Secrets are never stored in
 // the repository; without them assembleRelease produces an unsigned APK.
 val releaseStorePath = releaseOverride("LLDROID_KEYSTORE_PATH", "lldroid.keystore.path")
-val releaseStorePassword = releaseOverride("LLDROID_KEYSTORE_PASSWORD", "lldroid.keystore.password")
+val releaseStorePassword = releaseOverride(
+    "LLDROID_KEYSTORE_PASSWORD",
+    "lldroid.keystore.password",
+    trim = false,
+)
 val releaseKeyAlias = releaseOverride("LLDROID_KEY_ALIAS", "lldroid.key.alias")
-val releaseKeyPassword = releaseOverride("LLDROID_KEY_PASSWORD", "lldroid.key.password")
+val releaseKeyPassword = releaseOverride(
+    "LLDROID_KEY_PASSWORD",
+    "lldroid.key.password",
+    trim = false,
+)
 val anyReleaseSigningValue = listOf(
     releaseStorePath,
     releaseStorePassword,

@@ -615,6 +615,22 @@ object WebTools {
                 return isPrivateAddress(v4)
             }
             if (prefixZero && bytes[10].toInt() == 0 && bytes[11].toInt() == 0) return true
+            // NAT64 64:ff9b::/96 — проверяем встроенный IPv4.
+            if ((bytes[0].toInt() and 0xFF) == 0x00 && (bytes[1].toInt() and 0xFF) == 0x64 &&
+                (bytes[2].toInt() and 0xFF) == 0xFF && (bytes[3].toInt() and 0xFF) == 0x9B
+            ) {
+                val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                return isPrivateAddress(v4)
+            }
+            // 6to4 2002::/16 — встроенный IPv4 в байтах 2..5.
+            if ((bytes[0].toInt() and 0xFF) == 0x20 && (bytes[1].toInt() and 0xFF) == 0x02) {
+                val v4 = InetAddress.getByAddress(bytes.copyOfRange(2, 6))
+                return isPrivateAddress(v4)
+            }
+            // Teredo 2001:0000::/32 — консервативно приватный.
+            if ((bytes[0].toInt() and 0xFF) == 0x20 && (bytes[1].toInt() and 0xFF) == 0x01 &&
+                bytes[2].toInt() == 0 && bytes[3].toInt() == 0
+            ) return true
             val first = bytes[0].toInt() and 0xFF
             // Unique local fc00::/7
             if ((first and 0xFE) == 0xFC) return true

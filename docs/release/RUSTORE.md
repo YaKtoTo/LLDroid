@@ -62,11 +62,8 @@
 
 ## Медиа-материалы
 
-- иконка 512×512 PNG: `fastlane/metadata/android/en-US/images/icon.png`;
-- скриншоты (ru): `docs/assets/screenshots/ru/chat-v4.png`,
-  `ru/model-picker.png`, `ru/settings-v4.png`; en: `docs/assets/screenshots/chat-v4.png`,
-  `model-picker.png`, `settings-v4.png`
-  (требуется не менее 3 скриншотов; можно добавить экран Debian/настроек);
+- иконка 512×512 PNG без прозрачности (непрозрачный квадрат): `fastlane/metadata/android/en-US/images/icon.png` (и `ru-RU/.../icon.png`);
+- скриншоты RuStore 9:16 (1080×1920, вертикальные): ru — `docs/assets/screenshots/rustore/ru/{chat-v4,model-picker,settings-v4}.png`; en — `docs/assets/screenshots/rustore/en/...` (требуется не менее 3 скриншотов 9:16 или 16:9); для F-Droid/README остаются `docs/assets/screenshots/{,ru/}*`;
 - при необходимости — feature-графика 1024×500 в брендинге проекта.
 
 ## Чеклист RuStore

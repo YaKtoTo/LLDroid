@@ -124,6 +124,7 @@ class McpManager(
     suspend fun connect(name: String): McpUiState {
         connectMutex.withLock {
             val item = requireRuntime(name)
+            val canonical = item.config.name
             if (!item.config.enabled) {
                 update(item) {
                     it.status = McpServerStatus.DISABLED
@@ -138,12 +139,12 @@ class McpManager(
                 it.error = null
             }
             try {
-                val client = clients.getOrPut(name) { clientFactory(item.config) }
+                val client = clients.getOrPut(canonical) { clientFactory(item.config) }
                 val init = client.initialize()
                 val tools = client.listTools(includeDisallowed = true)
-                val stillPresent = synchronized(runtime) { runtime[name] === item && item.config.enabled }
+                val stillPresent = synchronized(runtime) { runtime[canonical] === item && item.config.enabled }
                 if (!stillPresent) {
-                    clients.remove(name)?.let { orphan -> runCatching { orphan.close() } }
+                    clients.remove(canonical)?.let { orphan -> runCatching { orphan.close() } }
                     return@withLock
                 }
                 update(item) {
@@ -153,7 +154,7 @@ class McpManager(
                     it.error = null
                 }
             } catch (e: CancellationException) {
-                val stillPresent = synchronized(runtime) { runtime[name] === item && item.config.enabled }
+                val stillPresent = synchronized(runtime) { runtime[canonical] === item && item.config.enabled }
                 if (stillPresent) {
                     update(item) {
                         it.status = McpServerStatus.IDLE
@@ -162,11 +163,11 @@ class McpManager(
                         it.error = null
                     }
                 } else {
-                    clients.remove(name)?.let { orphan -> runCatching { orphan.close() } }
+                    clients.remove(canonical)?.let { orphan -> runCatching { orphan.close() } }
                 }
                 throw e
             } catch (e: Exception) {
-                val stillPresent = synchronized(runtime) { runtime[name] === item && item.config.enabled }
+                val stillPresent = synchronized(runtime) { runtime[canonical] === item && item.config.enabled }
                 if (stillPresent) {
                     val failure = McpStructuredErrors.fromThrowable(e)
                     update(item) {
@@ -176,7 +177,7 @@ class McpManager(
                         it.error = failure
                     }
                 } else {
-                    clients.remove(name)?.let { orphan -> runCatching { orphan.close() } }
+                    clients.remove(canonical)?.let { orphan -> runCatching { orphan.close() } }
                 }
                 throw e
             }
@@ -232,7 +233,8 @@ class McpManager(
     }
 
     suspend fun callTool(server: String, tool: String, arguments: JSONObject = JSONObject()): McpCallResult {
-        val item = synchronized(runtime) { runtime[server] }
+        val canonical = resolveName(server)
+        val item = canonical?.let { key -> synchronized(runtime) { runtime[key] } }
         val activeItem = item?.takeIf { it.config.enabled }
             ?: throw McpException(
                 code = if (item != null) "SERVER_DISABLED" else "UNKNOWN_SERVER",
@@ -242,6 +244,7 @@ class McpManager(
                     "Unknown MCP server '$server'"
                 },
             )
+        val runtimeKey = activeItem.config.name
         if (!activeItem.config.isToolAllowed(tool)) {
             throw McpException(
                 "TOOL_NOT_ALLOWED",
@@ -249,13 +252,13 @@ class McpManager(
             )
         }
         fun requireStillActive() {
-            val valid = synchronized(runtime) { runtime[server] === activeItem && activeItem.config.enabled }
+            val valid = synchronized(runtime) { runtime[runtimeKey] === activeItem && activeItem.config.enabled }
             if (!valid) {
                 throw McpException("SERVER_DISABLED", "MCP server '$server' was disabled or removed")
             }
         }
         val startGeneration = stateGeneration.get()
-        val active = clients[server] ?: connectMutex.withLock {
+        val active = clients[runtimeKey] ?: connectMutex.withLock {
             if (stateGeneration.get() != startGeneration) {
                 throw McpException(
                     "TRANSPORT_ERROR",
@@ -264,7 +267,7 @@ class McpManager(
                 )
             }
             requireStillActive()
-            clients.getOrPut(server) { clientFactory(activeItem.config) }
+            clients.getOrPut(runtimeKey) { clientFactory(activeItem.config) }
         }
         val resolved = active ?: throw McpException(
             "TRANSPORT_ERROR",
@@ -359,9 +362,20 @@ class McpManager(
         },
     )
 
-    private fun requireRuntime(name: String): Runtime =
-        synchronized(runtime) { runtime[name] }
+    private fun resolveName(name: String): String? = synchronized(runtime) {
+        if (runtime.containsKey(name)) {
+            name
+        } else {
+            runtime.values.firstOrNull { it.config.name.equals(name, ignoreCase = true) }?.config?.name
+        }
+    }
+
+    private fun requireRuntime(name: String): Runtime {
+        val canonical = resolveName(name)
             ?: throw McpException("UNKNOWN_SERVER", "Unknown MCP server '$name'")
+        return synchronized(runtime) { runtime[canonical] }
+            ?: throw McpException("UNKNOWN_SERVER", "Unknown MCP server '$name'")
+    }
 
     private fun update(item: Runtime, block: (Runtime) -> Unit) {
         synchronized(runtime) { block(item) }

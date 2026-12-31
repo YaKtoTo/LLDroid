@@ -702,7 +702,7 @@ class FileSkillStorage(private val root: File) : SkillStorage {
         val dir = skillDir(name) ?: return null
         val file = SkillPaths.resolveSafe(dir, SkillParser.INSTRUCTIONS_FILE) ?: return null
         if (!file.isFile || file.length() > SkillLimits.MAX_BODY_BYTES.toLong()) return null
-        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+        return runCatching { file.readText(Charsets.UTF_8).removePrefix("\uFEFF") }.getOrNull()
     }
 
     override fun listFiles(name: String): List<String> {
@@ -1001,6 +1001,20 @@ object SkillUrlPolicy {
         }
         if (bytes.size == 16) {
             val b0 = bytes[0].toInt() and 0xff
+            // NAT64 / 6to4 / Teredo.
+            if (b0 == 0x00 && (bytes[1].toInt() and 0xff) == 0x64 &&
+                (bytes[2].toInt() and 0xff) == 0xff && (bytes[3].toInt() and 0xff) == 0x9b
+            ) {
+                val v4 = java.net.InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                return isPrivateAddress(v4)
+            }
+            if (b0 == 0x20 && (bytes[1].toInt() and 0xff) == 0x02) {
+                val v4 = java.net.InetAddress.getByAddress(bytes.copyOfRange(2, 6))
+                return isPrivateAddress(v4)
+            }
+            if (b0 == 0x20 && (bytes[1].toInt() and 0xff) == 0x01 &&
+                bytes[2].toInt() == 0 && bytes[3].toInt() == 0
+            ) return true
             if ((b0 and 0xfe) == 0xfc) return true
             if (b0 == 0xfe && (bytes[1].toInt() and 0xc0) == 0x80) return true
             // IPv4-mapped (::ffff:a.b.c.d)
@@ -1628,11 +1642,12 @@ class SkillsRepository(
             if (instructionsPath != null) {
                 val md = entries.getValue(instructionsPath).toString(Charsets.UTF_8)
                 val split = SkillParser.splitFrontMatter(md)
-                body = split?.second ?: md.trim()
+                body = (split?.second ?: md.trim()).removePrefix("\uFEFF")
             }
             parsed = SkillParser.parseManifest(manifestText, body, resources.keys.toSet())
         } else {
             val md = entries.getValue(instructionsPath!!).toString(Charsets.UTF_8)
+                .removePrefix("\uFEFF")
             val split = SkillParser.splitFrontMatter(md)
                 ?: return err(
                     "INVALID_MANIFEST",

@@ -106,14 +106,14 @@ class McpClient(
                     onNotification = onNotification,
                 )
             } catch (e: CancellationException) {
-                cleanupFailedInit(effectiveSession)
+                cleanupFailedInit(effectiveSession, version)
                 throw e
             } catch (e: Exception) {
-                cleanupFailedInit(effectiveSession)
+                cleanupFailedInit(effectiveSession, version)
                 throw e
             }
             if (closed) {
-                cleanupFailedInit(effectiveSession)
+                cleanupFailedInit(effectiveSession, version)
                 throw McpException("TRANSPORT_ERROR", "MCP client is closed", retryable = false)
             }
             sessionId = effectiveSession
@@ -208,10 +208,13 @@ class McpClient(
         }
     }
 
-    private suspend fun cleanupFailedInit(session: String?) {
+    private suspend fun cleanupFailedInit(
+        session: String?,
+        protocolVersion: String? = negotiatedVersion,
+    ) {
         if (session.isNullOrBlank()) return
         try {
-            transport.deleteSession(config, session, negotiatedVersion)
+            transport.deleteSession(config, session, protocolVersion)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -225,9 +228,7 @@ class McpClient(
             requestOnce(method, params)
         } catch (e: McpException) {
             val msg = e.message ?: ""
-            // tools/call не повторяем никогда (неидемпотентный инструмент).
-            val retryAllowed = method != "tools/call"
-            val expired = retryAllowed && usedSession != null && e.code == "HTTP_ERROR" &&
+            val expired = usedSession != null && e.code == "HTTP_ERROR" &&
                 (msg.contains("HTTP 404") || msg.contains("HTTP 400"))
             if (!expired) throw e
             initMutex.withLock {
@@ -237,6 +238,9 @@ class McpClient(
                     initResult = null
                 }
             }
+            // tools/call не повторяем (неидемпотентный инструмент), но мёртвую
+            // сессию уже сбросили — следующий вызов переинициализируется.
+            if (method == "tools/call") throw e
             initialize()
             requestOnce(method, params)
         }

@@ -145,7 +145,11 @@ object ExtensionTools {
         val text = params.text("text", "")
         val rawFilename = params.text("filename", "").trim()
         val filename = rawFilename.ifBlank {
-            if (text.trimStart().startsWith("{")) "skill.json" else "SKILL.md"
+            if (text.trimStart('\uFEFF', ' ', '\t', '\n', '\r').startsWith("{")) {
+                "skill.json"
+            } else {
+                "SKILL.md"
+            }
         }
         val overwrite = params.optBoolean("overwrite", false)
         if (url.isEmpty() && path.isEmpty() && text.isBlank()) {

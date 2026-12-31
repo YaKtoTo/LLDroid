@@ -123,8 +123,8 @@ jobs:
               echo "::error::Cannot derive versionCode from $VERSION_NAME"
               exit 1
             fi
-            if [ "$MAJOR" -gt 209 ] || [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ]; then
-              echo "::error::versionCode scheme supports major 0..209, minor 0..99, patch 0..99, got: $VERSION_NAME"
+            if [ "$MAJOR" -gt 210 ] || [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ]; then
+              echo "::error::versionCode scheme supports major 0..210, minor 0..99, patch 0..99, got: $VERSION_NAME"
               exit 1
             fi
             VERSION_CODE=$((10#$MAJOR * 10000000 + 10#$MINOR * 100000 + 10#$PATCH * 1000))
@@ -295,9 +295,11 @@ jobs:
           set -euo pipefail
           APK_DIR="app/build/outputs/apk/release"
           NOTES_FILE="docs/release/notes/${TAG}.md"
-          PRERELEASE_FLAG=""
+          PRERELEASE_FLAG="--prerelease=false"
+          LATEST_FLAG="--latest=true"
           if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[.-] ]]; then
-            PRERELEASE_FLAG="--prerelease"
+            PRERELEASE_FLAG="--prerelease=true"
+            LATEST_FLAG="--latest=false"
           fi
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" \
@@ -308,11 +310,15 @@ jobs:
               gh release edit "$TAG" \
                 --title "LLDroid ${TAG#v}" \
                 --notes-file "$NOTES_FILE" \
-                $PRERELEASE_FLAG
+                --draft=false \
+                $PRERELEASE_FLAG \
+                $LATEST_FLAG
             else
               gh release edit "$TAG" \
                 --title "LLDroid ${TAG#v}" \
-                $PRERELEASE_FLAG
+                --draft=false \
+                $PRERELEASE_FLAG \
+                $LATEST_FLAG
             fi
           else
             if [ -f "$NOTES_FILE" ]; then
@@ -322,6 +328,7 @@ jobs:
                 --title "LLDroid ${TAG#v}" \
                 --notes-file "$NOTES_FILE" \
                 $PRERELEASE_FLAG \
+                $LATEST_FLAG \
                 --verify-tag
             else
               gh release create "$TAG" \
@@ -330,6 +337,7 @@ jobs:
                 --title "LLDroid ${TAG#v}" \
                 --generate-notes \
                 $PRERELEASE_FLAG \
+                $LATEST_FLAG \
                 --verify-tag
             fi
           fi

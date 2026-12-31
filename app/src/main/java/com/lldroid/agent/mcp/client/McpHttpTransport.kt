@@ -277,8 +277,9 @@ class McpHttpTransport(
             }
         }
         var totalBytes = 0
+        val lineState = SseLineState()
         while (found == null) {
-            val line = readSseLine(source, MAX_SSE_LINE_BYTES)
+            val line = readSseLine(source, MAX_SSE_LINE_BYTES, lineState)
             if (line == null) {
                 break
             }
@@ -301,7 +302,17 @@ class McpHttpTransport(
         )
     }
 
-    private fun readSseLine(source: BufferedSource, maxBytes: Int): String? {
+    private class SseLineState {
+        var skipLf: Boolean = false
+    }
+
+    private fun readSseLine(source: BufferedSource, maxBytes: Int, state: SseLineState): String? {
+        if (state.skipLf) {
+            state.skipLf = false
+            if (source.request(1) && (source.buffer[0].toInt() and 0xFF) == '\n'.code) {
+                source.readByte()
+            }
+        }
         val out = ByteArrayOutputStream()
         var sawAny = false
         while (true) {
@@ -312,9 +323,7 @@ class McpHttpTransport(
             val byte = source.readByte().toInt() and 0xFF
             sawAny = true
             if (byte == '\r'.code) {
-                if (source.buffer.size > 0 && (source.buffer[0].toInt() and 0xFF) == '\n'.code) {
-                    source.readByte()
-                }
+                state.skipLf = true
                 break
             }
             if (byte == '\n'.code) break

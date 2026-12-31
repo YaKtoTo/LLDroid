@@ -101,16 +101,22 @@ object McpRuntime {
                 val failedNames = failed.map { it.name }.toSet()
                 runtimeScope.launch {
                     var attempt = 0
-                    while (managerRef === mgr && gen == reloadGeneration) {
+                    while (managerRef === mgr && gen == reloadGeneration && attempt < 30) {
                         attempt++
                         kotlinx.coroutines.delay(
-                            if (attempt <= 3) 30_000L * attempt else 120_000L,
+                            if (attempt <= 3) 30_000L * attempt else 300_000L,
                         )
                         if (managerRef !== mgr || gen != reloadGeneration) break
-                        val still = mgr.snapshot().servers.filter {
-                            it.enabled && it.name in failedNames &&
-                                it.status != McpServerStatus.READY &&
-                                it.status != McpServerStatus.CONNECTING
+                        val still = mgr.snapshot().servers.filter { s ->
+                            val code = s.errorCode.orEmpty()
+                            val msg = s.errorMessage.orEmpty()
+                            val permanent = code in setOf("INVALID_CONFIG", "INVALID_PARAMS") ||
+                                msg.contains("HTTP 401") || msg.contains("HTTP 403") ||
+                                msg.contains("HTTP 404")
+                            s.enabled && s.name in failedNames &&
+                                s.status != McpServerStatus.READY &&
+                                s.status != McpServerStatus.CONNECTING &&
+                                !permanent
                         }
                         if (still.isEmpty()) break
                         for (item in still) {
