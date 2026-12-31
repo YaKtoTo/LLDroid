@@ -208,6 +208,11 @@ object SettingsManager {
         }
     }
 
+    /** Признак того, что enc1-конфиг MCP не удалось расшифровать (не сбрасывать молча). */
+    @Volatile
+    var mcpConfigCorrupted: Boolean = false
+        private set
+
     /** JSON-конфиг MCP-серверов клиента (см. McpConfigCodec). */
     var mcpServersJson: String
         get() = try {
@@ -216,10 +221,23 @@ object SettingsManager {
             } else {
                 val stored = prefs.getString(KEY_MCP_SERVERS_JSON, "") ?: ""
                 when {
-                    stored.isBlank() -> ""
-                    SecretCipher.isEncrypted(stored) -> SecretCipher.decrypt(stored) ?: stored
+                    stored.isBlank() -> {
+                        mcpConfigCorrupted = false
+                        ""
+                    }
+                    SecretCipher.isEncrypted(stored) -> {
+                        val decrypted = SecretCipher.decrypt(stored)
+                        if (decrypted == null) {
+                            mcpConfigCorrupted = true
+                            ""
+                        } else {
+                            mcpConfigCorrupted = false
+                            decrypted
+                        }
+                    }
                     else -> {
                         // Миграция старого открытого JSON с токенами на enc1:.
+                        mcpConfigCorrupted = false
                         val migrated = runCatching { SecretCipher.encrypt(stored) }.getOrNull()
                         if (migrated != null) {
                             prefs.edit().putString(KEY_MCP_SERVERS_JSON, migrated).apply()
@@ -238,6 +256,7 @@ object SettingsManager {
             } else {
                 runCatching { SecretCipher.encrypt(value) }.getOrDefault(value)
             }
+            mcpConfigCorrupted = false
             prefs.edit().putString(KEY_MCP_SERVERS_JSON, stored).apply()
         }
 

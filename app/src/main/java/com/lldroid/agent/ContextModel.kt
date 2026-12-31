@@ -78,7 +78,11 @@ internal object ContextInspector {
                 else -> role
             }
             val secret = content.startsWith("Secret value:")
-            val display = if (secret) "Secret value: [redacted]" else content
+            val display = if (secret) {
+                "Secret value: [redacted]"
+            } else {
+                SecretRedactor.redact(content)
+            }
             entries.add(
                 ContextEntry(
                     index = i,
@@ -209,6 +213,11 @@ internal object ContextInspector {
             content.startsWith("wait_for_change:") ||
             content.startsWith("wait_stable:") ||
             content.startsWith("system(") ||
+            content.startsWith("see:") ||
+            content.startsWith("see_file:") ||
+            content.startsWith("see_region:") ||
+            content.startsWith("see_grid:") ||
+            content.startsWith("UI tree written to") ||
             content.startsWith("{\"results\"") ||
             content.startsWith("{\"ok\":") ||
             content.contains("\nUI:\n") && content.startsWith("Current app:") == false

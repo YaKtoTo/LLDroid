@@ -123,8 +123,9 @@ jobs:
               echo "::error::Cannot derive versionCode from $VERSION_NAME"
               exit 1
             fi
-            if [ "$MAJOR" -gt 210 ] || [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ]; then
-              echo "::error::versionCode scheme supports major 0..210, minor 0..99, patch 0..99, got: $VERSION_NAME"
+            if [ "$MAJOR" -gt 210 ] || [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ] || \
+               { [ "$MAJOR" -eq 210 ] && { [ "$MINOR" -ne 0 ] || [ "$PATCH" -ne 0 ]; }; }; then
+              echo "::error::versionCode scheme supports major 0..209 (210 only 210.0.0), minor/patch 0..99, got: $VERSION_NAME"
               exit 1
             fi
             VERSION_CODE=$((10#$MAJOR * 10000000 + 10#$MINOR * 100000 + 10#$PATCH * 1000))

@@ -78,10 +78,16 @@ object McpRuntime {
             }
             lastAttemptAt = now
             try {
+                val budgetStart = System.currentTimeMillis()
                 for (item in enabled) {
                     if (item.status == McpServerStatus.READY) continue
+                    val elapsed = System.currentTimeMillis() - budgetStart
+                    val remaining = 3_000L - elapsed
+                    if (remaining <= 0L) break
                     try {
-                        mgr.connect(item.name)
+                        kotlinx.coroutines.withTimeoutOrNull(minOf(1_500L, remaining)) {
+                            mgr.connect(item.name)
+                        }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -131,6 +137,12 @@ object McpRuntime {
                 }
             }
         }
+    }
+
+    /** Ручное отключение из UI: разрешить следующему run переподключиться. */
+    fun markDisconnected() {
+        connectedManager = null
+        lastAttemptAt = 0L
     }
 
     fun promptSection(): String {

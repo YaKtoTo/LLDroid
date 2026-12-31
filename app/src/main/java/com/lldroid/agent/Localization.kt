@@ -719,6 +719,7 @@ object AppText {
         "Сначала сбросьте повреждённый конфиг MCP" to "Reset the corrupted MCP config first",
         "Сжатие уже выполняется" to "Compaction is already running",
         "Сжатие отменено: чат изменился" to "Compaction cancelled: the chat changed",
+        "Не удалось расшифровать конфиг MCP (ошибка Keystore)" to "Failed to decrypt MCP config (Keystore error)",
     )
 
     internal val catalogs: Map<AppLanguage, Map<String, String>> = mapOf(

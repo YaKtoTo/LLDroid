@@ -38,8 +38,14 @@ internal object ToolProtocol {
     )
 
     private val DANGEROUS_SHELL: List<Pair<Regex, String>> = listOf(
-        Regex("""\brm\s+[^;&|]*(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|--recursive)""") to
-            "recursive delete (rm -rf)",
+        Regex(
+            """\brm\s+[^;&|]*(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|--recursive)""",
+            RegexOption.IGNORE_CASE,
+        ) to "recursive delete (rm -rf)",
+        Regex(
+            """\brm\s+[^;&|]*-[a-zA-Z]*r[a-zA-Z]*\s+[^;&|]*-[a-zA-Z]*f""",
+            RegexOption.IGNORE_CASE,
+        ) to "recursive delete (rm -rf)",
         Regex("""\b(mkfs(\.[a-z0-9]+)?|wipefs|fdisk|parted)\b""") to "filesystem/partition modification",
         Regex("""\bdd\s+if=""") to "raw disk write (dd)",
         Regex("""\b(reboot|shutdown|poweroff|fastboot)\b""") to "device reboot/flash command",
@@ -224,7 +230,14 @@ internal object ToolProtocol {
                     invalid("missing session id", "Pass id returned by shell_session_open.")
                 } else null
             }
-            "file_list", "file_read", "file_tail", "file_write", "file_mkdir" -> {
+            "file_write" -> {
+                if (str("path").isBlank()) {
+                    invalid("missing path", "Pass params.path.")
+                } else if (!has("content")) {
+                    invalid("missing content", "Pass content (use \"\" to truncate explicitly).")
+                } else null
+            }
+            "file_list", "file_read", "file_tail", "file_mkdir" -> {
                 if (str("path").isBlank()) {
                     invalid("missing path", "Pass params.path.")
                 } else null
@@ -316,9 +329,23 @@ internal object ToolProtocol {
                 } else null
             }
             "mcp_install" -> {
-                if (str("name").isBlank() || str("url").isBlank()) {
-                    invalid("missing name or url", "Pass name and url (optional auth_token/display_name).")
-                } else null
+                val name = str("name")
+                val url = str("url")
+                val urlOk = url.isNotBlank() && okhttp3.HttpUrl.Companion.run {
+                    url.toHttpUrlOrNull()?.let { parsed ->
+                        parsed.scheme in setOf("http", "https") &&
+                            (parsed.scheme != "http" || parsed.host in setOf("localhost", "127.0.0.1", "10.0.2.2"))
+                    } ?: false
+                }
+                when {
+                    name.isBlank() || url.isBlank() ->
+                        invalid("missing name or url", "Pass name and url (optional auth_token/display_name).")
+                    !Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$").matches(name) ->
+                        invalid("invalid name", "Use letters/digits/._- (up to 64 chars).")
+                    !urlOk ->
+                        invalid("invalid url", "Use an http(s) URL; cleartext HTTP only for localhost/127.0.0.1.")
+                    else -> null
+                }
             }
             "mcp_remove", "skill_remove" -> {
                 if (str("name").isBlank()) {
@@ -326,9 +353,20 @@ internal object ToolProtocol {
                 } else null
             }
             "skill_install" -> {
-                if (str("url").isBlank() && str("path").isBlank() && str("text").isBlank()) {
-                    invalid("missing source", "Pass url, path (absolute) or text (SKILL.md/JSON).")
-                } else null
+                val url = str("url")
+                val path = str("path")
+                val text = str("text")
+                when {
+                    url.isBlank() && path.isBlank() && text.isBlank() ->
+                        invalid("missing source", "Pass url, path (absolute) or text (SKILL.md/JSON).")
+                    url.isNotBlank() -> {
+                        val err = SkillUrlPolicy.validate(url)
+                        if (err != null) invalid(err.reason, err.hint) else null
+                    }
+                    path.isNotBlank() && !path.startsWith("/") ->
+                        invalid("path must be absolute", "Use /sdcard/Download/skill.zip or pass inline text.")
+                    else -> null
+                }
             }
             else -> null
         }

@@ -86,6 +86,14 @@ fun V4McpScreen(onBack: () -> Unit) {
 
     fun refresh() {
         val raw = SettingsManager.mcpServersJson
+        if (SettingsManager.mcpConfigCorrupted) {
+            servers = emptyList()
+            configError = AppText.t("Не удалось расшифровать конфиг MCP (ошибка Keystore)")
+            McpRuntime.reload()
+            snapshot = runCatching { McpRuntime.manager()?.snapshot() }.getOrNull()
+                ?: McpUiState.empty()
+            return
+        }
         McpConfigCodec.decodeSafe(raw).fold(
             onSuccess = {
                 servers = it
@@ -261,6 +269,7 @@ fun V4McpScreen(onBack: () -> Unit) {
                                             val mgr = McpRuntime.manager()
                                             if (status == McpServerStatus.READY) {
                                                 mgr?.disconnect(server.name)
+                                                McpRuntime.markDisconnected()
                                             } else {
                                                 mgr?.connect(server.name)
                                             }

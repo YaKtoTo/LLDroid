@@ -408,6 +408,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             var emptyRecoveries = 0
             var stallRecoveries = 0
             var verifyFailures = 0
+            var dryRunStreak = 0
+            var lastDryRunSig = ""
+            var skippedBatchStreak = 0
+            var lastSkippedBatchSig = ""
             var lastAutoCompactAtTokens = Int.MIN_VALUE
             val maxStallRecoveries = 5
             var persistedCheckpoint: ContextCheckpoint? = existingCheckpoint
@@ -607,6 +611,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     callLLM(
                         messages,
                         replyMaxTokens,
+                        contextUsedTokens = usedNow,
                         image = image,
                         imageNote = imageNote,
                         onReasoning = { delta ->
@@ -835,8 +840,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 }
 
                 val dryRun = ToolProtocol.isDryRun(action, params)
-                val batchActions = topLevelActions
+                val rawBatchActions = topLevelActions
                     ?: if (actionName == "batch") params.optJSONArray("actions") else null
+                val batchActions = rawBatchActions?.let { sanitizeArray(it) }
                 if (batchActions != null) {
                     val anyStepDryRun = (0 until batchActions.length()).any { i ->
                         val step = batchActions.optJSONObject(i) ?: return@any false
@@ -853,8 +859,12 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                             ),
                         )
                         messages.put(msg("user", preview.toString()))
-                        stallRecoveries++
-                        if (stallRecoveries >= maxStallRecoveries) {
+                        val sig = "$actionName:$params"
+                        if (sig == lastDryRunSig) dryRunStreak++ else {
+                            dryRunStreak = 0
+                            lastDryRunSig = sig
+                        }
+                        if (dryRunStreak >= maxStallRecoveries - 1) {
                             val fail = INCOMPLETE_PREFIX + AppText.t(
                                 "Модель повторяет только предпросмотр — задача остановлена.",
                             )
@@ -872,8 +882,27 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                     )
                     actionsDone = batchOutcome.first
                     when {
-                        batchOutcome.second -> stallRecoveries = 0
-                        !batchOutcome.third -> Unit // все шаги пропущены if_exists — не ошибка и не прогресс
+                        batchOutcome.second -> {
+                            stallRecoveries = 0
+                            skippedBatchStreak = 0
+                            lastSkippedBatchSig = ""
+                        }
+                        !batchOutcome.third -> {
+                            // Все шаги пропущены if_exists: не ошибка, но одинаковый
+                            // batch подряд не должен крутиться бесконечно.
+                            val sig = batchActions.toString()
+                            if (sig == lastSkippedBatchSig) skippedBatchStreak++ else {
+                                skippedBatchStreak = 0
+                                lastSkippedBatchSig = sig
+                            }
+                            if (skippedBatchStreak >= maxStallRecoveries - 1) {
+                                val fail = INCOMPLETE_PREFIX + AppText.t(
+                                    "Модель повторяет только предпросмотр — задача остановлена.",
+                                )
+                                onEvent(AgentEvent.Note(fail))
+                                return@withContext fail
+                            }
+                        }
                         else -> {
                             stallRecoveries++
                             if (stallRecoveries >= maxStallRecoveries) {
@@ -927,6 +956,8 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         continue
                     }
                     stallRecoveries = 0
+                    dryRunStreak = 0
+                    lastDryRunSig = ""
                 }
 
                 if (actionName == "reply") {
@@ -2490,9 +2521,9 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         AgentEvent.ToolCall(
                             "shell_session_send($sessionId)",
                             if (res.ok) {
-                                "exit=${res.exitCode} · ${short(res.output, 80)}"
+                                "exit=${res.exitCode} · ${short(SecretRedactor.redact(res.output), 80)}"
                             } else {
-                                res.error.take(140)
+                                SecretRedactor.redact(res.error).take(140)
                             },
                             ok,
                         ),
@@ -2512,8 +2543,10 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                         ),
                     )
                     evidence.appendLine(
-                        "shell_session_send($sessionId): exit=${res.exitCode}; " +
-                            "out=${res.output.take(300)}",
+                        SecretRedactor.redact(
+                            "shell_session_send($sessionId): exit=${res.exitCode}; " +
+                                "out=${res.output.take(300)}",
+                        ),
                     )
                     continue
                 }
@@ -2970,7 +3003,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
                 },
             ),
         )
-        val mcpBlock = McpRuntime.promptSection()
+        val mcpBlock = McpRuntime.promptSectionForDisplay()
         arr.put(
             msg(
                 "system",
@@ -2984,6 +3017,7 @@ Or with a batch: {"thinking":"...","actions":[{"action":"tap","params":{...}}, .
             val text = if (turn.isCheckpoint) turn.text else turn.text.take(12_000)
             arr.put(msg(role, text))
         }
+        if (task.isNotBlank()) arr.put(msg("user", "Goal: $task"))
         return TokenBudget.estimate(arr, SettingsManager.tokenRatio(provider.id))
     }
 
@@ -3954,6 +3988,7 @@ Is the goal fully achieved, considering both the current screen and the tool evi
         reasoningLevel: ReasoningLevel = SettingsManager.reasoningLevel,
         image: ByteArray? = null,
         imageNote: String = "",
+        contextUsedTokens: Int = -1,
         onReasoning: ((String) -> Unit)? = null,
         onContent: ((String) -> Unit)? = null,
     ): LlmResult {
@@ -3989,9 +4024,10 @@ Is the goal fully achieved, considering both the current screen and the tool evi
             messages,
             SettingsManager.tokenRatio(provider.id),
         ) + if (image != null) TokenBudget.IMAGE_TOKENS else 0
+        val usedForClamp = if (contextUsedTokens >= 0) contextUsedTokens else promptTokens
         val effectiveMaxTokens = minOf(
             desiredMaxTokens,
-            maxOf(128, contextLimitTokens - promptTokens - 128),
+            maxOf(128, contextLimitTokens - usedForClamp - 128),
         )
         val requestMessages = if (image != null && VisionTools.nativeImageSupported()) {
             val base64 = android.util.Base64.encodeToString(

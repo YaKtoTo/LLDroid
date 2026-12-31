@@ -35,7 +35,8 @@ object ExtensionTools {
                 JSONObject()
                     .put("code", code)
                     .put("reason", message)
-                    .put("hint", hint),
+                    .put("hint", hint)
+                    .put("retryable", false),
             )
 
     private suspend fun installMcp(params: JSONObject): JSONObject {
@@ -44,15 +45,26 @@ object ExtensionTools {
         if (name.isEmpty() || url.isEmpty()) {
             return error("INVALID_PARAMS", "name and url are required", "Pass name and url.")
         }
-        val list = McpConfigCodec.decodeSafe(SettingsManager.mcpServersJson).getOrElse {
-            if (params.optBoolean("reset", false)) {
-                emptyList()
-            } else {
-                return error(
-                    "INVALID_CONFIG",
-                    it.message ?: "Existing MCP config is invalid",
-                    "Config is corrupted: pass reset=true to replace it, or reset it in Settings → MCP.",
-                )
+        if (SettingsManager.mcpConfigCorrupted && !params.optBoolean("reset", false)) {
+            return error(
+                "INVALID_CONFIG",
+                "MCP config could not be decrypted (Keystore error)",
+                "Config is corrupted: pass reset=true to replace it, or reset it in Settings → MCP.",
+            )
+        }
+        val list = if (SettingsManager.mcpConfigCorrupted) {
+            emptyList()
+        } else {
+            McpConfigCodec.decodeSafe(SettingsManager.mcpServersJson).getOrElse {
+                if (params.optBoolean("reset", false)) {
+                    emptyList()
+                } else {
+                    return error(
+                        "INVALID_CONFIG",
+                        it.message ?: "Existing MCP config is invalid",
+                        "Config is corrupted: pass reset=true to replace it, or reset it in Settings → MCP.",
+                    )
+                }
             }
         }
         val existing = list.firstOrNull { it.name.equals(name, ignoreCase = true) }
@@ -63,10 +75,15 @@ object ExtensionTools {
             .ifBlank { null }
         val displayName = params.text("display_name").trim()
             .ifBlank { existing?.displayName ?: name }
+        val preserveToken = existing != null && !tokenProvided && existing.url == url
         val updated = existing?.copy(
             url = url,
             displayName = displayName,
-            authToken = if (tokenProvided) token else existing.authToken,
+            authToken = when {
+                tokenProvided -> token
+                preserveToken -> existing.authToken
+                else -> null
+            },
             enabled = true,
         ) ?: McpServerConfig(
             name = name,
@@ -121,6 +138,13 @@ object ExtensionTools {
     private suspend fun removeMcp(params: JSONObject): JSONObject {
         val name = params.text("name").trim()
         if (name.isEmpty()) return error("INVALID_PARAMS", "name is required", "Pass server name.")
+        if (SettingsManager.mcpConfigCorrupted) {
+            return error(
+                "INVALID_CONFIG",
+                "MCP config could not be decrypted (Keystore error)",
+                "Reset the MCP config in Settings → MCP.",
+            )
+        }
         val list = McpConfigCodec.decodeSafe(SettingsManager.mcpServersJson).getOrElse {
             return error("INVALID_CONFIG", it.message ?: "Existing MCP config is invalid")
         }
