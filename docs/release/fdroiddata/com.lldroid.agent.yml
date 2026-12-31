@@ -11,9 +11,9 @@ RepoType: git
 Repo: https://github.com/YaKtoTo/LLDroid.git
 
 Builds:
-  - versionName: '1.0.1'
-    versionCode: 10001000
-    commit: 7388889e7af25017a68f71bd173dd4b841528b2f
+  - versionName: '1.0.2'
+    versionCode: 10002000
+    commit: 44cac2e1acb6168c7baea80afa743fa5c5187d27
     subdir: .
     gradle:
       - yes
@@ -34,5 +34,5 @@ AntiFeatures:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v\d+\.\d+\.\d+$
-CurrentVersion: '1.0.1'
-CurrentVersionCode: 10001000
+CurrentVersion: '1.0.2'
+CurrentVersionCode: 10002000
