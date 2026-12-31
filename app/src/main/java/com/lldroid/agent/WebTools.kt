@@ -615,9 +615,29 @@ object WebTools {
                 return isPrivateAddress(v4)
             }
             if (prefixZero && bytes[10].toInt() == 0 && bytes[11].toInt() == 0) return true
-            // NAT64 64:ff9b::/96 — проверяем встроенный IPv4.
+            // NAT64 64:ff9b::/96 и local-use 64:ff9b:1::/48; прочие раскладки — консервативно блокируем.
             if ((bytes[0].toInt() and 0xFF) == 0x00 && (bytes[1].toInt() and 0xFF) == 0x64 &&
                 (bytes[2].toInt() and 0xFF) == 0xFF && (bytes[3].toInt() and 0xFF) == 0x9B
+            ) {
+                val tailZero = (4 until 12).all { bytes[it].toInt() == 0 }
+                if (tailZero) {
+                    val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                    return isPrivateAddress(v4)
+                }
+                if (bytes[4].toInt() == 0 && (bytes[5].toInt() and 0xFF) == 0x01) {
+                    val b6 = bytes[6]
+                    val b7 = bytes[7]
+                    val b9 = bytes[9]
+                    val b10 = bytes[10]
+                    val v4 = InetAddress.getByAddress(byteArrayOf(b6, b7, b9, b10))
+                    return isPrivateAddress(v4)
+                }
+                return true
+            }
+            // IPv4-translated ::ffff:0:a.b.c.d
+            if ((0 until 8).all { bytes[it].toInt() == 0 } &&
+                (bytes[8].toInt() and 0xFF) == 0xFF && (bytes[9].toInt() and 0xFF) == 0xFF &&
+                bytes[10].toInt() == 0 && bytes[11].toInt() == 0
             ) {
                 val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
                 return isPrivateAddress(v4)

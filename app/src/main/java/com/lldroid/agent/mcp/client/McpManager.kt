@@ -196,17 +196,17 @@ class McpManager(
 
     private suspend fun disconnectLocked(item: Runtime) {
         val client = clients.remove(item.config.name)
-        try {
-            client?.close()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
         update(item) {
             it.status = if (it.config.enabled) McpServerStatus.IDLE else McpServerStatus.DISABLED
             it.init = null
             it.tools = emptyList()
             it.error = null
+        }
+        try {
+            client?.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
         }
     }
 
@@ -216,17 +216,17 @@ class McpManager(
             val items = synchronized(runtime) { runtime.values.toList() }
             for (item in items) {
                 val client = clients.remove(item.config.name)
-                try {
-                    client?.close()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
                 update(item) {
                     it.status = if (it.config.enabled) McpServerStatus.CLOSED else McpServerStatus.DISABLED
                     it.init = null
                     it.tools = emptyList()
                     it.error = null
+                }
+                try {
+                    client?.close()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                 }
             }
         }
@@ -293,6 +293,16 @@ class McpManager(
                     try {
                         val init = resolved.initialize()
                         val tools = resolved.listTools(includeDisallowed = true)
+                        val stillActive = synchronized(runtime) {
+                            runtime[runtimeKey] === activeItem && activeItem.config.enabled
+                        }
+                        if (!stillActive) {
+                            clients.remove(runtimeKey)?.let { orphan -> runCatching { orphan.close() } }
+                            throw McpException(
+                                "SERVER_DISABLED",
+                                "MCP server '$server' was disabled or removed",
+                            )
+                        }
                         update(activeItem) {
                             it.status = McpServerStatus.READY
                             it.init = init
@@ -300,20 +310,34 @@ class McpManager(
                             it.error = null
                         }
                     } catch (e: CancellationException) {
-                        update(activeItem) {
-                            it.status = McpServerStatus.IDLE
-                            it.init = null
-                            it.tools = emptyList()
-                            it.error = null
+                        val stillActive = synchronized(runtime) {
+                            runtime[runtimeKey] === activeItem && activeItem.config.enabled
+                        }
+                        if (stillActive) {
+                            update(activeItem) {
+                                it.status = McpServerStatus.IDLE
+                                it.init = null
+                                it.tools = emptyList()
+                                it.error = null
+                            }
+                        } else {
+                            clients.remove(runtimeKey)?.let { orphan -> runCatching { orphan.close() } }
                         }
                         throw e
                     } catch (e: Exception) {
-                        val failure = McpStructuredErrors.fromThrowable(e)
-                        update(activeItem) {
-                            it.status = McpServerStatus.ERROR
-                            it.init = null
-                            it.tools = emptyList()
-                            it.error = failure
+                        val stillActive = synchronized(runtime) {
+                            runtime[runtimeKey] === activeItem && activeItem.config.enabled
+                        }
+                        if (stillActive) {
+                            val failure = McpStructuredErrors.fromThrowable(e)
+                            update(activeItem) {
+                                it.status = McpServerStatus.ERROR
+                                it.init = null
+                                it.tools = emptyList()
+                                it.error = failure
+                            }
+                        } else {
+                            clients.remove(runtimeKey)?.let { orphan -> runCatching { orphan.close() } }
                         }
                         throw e
                     }

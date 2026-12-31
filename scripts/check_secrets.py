@@ -51,7 +51,9 @@ SECRET_FILE_NAMES = {
     "release.keystore.b64",
 }
 SECRET_FILE_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".b64")
-SECRET_FILE_RE = re.compile(r"\.(jks|keystore|p12|pfx|pem)(\..*)?$")
+SECRET_FILE_RE = re.compile(
+    r"\.(jks|keystore|p12|pfx|pem)(\..*)?$|\.(key|b64)\.(bak|old|backup|copy|tmp|save|new)$"
+)
 IGNORED_DIRS = {
     ".git",
     ".gradle",

@@ -10,7 +10,10 @@ local.properties
 *.keystore
 *.keystore.*
 *.keystore.b64
-*.b64
+*.key.bak
+*.key.old
+*.key.backup
+*.b64.*
 *.p12
 *.pfx
 *.pem

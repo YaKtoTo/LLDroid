@@ -403,7 +403,8 @@ object SkillParser {
         body: String? = null,
         availableFiles: Set<String>? = null,
     ): SkillParseResult {
-        val manifestBytes = manifestJson.toByteArray(Charsets.UTF_8).size
+        val cleanManifest = manifestJson.removePrefix("\uFEFF")
+        val manifestBytes = cleanManifest.toByteArray(Charsets.UTF_8).size
         if (manifestBytes > SkillLimits.MAX_MANIFEST_BYTES) {
             return fail(
                 "LIMIT_EXCEEDED",
@@ -412,7 +413,7 @@ object SkillParser {
             )
         }
         val parsed = try {
-            SkillJson.parse(manifestJson)
+            SkillJson.parse(cleanManifest)
         } catch (e: SkillJson.ParseException) {
             return fail("INVALID_MANIFEST", "invalid manifest JSON: ${e.message}")
         }
@@ -1001,9 +1002,27 @@ object SkillUrlPolicy {
         }
         if (bytes.size == 16) {
             val b0 = bytes[0].toInt() and 0xff
-            // NAT64 / 6to4 / Teredo.
+            // NAT64 64:ff9b::/96 и local-use 64:ff9b:1::/48; прочие раскладки — блокируем.
             if (b0 == 0x00 && (bytes[1].toInt() and 0xff) == 0x64 &&
                 (bytes[2].toInt() and 0xff) == 0xff && (bytes[3].toInt() and 0xff) == 0x9b
+            ) {
+                val tailZero = (4 until 12).all { bytes[it].toInt() == 0 }
+                if (tailZero) {
+                    val v4 = java.net.InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                    return isPrivateAddress(v4)
+                }
+                if (bytes[4].toInt() == 0 && (bytes[5].toInt() and 0xff) == 0x01) {
+                    val v4 = java.net.InetAddress.getByAddress(
+                        byteArrayOf(bytes[6], bytes[7], bytes[9], bytes[10]),
+                    )
+                    return isPrivateAddress(v4)
+                }
+                return true
+            }
+            // IPv4-translated ::ffff:0:a.b.c.d
+            if ((0 until 8).all { bytes[it].toInt() == 0 } &&
+                (bytes[8].toInt() and 0xff) == 0xff && (bytes[9].toInt() and 0xff) == 0xff &&
+                bytes[10].toInt() == 0 && bytes[11].toInt() == 0
             ) {
                 val v4 = java.net.InetAddress.getByAddress(bytes.copyOfRange(12, 16))
                 return isPrivateAddress(v4)

@@ -116,7 +116,8 @@ object McpRuntime {
                         val still = mgr.snapshot().servers.filter { s ->
                             val code = s.errorCode.orEmpty()
                             val msg = s.errorMessage.orEmpty()
-                            val permanent = code in setOf("INVALID_CONFIG", "INVALID_PARAMS") ||
+                            val permanent = !s.errorRetryable ||
+                                code in setOf("INVALID_CONFIG", "INVALID_PARAMS") ||
                                 msg.contains("HTTP 401") || msg.contains("HTTP 403") ||
                                 msg.contains("HTTP 404")
                             s.enabled && s.name in failedNames &&
